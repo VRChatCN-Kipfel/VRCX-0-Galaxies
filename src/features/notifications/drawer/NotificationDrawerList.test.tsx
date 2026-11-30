@@ -221,6 +221,37 @@ describe('NotificationDrawerList', () => {
         expect(screen.queryByText('world reminder')).toBeNull();
     });
 
+    it('expands same-day event stacks while keeping different dates separate', () => {
+        const rows = [1, 2, 3].map((id) => ({
+            id: `vrcc_${id}`,
+            type: 'vrcc.notice',
+            message: '刚刚有一颗星和你星轨相交。',
+            createdAt:
+                id === 3 ? '2026-10-28T12:00:00Z' : '2026-10-29T12:00:00Z',
+            seen: id === 2
+        }));
+        useVrcNotificationStore.setState({ rows });
+        renderDrawer([]);
+        fireEvent.click(screen.getByRole('tab', { name: 'vrcc.title' }));
+        expect(screen.getAllByText('刚刚有一颗星和你星轨相交。')).toHaveLength(
+            1
+        );
+        const summary = screen.getByRole('button', {
+            expanded: false,
+            name: /view.notification.filters.vrcc.cross/
+        });
+        fireEvent.click(summary);
+        expect(screen.getAllByText('刚刚有一颗星和你星轨相交。')).toHaveLength(
+            3
+        );
+        expect(summary.getAttribute('aria-expanded')).toBe('true');
+        expect(useVrcNotificationStore.getState().rows).toEqual(rows);
+        fireEvent.click(summary);
+        expect(screen.getAllByText('刚刚有一颗星和你星轨相交。')).toHaveLength(
+            1
+        );
+    });
+
     it('renders sticky date sections in the source pane and recomputes them after filtering', () => {
         const today = new Date();
         today.setHours(12, 0, 0, 0);

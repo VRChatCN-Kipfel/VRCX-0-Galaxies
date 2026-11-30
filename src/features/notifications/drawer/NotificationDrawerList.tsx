@@ -39,6 +39,8 @@ import {
     matchesVrccNotificationFilter,
     type VrccNotificationFilter
 } from './vrccNotificationFilters';
+import { stackVrccNotifications } from './vrccNotificationStacks';
+import { VrccNotificationStackSummary } from './VrccNotificationStackSummary';
 
 export type NotificationDrawerHandlers = NotificationRowActionHandlers & {
     onDeleteNotification(notification: NotificationRow): void | Promise<void>;
@@ -164,7 +166,13 @@ export function NotificationDrawerList({
     );
     const nowMs = useMinuteNowMs();
     const vrccDateSections = useMemo(
-        () => sectionVrccNotifications(filteredVrccRows, nowMs),
+        () =>
+            sectionVrccNotifications(filteredVrccRows, nowMs).map(
+                (section) => ({
+                    ...section,
+                    stacks: stackVrccNotifications(section.rows)
+                })
+            ),
         [filteredVrccRows, nowMs]
     );
     // 两个数字各算各的：总数里含站外提醒，VRChat 那一段要把它减掉。
@@ -312,18 +320,54 @@ export function NotificationDrawerList({
                                                     `view.notification.feed.${section.label}`
                                                 )}
                                     </h3>
-                                    {section.rows.map((row) => (
-                                        <NotificationDrawerRow
-                                            key={`vrcc:${row.id}`}
-                                            notification={row}
-                                            isUnseen={isUnseenNotification(row)}
-                                            currentUserId={currentUserId}
-                                            canInviteFromCurrentLocation={
-                                                canInviteFromCurrentLocation
-                                            }
-                                            handlers={handlers}
-                                        />
-                                    ))}
+                                    {section.stacks.map((stack) => {
+                                        const key = `vrcc:${section.key}:${stack.key}`;
+                                        const renderSourceRow = (
+                                            row: NotificationRow
+                                        ) => (
+                                            <NotificationDrawerRow
+                                                key={`vrcc:${row.id}`}
+                                                notification={row}
+                                                isUnseen={isUnseenNotification(
+                                                    row
+                                                )}
+                                                currentUserId={currentUserId}
+                                                canInviteFromCurrentLocation={
+                                                    canInviteFromCurrentLocation
+                                                }
+                                                handlers={handlers}
+                                            />
+                                        );
+                                        if (stack.rows.length === 1)
+                                            return renderSourceRow(
+                                                stack.rows[0]!
+                                            );
+                                        const isExpanded = expanded.has(key);
+                                        return (
+                                            <div
+                                                key={key}
+                                                className="border-border/50 border-b"
+                                            >
+                                                <VrccNotificationStackSummary
+                                                    rows={stack.rows}
+                                                    expanded={isExpanded}
+                                                    onToggle={() => toggle(key)}
+                                                />
+                                                {isExpanded ? (
+                                                    <NotificationGroupBranch
+                                                        variant="drawer"
+                                                        items={stack.rows}
+                                                        getKey={(row) =>
+                                                            String(row.id)
+                                                        }
+                                                        renderItem={
+                                                            renderSourceRow
+                                                        }
+                                                    />
+                                                ) : null}
+                                            </div>
+                                        );
+                                    })}
                                 </section>
                             ))}
                         </div>
