@@ -34,10 +34,10 @@ export function VrccNotificationFilterCapsule({
     }
     return (
         <div className="flex min-w-0 flex-wrap items-center justify-between gap-2 px-4 pt-2 pb-1">
-            <div className="min-w-0 flex-1">
+            <div className="max-w-[48%] min-w-0 flex-1">
                 <div
                     className={cn(
-                        'relative max-w-full transition-[width] duration-200 motion-reduce:transition-none',
+                        'relative max-w-full transition-[width] duration-350 ease-in-out motion-reduce:transition-none',
                         expanded ? 'w-96' : 'w-40'
                     )}
                 >
