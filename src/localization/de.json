@@ -1351,6 +1351,7 @@
                 "label": "Benachrichtigungstyp",
                 "all": "Alle",
                 "relationships": "Beziehungen",
+                "crossings": "Begegnungen",
                 "maps": "Karten",
                 "feed": "Feed",
                 "other": "Sonstige",
@@ -2153,6 +2154,7 @@
                 },
                 "vrcc": {
                     "notice": "Notice",
+                    "cross": "Begegnungen",
                     "note": {
                         "link": "Neuer Link",
                         "mutual": "Gegenseitig",

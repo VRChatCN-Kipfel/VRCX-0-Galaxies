@@ -42,6 +42,20 @@ describe('vrccNotificationFilters', () => {
         }
     );
 
+    it('filters confirmed legacy crossings separately from other source notices', () => {
+        expect(
+            matchesVrccNotificationFilter(
+                { type: 'vrcc.notice', message: '刚刚有一颗星和你星轨相交。' },
+                'crossings'
+            )
+        ).toBe(true);
+        expect(
+            matchesVrccNotificationFilter(
+                { type: 'vrcc.notice', message: '新的提醒' },
+                'crossings'
+            )
+        ).toBe(false);
+    });
     it('all includes every source type while a specific filter excludes others', () => {
         const row = { type: 'vrcc.note.map' };
         expect(matchesVrccNotificationFilter(row, 'all')).toBe(true);

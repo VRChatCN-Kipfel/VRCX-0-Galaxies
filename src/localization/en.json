@@ -1673,6 +1673,7 @@
                 "label": "Notification type",
                 "all": "All",
                 "relationships": "Relationships",
+                "crossings": "Crossings",
                 "maps": "Maps",
                 "feed": "Feed",
                 "other": "Other",
@@ -2478,6 +2479,7 @@
                 },
                 "vrcc": {
                     "notice": "Notice",
+                    "cross": "Crossings",
                     "note": {
                         "link": "New link",
                         "mutual": "Mutual link",

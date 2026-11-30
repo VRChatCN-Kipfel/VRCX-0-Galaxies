@@ -1669,6 +1669,7 @@
                 "label": "通知類型",
                 "all": "全部",
                 "relationships": "關係",
+                "crossings": "交匯",
                 "maps": "地圖",
                 "feed": "星友圈",
                 "other": "其他",
@@ -2471,6 +2472,7 @@
                 },
                 "vrcc": {
                     "notice": "提醒",
+                    "cross": "星軌相交",
                     "note": {
                         "link": "有人連了你",
                         "mutual": "互相連上",

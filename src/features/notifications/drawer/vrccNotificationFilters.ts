@@ -1,10 +1,12 @@
 // SPDX-License-Identifier: MPL-2.0
 
 import { isVrccNotification } from '@/shared/utils/vrccNotification';
+import { resolveVrccNotificationEvent } from '@/shared/utils/vrccNotificationEvent';
 
 export const VRCC_NOTIFICATION_FILTERS = [
     'all',
     'relationships',
+    'crossings',
     'maps',
     'feed',
     'other'
@@ -12,22 +14,26 @@ export const VRCC_NOTIFICATION_FILTERS = [
 
 export type VrccNotificationFilter = (typeof VRCC_NOTIFICATION_FILTERS)[number];
 
-type FilterableNotification = { type?: string } | null | undefined;
+type FilterableNotification = Parameters<
+    typeof resolveVrccNotificationEvent
+>[0];
 
-/** 只依据已落库的类型分类；通用提醒不从正文猜测事件。 */
+/** 结构化类型优先，旧交汇文案统一交给临时兼容解析器。 */
 export function getVrccNotificationFilter(
     notification: FilterableNotification
 ): Exclude<VrccNotificationFilter, 'all'> | null {
     if (!isVrccNotification(notification)) return null;
-    switch (notification?.type?.trim()) {
-        case 'vrcc.note.link':
-        case 'vrcc.note.mutual':
-        case 'vrcc.note.gift':
-        case 'vrcc.note.invite':
+    switch (resolveVrccNotificationEvent(notification).kind) {
+        case 'cross':
+            return 'crossings';
+        case 'link':
+        case 'mutual':
+        case 'gift':
+        case 'invite':
             return 'relationships';
-        case 'vrcc.note.map':
+        case 'map':
             return 'maps';
-        case 'vrcc.note.yq':
+        case 'yq':
             return 'feed';
         default:
             return 'other';

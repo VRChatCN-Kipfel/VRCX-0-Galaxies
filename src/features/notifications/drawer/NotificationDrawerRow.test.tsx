@@ -53,15 +53,29 @@ describe('NotificationDrawerRow', () => {
         renderNotification({
             id: 'vrcc_n_1',
             type: 'vrcc.notice',
-            message: '刚刚有一颗星和你星轨相交。',
+            message: '未知的站外消息。',
             title: 'Orbitune'
         });
-        const message = screen.getByText('刚刚有一颗星和你星轨相交。');
+        const message = screen.getByText('未知的站外消息。');
         expect(message.closest('p')?.className).toContain('text-sm');
         expect(
             screen.queryByText('view.notification.filters.vrcc.notice')
         ).toBeNull();
         expect(screen.queryByText('Orbitune')).toBeNull();
+    });
+    it('labels the confirmed legacy crossing while keeping original text', () => {
+        renderNotification({
+            id: 'vrcc_1',
+            type: 'vrcc.notice',
+            message: '刚刚有一颗星和你星轨相交。'
+        });
+        expect(
+            screen.getByText('view.notification.filters.vrcc.cross')
+        ).toBeTruthy();
+        expect(
+            screen.getByText('刚刚有一颗星和你星轨相交。').closest('p')
+                ?.className
+        ).toContain('text-xs');
     });
     it('retains the event title and secondary original text for known source types', () => {
         renderNotification({

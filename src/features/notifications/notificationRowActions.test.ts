@@ -8,7 +8,8 @@ import {
     MessageCircleIcon,
     GlobeIcon,
     BadgeCheckIcon,
-    BellIcon
+    BellIcon,
+    RouteIcon
 } from 'lucide-react';
 import { describe, expect, it, vi } from 'vitest';
 
@@ -49,6 +50,14 @@ function buildActions(
 }
 
 describe('vrcc event icons', () => {
+    it('uses a route icon for the exact legacy crossing template', () => {
+        expect(
+            getDiscIcon({
+                type: 'vrcc.notice',
+                message: '刚刚有一颗星和你星轨相交。'
+            })
+        ).toBe(RouteIcon);
+    });
     it.each([
         ['link', LinkIcon],
         ['mutual', UsersRoundIcon],

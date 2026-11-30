@@ -12,6 +12,7 @@ import { cn } from '@/lib/utils';
 import type { NotificationRow } from '@/repositories/notificationPersistenceRepository';
 import { getDismissResponse } from '@/shared/utils/notificationResponse';
 import { isVrccNotification } from '@/shared/utils/vrccNotification';
+import { resolveVrccNotificationEvent } from '@/shared/utils/vrccNotificationEvent';
 import {
     selectMarkAllSeenRowState,
     useVrcNotificationStore
@@ -112,15 +113,15 @@ export function NotificationDrawerRow({
     const { t } = useTranslation();
     const actionPending = useNotificationActionPending(notification);
     const rawMessage = String(getNotificationMessage(notification, t) || '');
-    const typeLabel = getNotificationTypeLabel(notification, t);
+    const vrccEvent = resolveVrccNotificationEvent(notification);
+    const typeLabel =
+        vrccEvent.kind === 'cross'
+            ? t('view.notification.filters.vrcc.cross')
+            : getNotificationTypeLabel(notification, t);
     const isVrcc = isVrccNotification(notification);
     // 无稳定事件类型时直接展示原文，不用「提醒」抢占主标题，也不猜事件。
     const promoteVrccMessage =
-        isVrcc &&
-        !['link', 'mutual', 'gift', 'invite', 'yq', 'map', 'about'].some(
-            (kind) => notification.type?.trim() === `vrcc.note.${kind}`
-        ) &&
-        Boolean(rawMessage.trim());
+        isVrcc && !vrccEvent.kind && Boolean(rawMessage.trim());
     const nowMs = useMinuteNowMs();
     const relativeTime = getNotificationRelativeTime(notification, nowMs);
     const absoluteTime =

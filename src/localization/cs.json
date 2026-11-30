@@ -1365,6 +1365,7 @@
                 "label": "Typ oznámení",
                 "all": "Vše",
                 "relationships": "Vztahy",
+                "crossings": "Setkání",
                 "maps": "Mapy",
                 "feed": "Kanál",
                 "other": "Ostatní",
@@ -2173,6 +2174,7 @@
                 },
                 "vrcc": {
                     "notice": "Notice",
+                    "cross": "Setkání",
                     "note": {
                         "link": "Nové propojení",
                         "mutual": "Vzájemné propojení",

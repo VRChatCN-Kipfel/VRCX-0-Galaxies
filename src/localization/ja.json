@@ -1347,6 +1347,7 @@
                 "label": "通知の種類",
                 "all": "すべて",
                 "relationships": "関係",
+                "crossings": "すれ違い",
                 "maps": "マップ",
                 "feed": "星友フィード",
                 "other": "その他",
@@ -2149,6 +2150,7 @@
                 },
                 "vrcc": {
                     "notice": "Notice",
+                    "cross": "すれ違い",
                     "note": {
                         "link": "コネクト",
                         "mutual": "相互接続",

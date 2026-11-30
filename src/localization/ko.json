@@ -1288,6 +1288,7 @@
                 "label": "알림 유형",
                 "all": "전체",
                 "relationships": "관계",
+                "crossings": "스쳐간 인연",
                 "maps": "맵",
                 "feed": "피드",
                 "other": "기타",
@@ -2090,6 +2091,7 @@
                 },
                 "vrcc": {
                     "notice": "Notice",
+                    "cross": "스쳐간 인연",
                     "note": {
                         "link": "새 연결",
                         "mutual": "상호 연결",

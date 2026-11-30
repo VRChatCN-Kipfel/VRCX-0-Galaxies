@@ -20,7 +20,7 @@ describe('VrccNotificationFilterCapsule search', () => {
         fireEvent.change(input, { target: { value: ' Skywell ' } });
         expect(onQueryChange).not.toHaveBeenCalled();
         expect(screen.getAllByRole('button', { pressed: false })).toHaveLength(
-            4
+            5
         );
         fireEvent.keyDown(input, { key: 'Enter' });
         expect(onQueryChange).toHaveBeenLastCalledWith('Skywell');
