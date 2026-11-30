@@ -11,7 +11,10 @@ const configMocks = vi.hoisted(() => ({
 vi.mock('@/platform/tauri/bindings', () => ({ commands: commandMocks }));
 vi.mock('./configRepository', () => ({ default: configMocks }));
 
-import { queryNotifications } from './notificationPersistenceRepository';
+import {
+    queryNotifications,
+    queryVrccNotifications
+} from './notificationPersistenceRepository';
 
 describe('notificationPersistenceRepository', () => {
     beforeEach(() => {
@@ -95,6 +98,32 @@ describe('notificationPersistenceRepository', () => {
             includeUnseen: false,
             beforeCreatedAt: '2026-04-04T00:00:00.000Z',
             beforeId: 'n3'
+        });
+    });
+
+    it('searches persisted source history rather than the loaded drawer rows', async () => {
+        await queryVrccNotifications({
+            userId: ' usr_1 ',
+            search: ' Skywell '
+        });
+        expect(commandMocks.appNotificationListQuery).toHaveBeenCalledWith({
+            userId: 'usr_1',
+            search: 'Skywell',
+            filters: [
+                'vrcc.notice',
+                'vrcc.note.link',
+                'vrcc.note.mutual',
+                'vrcc.note.gift',
+                'vrcc.note.invite',
+                'vrcc.note.yq',
+                'vrcc.note.map',
+                'vrcc.note.about'
+            ],
+            perTableLimit: 50000,
+            limit: 50000,
+            includeUnseen: false,
+            beforeCreatedAt: '',
+            beforeId: ''
         });
     });
 

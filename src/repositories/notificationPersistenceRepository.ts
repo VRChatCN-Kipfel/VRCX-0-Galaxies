@@ -233,6 +233,18 @@ async function queryNotifications({
     return rows.map(normalizeNotificationListRow);
 }
 
+/** 搜索账号通知历史，SQL 的类型条件在 LIMIT 前排除 VRChat 行。 */
+export async function queryVrccNotifications({
+    userId,
+    search
+}: NotificationUserOptions & { search: string }): Promise<NotificationRow[]> {
+    return queryNotifications({
+        userId,
+        search,
+        filters: NOTIFICATION_TYPES.filter((type) => type.startsWith('vrcc.'))
+    });
+}
+
 async function expireNotificationV2({
     userId,
     id

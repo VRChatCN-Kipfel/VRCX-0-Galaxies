@@ -413,6 +413,158 @@ fn app_notifications_list_with_their_message_key_and_can_be_deleted() -> Result<
     Ok(())
 }
 
+/// 星遇搜索必须在数据库限页之前筛选，不能只搜索默认最新的 500 条。
+#[test]
+fn vrcc_type_filtered_substring_search_reaches_old_history_and_isolates_accounts(
+) -> Result<(), Error> {
+    let (_dir, db) = test_db("vrcc-history-search")?;
+    let owner = "usr_owner_a";
+    let other_owner = "usr_owner_b";
+    let vrcc_types = [
+        "vrcc.notice",
+        "vrcc.note.link",
+        "vrcc.note.mutual",
+        "vrcc.note.gift",
+        "vrcc.note.invite",
+        "vrcc.note.yq",
+        "vrcc.note.map",
+        "vrcc.note.about",
+    ];
+
+    // 同类型的新记录也填满窗口：只把 type 提前到 SQL、仍在限页后搜索也会失败。
+    for index in 0..501 {
+        notification_add_v2(
+            &db,
+            owner.into(),
+            json!({
+                "id": format!("vrcc_recent_{index:04}"),
+                "createdAt": "2026-09-01T00:00:00Z",
+                "type": "vrcc.notice",
+                "message": "recent unrelated notice",
+                "seen": true
+            }),
+        )?;
+    }
+    for (account, id, kind, message) in [
+        (
+            owner,
+            "vrcc_old_notice",
+            "vrcc.notice",
+            "before MiXeDNeEdLe after",
+        ),
+        (
+            owner,
+            "vrcc_old_link",
+            "vrcc.note.link",
+            "prefix mixedneedle suffix",
+        ),
+        // 同 id 在另一账号中仍是独立的一行；额外 id 可发现跨账号合并泄漏。
+        (
+            other_owner,
+            "vrcc_old_notice",
+            "vrcc.notice",
+            "other MIXEDNEEDLE account",
+        ),
+        (
+            other_owner,
+            "vrcc_other_link",
+            "vrcc.note.link",
+            "other MixedNeedle link",
+        ),
+    ] {
+        notification_add_v2(
+            &db,
+            account.into(),
+            json!({
+                "id": id,
+                "createdAt": "2026-01-01T00:00:00Z",
+                "type": kind,
+                "message": message,
+                "seen": true
+            }),
+        )?;
+    }
+    add_v1(
+        &db,
+        owner,
+        "vrchat_v1",
+        "2026-10-01T00:00:00Z",
+        "before MixedNeedle after",
+    )?;
+    // 复用 v2 辅助函数，让同一关键词出现在真实 VRChat invite 的 message/title 中。
+    add_v2(
+        &db,
+        owner,
+        "vrchat_MixedNeedle",
+        "2026-10-01T00:00:01Z",
+        true,
+        "",
+    )?;
+
+    let search_rows = |account: &str, search: &str, filters: &[&str]| {
+        notification_list_query(
+            &db,
+            NotificationListQueryInput {
+                user_id: account.into(),
+                search: search.into(),
+                filters: filters.iter().map(|kind| (*kind).into()).collect(),
+                // 使用实际默认值（500），而不是用人为缩小的窗口代替。
+                per_table_limit: 0,
+                limit: 0,
+                include_unseen: false,
+                before_created_at: String::new(),
+                before_id: String::new(),
+            },
+        )
+    };
+    let row_ids = |rows: &[NotificationListItemOutput]| {
+        rows.iter().map(|row| row.id.clone()).collect::<Vec<_>>()
+    };
+
+    let latest = query(&db, owner, 0, 0, false)?;
+    assert_eq!(latest.len(), 500);
+    assert!(!latest.iter().any(|row| row.id.starts_with("vrcc_old_")));
+    let type_only = search_rows(owner, "", &vrcc_types)?;
+    assert_eq!(type_only.len(), 500);
+    assert!(type_only
+        .iter()
+        .all(|row| row.id.starts_with("vrcc_recent_")));
+
+    // 两端都有额外文字，证明是子串而非全字匹配；三种输入大小写结果一致。
+    for search in ["mixedneedle", "MIXEDNEEDLE", "MiXeDnEeDlE"] {
+        let rows = search_rows(owner, search, &vrcc_types)?;
+        assert_eq!(
+            row_ids(&rows),
+            vec!["vrcc_old_notice", "vrcc_old_link"],
+            "search={search}"
+        );
+        assert!(rows.iter().all(|row| row.seen && row.version == 2));
+    }
+    // 无 type 筛选时同关键词 VRChat 记录确实命中，避免排除断言空有表象。
+    assert_eq!(
+        row_ids(&search_rows(owner, "mixedneedle", &[])?),
+        vec![
+            "vrchat_MixedNeedle",
+            "vrchat_v1",
+            "vrcc_old_notice",
+            "vrcc_old_link"
+        ]
+    );
+    assert_eq!(
+        row_ids(&search_rows(owner, "mixedneedle", &["vrcc.note.link"])?),
+        vec!["vrcc_old_link"]
+    );
+    assert_eq!(
+        row_ids(&search_rows(other_owner, "mixedneedle", &vrcc_types)?),
+        vec!["vrcc_other_link", "vrcc_old_notice"]
+    );
+    assert_eq!(
+        search_rows(other_owner, "mixedneedle", &["vrcc.notice"])?[0].message,
+        "other MIXEDNEEDLE account"
+    );
+    Ok(())
+}
+
 #[test]
 fn unseen_indicator_matches_frontend_action_required_rules() -> Result<(), Error> {
     let (_dir, db) = test_db("unseen-indicator")?;
