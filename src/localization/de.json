@@ -1346,7 +1346,16 @@
             "title_with_count": "Benachrichtigungen, {count} ungelesen",
             "loading_older": "Ältere Benachrichtigungen werden geladen…",
             "no_more_history": "Keine älteren Benachrichtigungen",
-            "source_filter": "Benachrichtigungsquelle"
+            "source_filter": "Benachrichtigungsquelle",
+            "vrcc_filter": {
+                "label": "Benachrichtigungstyp",
+                "all": "Alle",
+                "relationships": "Beziehungen",
+                "maps": "Karten",
+                "feed": "Feed",
+                "other": "Sonstige",
+                "empty": "Keine Benachrichtigungen dieses Typs"
+            }
         },
         "success": {
             "vrchat_launch_request_sent": "In VRChat geöffnet",

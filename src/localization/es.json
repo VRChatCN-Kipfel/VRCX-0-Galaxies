@@ -1346,7 +1346,16 @@
             "title_with_count": "Notificaciones, {count} sin leer",
             "loading_older": "Cargando notificaciones anteriores…",
             "no_more_history": "No hay notificaciones anteriores",
-            "source_filter": "Origen de las notificaciones"
+            "source_filter": "Origen de las notificaciones",
+            "vrcc_filter": {
+                "label": "Tipo de notificación",
+                "all": "Todas",
+                "relationships": "Relaciones",
+                "maps": "Mapas",
+                "feed": "Feed",
+                "other": "Otras",
+                "empty": "No hay notificaciones de este tipo"
+            }
         },
         "success": {
             "vrchat_launch_request_sent": "Abierto en VRChat",

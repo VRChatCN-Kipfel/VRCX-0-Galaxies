@@ -1360,7 +1360,16 @@
             "title_with_count": "Oznámení, nepřečtená: {count}",
             "loading_older": "Načítání starších oznámení…",
             "no_more_history": "Žádná starší oznámení",
-            "source_filter": "Zdroj oznámení"
+            "source_filter": "Zdroj oznámení",
+            "vrcc_filter": {
+                "label": "Typ oznámení",
+                "all": "Vše",
+                "relationships": "Vztahy",
+                "maps": "Mapy",
+                "feed": "Kanál",
+                "other": "Ostatní",
+                "empty": "Žádná oznámení tohoto typu"
+            }
         },
         "success": {
             "vrchat_launch_request_sent": "Otevřeno ve VRChat",

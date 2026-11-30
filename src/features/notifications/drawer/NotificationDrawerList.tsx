@@ -30,6 +30,11 @@ import {
     NotificationSourceCapsule,
     type NotificationSourceKey
 } from './NotificationSourceCapsule';
+import { VrccNotificationFilterCapsule } from './VrccNotificationFilterCapsule';
+import {
+    matchesVrccNotificationFilter,
+    type VrccNotificationFilter
+} from './vrccNotificationFilters';
 
 export type NotificationDrawerHandlers = NotificationRowActionHandlers & {
     onDeleteNotification(notification: NotificationRow): void | Promise<void>;
@@ -97,6 +102,11 @@ export function NotificationDrawerList({
     const sentinelRef = useRef<HTMLDivElement>(null);
     // 「我正在看哪一栏」不是配置，只在本次会话里保留。
     const [source, setSource] = useState<NotificationSourceKey>('vrchat');
+    const [vrccFilter, setVrccFilter] = useState<VrccNotificationFilter>('all');
+    function changeVrccFilter(filter: VrccNotificationFilter) {
+        setVrccFilter(filter);
+        if (scrollRef.current) scrollRef.current.scrollTop = 0;
+    }
     const unseenCount = useVrcNotificationStore((state) => state.unseenCount);
     const rows = useVrcNotificationStore((state) => state.rows);
     const vrccUnseenCount = useVrcNotificationStore(
@@ -113,6 +123,13 @@ export function NotificationDrawerList({
     const vrccRows = useMemo(
         () => rows.filter((row) => isVrccNotification(row)),
         [rows]
+    );
+    const filteredVrccRows = useMemo(
+        () =>
+            vrccRows.filter((row) =>
+                matchesVrccNotificationFilter(row, vrccFilter)
+            ),
+        [vrccRows, vrccFilter]
     );
     // 两个数字各算各的：总数里含站外提醒，VRChat 那一段要把它减掉。
     const sourceOptions = useMemo(
@@ -198,14 +215,20 @@ export function NotificationDrawerList({
                     className="w-full"
                 />
             </div>
+            {source === 'vrcc' ? (
+                <VrccNotificationFilterCapsule
+                    value={vrccFilter}
+                    onChange={changeVrccFilter}
+                />
+            ) : null}
             <div
                 ref={scrollRef}
                 className="min-h-0 flex-1 overflow-y-auto py-2"
             >
                 {source === 'vrcc' ? (
-                    vrccRows.length ? (
+                    filteredVrccRows.length ? (
                         <div>
-                            {vrccRows.map((row) => (
+                            {filteredVrccRows.map((row) => (
                                 <NotificationDrawerRow
                                     key={`vrcc:${row.id}`}
                                     notification={row}
@@ -220,7 +243,11 @@ export function NotificationDrawerList({
                         </div>
                     ) : (
                         <div className="text-muted-foreground flex items-center justify-center p-8 text-center text-sm">
-                            {t('vrcc.notifications.empty')}
+                            {t(
+                                vrccFilter === 'all'
+                                    ? 'vrcc.notifications.empty'
+                                    : 'side_panel.notification_center.vrcc_filter.empty'
+                            )}
                         </div>
                     )
                 ) : (

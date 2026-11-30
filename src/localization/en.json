@@ -1668,7 +1668,16 @@
             "title_with_count": "Notifications, {count} unread",
             "loading_older": "Loading older notifications…",
             "no_more_history": "No older notifications",
-            "source_filter": "Notification source"
+            "source_filter": "Notification source",
+            "vrcc_filter": {
+                "label": "Notification type",
+                "all": "All",
+                "relationships": "Relationships",
+                "maps": "Maps",
+                "feed": "Feed",
+                "other": "Other",
+                "empty": "No notifications of this type"
+            }
         },
         "success": {
             "vrchat_launch_request_sent": "Opened in VRChat",

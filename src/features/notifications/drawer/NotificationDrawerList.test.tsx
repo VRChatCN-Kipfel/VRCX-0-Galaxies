@@ -15,7 +15,12 @@ vi.mock('../useNotificationActorImage', () => ({
 
 afterEach(() => {
     // 翻页状态是全局 store 的：每个用例自己设，跑完必须还原。
-    useVrcNotificationStore.setState({ historyStatus: 'idle' });
+    useVrcNotificationStore.setState({
+        historyStatus: 'idle',
+        rows: [],
+        unseenCount: 0,
+        vrccUnseenCount: 0
+    });
     cleanup();
 });
 
@@ -147,6 +152,73 @@ describe('NotificationDrawerList', () => {
 
         expect(screen.getByText('有颗星连了你')).toBeTruthy();
         expect(screen.queryByText('reply not_reply_1')).toBeNull();
+    });
+
+    it('filters only the source rows, preserves counts and restores the selection across sources', () => {
+        const rows = [
+            {
+                ...activity('vrcc_n_1', 3, 'vrcc.note.map', ''),
+                message: 'world reminder'
+            },
+            {
+                ...activity('vrcc_n_2', 2, 'vrcc.note.mutual', ''),
+                message: 'mutual reminder'
+            },
+            {
+                ...activity('vrcc_n_3', 1, 'vrcc.notice', ''),
+                message: 'crossing without typed kind'
+            }
+        ];
+        useVrcNotificationStore.setState({
+            rows,
+            unseenCount: 4,
+            vrccUnseenCount: 3
+        });
+        renderDrawer([activity('not_reply_1', 3)]);
+        expect(
+            screen.queryByRole('group', {
+                name: 'side_panel.notification_center.vrcc_filter.label'
+            })
+        ).toBeNull();
+        fireEvent.click(screen.getByRole('tab', { name: /vrcc\.title\s*3/ }));
+        expect(screen.getByText('world reminder')).toBeTruthy();
+        expect(screen.getByText('mutual reminder')).toBeTruthy();
+        fireEvent.click(
+            screen.getByRole('button', {
+                name: 'side_panel.notification_center.vrcc_filter.maps'
+            })
+        );
+        expect(screen.getByText('world reminder')).toBeTruthy();
+        expect(screen.queryByText('mutual reminder')).toBeNull();
+        expect(
+            screen.getByRole('tab', { name: /vrcc\.title\s*3/ })
+        ).toBeTruthy();
+        expect(useVrcNotificationStore.getState().rows).toEqual(rows);
+        fireEvent.click(screen.getByRole('tab', { name: /VRChat\s*1/ }));
+        expect(screen.getByText('reply not_reply_1')).toBeTruthy();
+        fireEvent.click(screen.getByRole('tab', { name: /vrcc\.title\s*3/ }));
+        expect(
+            screen
+                .getByRole('button', {
+                    name: 'side_panel.notification_center.vrcc_filter.maps'
+                })
+                .getAttribute('aria-pressed')
+        ).toBe('true');
+        fireEvent.click(
+            screen.getByRole('button', {
+                name: 'side_panel.notification_center.vrcc_filter.feed'
+            })
+        );
+        expect(
+            screen.getByText('side_panel.notification_center.vrcc_filter.empty')
+        ).toBeTruthy();
+        fireEvent.click(
+            screen.getByRole('button', {
+                name: 'side_panel.notification_center.vrcc_filter.other'
+            })
+        );
+        expect(screen.getByText('crossing without typed kind')).toBeTruthy();
+        expect(screen.queryByText('world reminder')).toBeNull();
     });
 
     it('marks the end of the history once paging runs out of older rows', () => {

@@ -1171,7 +1171,16 @@
             "no_unseen_notifications": "Aucune notification non lue",
             "loading_older": "Chargement des notifications plus anciennes…",
             "no_more_history": "Aucune notification plus ancienne",
-            "source_filter": "Source des notifications"
+            "source_filter": "Source des notifications",
+            "vrcc_filter": {
+                "label": "Type de notification",
+                "all": "Toutes",
+                "relationships": "Relations",
+                "maps": "Cartes",
+                "feed": "Fil",
+                "other": "Autres",
+                "empty": "Aucune notification de ce type"
+            }
         },
         "success": {
             "vrchat_launch_request_sent": "Ouvert dans VRChat",
