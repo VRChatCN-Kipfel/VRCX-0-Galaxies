@@ -23,9 +23,8 @@ const VRCC_TYPE_PREFIX = 'vrcc.';
 /**
  * 站外提醒的「发送者」。
  *
- * `details.vrcc.vrcUser` 由后端按星号从 `me/mutuals` 关联得到——**只有互相
- * 连上、且对方公开已验证**时才有。有它就用 `kind: 'user'`：`useNotificationActorImage`
- * 会走现有的 VRChat 头像管线，于是这一行显示的是对方**真实的 VRChat 头像**。
+ * 当前 `/me/notes` 没有行为者身份键，后端不做 mutuals 推断关联。
+ * 以下仅兼容显式提供 `details.vrcc.vrcUser` 的数据；本轮不新增玩家头像获取。
  *
  * 没有它（没互连、没公开、或者根本没权限）退回 `kind: 'system'`：显示星遇的
  * 服务名，绝不伪造一个头像或一个用户 ID。

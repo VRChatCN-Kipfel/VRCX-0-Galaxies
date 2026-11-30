@@ -113,6 +113,14 @@ export function NotificationDrawerRow({
     const actionPending = useNotificationActionPending(notification);
     const rawMessage = String(getNotificationMessage(notification, t) || '');
     const typeLabel = getNotificationTypeLabel(notification, t);
+    const isVrcc = isVrccNotification(notification);
+    // 无稳定事件类型时直接展示原文，不用「提醒」抢占主标题，也不猜事件。
+    const promoteVrccMessage =
+        isVrcc &&
+        !['link', 'mutual', 'gift', 'invite', 'yq', 'map', 'about'].some(
+            (kind) => notification.type?.trim() === `vrcc.note.${kind}`
+        ) &&
+        Boolean(rawMessage.trim());
     const nowMs = useMinuteNowMs();
     const relativeTime = getNotificationRelativeTime(notification, nowMs);
     const absoluteTime =
@@ -276,7 +284,7 @@ export function NotificationDrawerRow({
                                             {senderName}
                                         </button>
                                     ) : null}
-                                    {isBroadcast ? (
+                                    {promoteVrccMessage ? null : isBroadcast ? (
                                         <span className="text-muted-foreground shrink-0 text-xs">
                                             · {typeLabel}
                                         </span>
@@ -435,7 +443,13 @@ export function NotificationDrawerRow({
                                         {message ? (
                                             <p
                                                 className={cn(
-                                                    'text-muted-foreground mt-0.5 min-w-0 text-xs text-pretty break-words',
+                                                    'mt-0.5 min-w-0 text-pretty break-words',
+                                                    promoteVrccMessage
+                                                        ? 'text-foreground text-sm'
+                                                        : 'text-muted-foreground text-xs',
+                                                    promoteVrccMessage &&
+                                                        showUnreadDot &&
+                                                        'font-medium',
                                                     isTranslated
                                                         ? 'whitespace-pre-wrap'
                                                         : 'line-clamp-2'
