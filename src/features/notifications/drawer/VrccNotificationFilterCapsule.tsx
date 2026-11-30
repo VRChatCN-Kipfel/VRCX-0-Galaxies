@@ -1,8 +1,12 @@
 // SPDX-License-Identifier: MPL-2.0
 
+import { Search, X } from 'lucide-react';
+import { useState } from 'react';
 import { useTranslation } from 'react-i18next';
 
 import { cn } from '@/lib/utils';
+import { Button } from '@/ui/shadcn/button';
+import { Input } from '@/ui/shadcn/input';
 
 import {
     VRCC_NOTIFICATION_FILTERS,
@@ -11,15 +15,77 @@ import {
 
 export function VrccNotificationFilterCapsule({
     value,
-    onChange
+    onChange,
+    query,
+    onQueryChange
 }: {
     value: VrccNotificationFilter;
     onChange(value: VrccNotificationFilter): void;
+    query: string;
+    onQueryChange(query: string): void;
 }) {
     const { t } = useTranslation();
+    const [draft, setDraft] = useState(query);
+    const [focused, setFocused] = useState(false);
+    const expanded = focused || draft.length > 0;
+    function clearSearch() {
+        setDraft('');
+        onQueryChange('');
+    }
     return (
-        <div className="flex min-w-0 justify-end px-4 pt-2 pb-1">
-            <div className="max-w-full overflow-x-auto">
+        <div className="flex min-w-0 flex-wrap items-center justify-between gap-2 px-4 pt-2 pb-1">
+            <div className="min-w-0 flex-1">
+                <div
+                    className={cn(
+                        'relative max-w-full transition-[width] duration-200 motion-reduce:transition-none',
+                        expanded ? 'w-96' : 'w-40'
+                    )}
+                >
+                    <Search className="pointer-events-none absolute top-1/2 left-2 size-3 -translate-y-1/2" />
+                    <Input
+                        value={draft}
+                        onChange={(event) => {
+                            setDraft(event.target.value);
+                            if (!event.target.value.trim()) onQueryChange('');
+                        }}
+                        onFocus={() => setFocused(true)}
+                        onBlur={() => setFocused(false)}
+                        onKeyDown={(event) => {
+                            if (
+                                event.key === 'Enter' &&
+                                !event.nativeEvent.isComposing
+                            )
+                                onQueryChange(draft.trim());
+                            if (event.key === 'Escape') {
+                                event.stopPropagation();
+                                clearSearch();
+                            }
+                        }}
+                        placeholder={t(
+                            'side_panel.notification_center.vrcc_filter.search'
+                        )}
+                        aria-label={t(
+                            'side_panel.notification_center.vrcc_filter.search'
+                        )}
+                        className="h-7 pr-7 pl-7 text-xs"
+                    />
+                    {draft ? (
+                        <Button
+                            type="button"
+                            variant="ghost"
+                            size="icon"
+                            className="absolute top-1/2 right-0.5 size-6 -translate-y-1/2"
+                            aria-label={t(
+                                'side_panel.notification_center.vrcc_filter.search_clear'
+                            )}
+                            onClick={clearSearch}
+                        >
+                            <X className="size-3" />
+                        </Button>
+                    ) : null}
+                </div>
+            </div>
+            <div className="ml-auto max-w-full shrink-0 overflow-x-auto">
                 <div
                     role="group"
                     aria-label={t(

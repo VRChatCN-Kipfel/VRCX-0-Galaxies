@@ -1354,7 +1354,12 @@
                 "maps": "Karten",
                 "feed": "Feed",
                 "other": "Sonstige",
-                "empty": "Keine Benachrichtigungen dieses Typs"
+                "empty": "Keine Benachrichtigungen dieses Typs",
+                "search": "Orbitune-Benachrichtigungen durchsuchen",
+                "search_clear": "Suche löschen",
+                "search_empty": "Keine passenden Benachrichtigungen",
+                "search_error": "Die Suche nach Benachrichtigungen ist fehlgeschlagen. Bitte versuche es erneut",
+                "searching": "Suche läuft…"
             }
         },
         "success": {

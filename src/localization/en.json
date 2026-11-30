@@ -1676,7 +1676,12 @@
                 "maps": "Maps",
                 "feed": "Feed",
                 "other": "Other",
-                "empty": "No notifications of this type"
+                "empty": "No notifications of this type",
+                "search": "Search Orbitune notifications",
+                "search_clear": "Clear search",
+                "search_empty": "No matching notifications",
+                "search_error": "Notification search failed. Please try again",
+                "searching": "Searching…"
             }
         },
         "success": {

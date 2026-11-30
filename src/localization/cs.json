@@ -1368,7 +1368,12 @@
                 "maps": "Mapy",
                 "feed": "Kanál",
                 "other": "Ostatní",
-                "empty": "Žádná oznámení tohoto typu"
+                "empty": "Žádná oznámení tohoto typu",
+                "search": "Hledat oznámení Orbitune",
+                "search_clear": "Vymazat hledání",
+                "search_empty": "Žádná odpovídající oznámení",
+                "search_error": "Hledání oznámení se nezdařilo, zkuste to znovu",
+                "searching": "Hledání…"
             }
         },
         "success": {

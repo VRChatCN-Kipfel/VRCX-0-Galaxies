@@ -1354,7 +1354,12 @@
                 "maps": "Mapas",
                 "feed": "Feed",
                 "other": "Outras",
-                "empty": "Não há notificações deste tipo"
+                "empty": "Não há notificações deste tipo",
+                "search": "Pesquisar notificações do Orbitune",
+                "search_clear": "Limpar pesquisa",
+                "search_empty": "Nenhuma notificação correspondente",
+                "search_error": "A pesquisa de notificações falhou. Tente novamente",
+                "searching": "Pesquisando…"
             }
         },
         "success": {

@@ -30,6 +30,7 @@ import {
     NotificationSourceCapsule,
     type NotificationSourceKey
 } from './NotificationSourceCapsule';
+import { useVrccNotificationSearch } from './useVrccNotificationSearch';
 import { VrccNotificationFilterCapsule } from './VrccNotificationFilterCapsule';
 import {
     matchesVrccNotificationFilter,
@@ -103,6 +104,11 @@ export function NotificationDrawerList({
     // 「我正在看哪一栏」不是配置，只在本次会话里保留。
     const [source, setSource] = useState<NotificationSourceKey>('vrchat');
     const [vrccFilter, setVrccFilter] = useState<VrccNotificationFilter>('all');
+    const [vrccQuery, setVrccQuery] = useState('');
+    function changeVrccQuery(query: string) {
+        setVrccQuery(query);
+        if (scrollRef.current) scrollRef.current.scrollTop = 0;
+    }
     function changeVrccFilter(filter: VrccNotificationFilter) {
         setVrccFilter(filter);
         if (scrollRef.current) scrollRef.current.scrollTop = 0;
@@ -124,12 +130,19 @@ export function NotificationDrawerList({
         () => rows.filter((row) => isVrccNotification(row)),
         [rows]
     );
+    const searchResult = useVrccNotificationSearch(
+        currentUserId,
+        vrccQuery,
+        source === 'vrcc',
+        rows
+    );
+    const displayedVrccRows = searchResult?.rows ?? vrccRows;
     const filteredVrccRows = useMemo(
         () =>
-            vrccRows.filter((row) =>
+            displayedVrccRows.filter((row) =>
                 matchesVrccNotificationFilter(row, vrccFilter)
             ),
-        [vrccRows, vrccFilter]
+        [displayedVrccRows, vrccFilter]
     );
     // 两个数字各算各的：总数里含站外提醒，VRChat 那一段要把它减掉。
     const sourceOptions = useMemo(
@@ -219,6 +232,8 @@ export function NotificationDrawerList({
                 <VrccNotificationFilterCapsule
                     value={vrccFilter}
                     onChange={changeVrccFilter}
+                    query={vrccQuery}
+                    onQueryChange={changeVrccQuery}
                 />
             ) : null}
             <div
@@ -226,7 +241,28 @@ export function NotificationDrawerList({
                 className="min-h-0 flex-1 overflow-y-auto py-2"
             >
                 {source === 'vrcc' ? (
-                    filteredVrccRows.length ? (
+                    searchResult?.status === 'loading' ||
+                    searchResult?.status === 'error' ? (
+                        <div
+                            role="status"
+                            className="text-muted-foreground p-8 text-center text-sm"
+                        >
+                            {t(
+                                searchResult.status === 'loading'
+                                    ? 'side_panel.notification_center.vrcc_filter.searching'
+                                    : 'side_panel.notification_center.vrcc_filter.search_error'
+                            )}
+                            {searchResult.status === 'error' ? (
+                                <button
+                                    type="button"
+                                    className="text-foreground mx-auto mt-2 block text-xs underline"
+                                    onClick={searchResult.retry}
+                                >
+                                    {t('common.actions.refresh')}
+                                </button>
+                            ) : null}
+                        </div>
+                    ) : filteredVrccRows.length ? (
                         <div>
                             {filteredVrccRows.map((row) => (
                                 <NotificationDrawerRow
@@ -244,9 +280,11 @@ export function NotificationDrawerList({
                     ) : (
                         <div className="text-muted-foreground flex items-center justify-center p-8 text-center text-sm">
                             {t(
-                                vrccFilter === 'all'
-                                    ? 'vrcc.notifications.empty'
-                                    : 'side_panel.notification_center.vrcc_filter.empty'
+                                vrccQuery
+                                    ? 'side_panel.notification_center.vrcc_filter.search_empty'
+                                    : vrccFilter === 'all'
+                                      ? 'vrcc.notifications.empty'
+                                      : 'side_panel.notification_center.vrcc_filter.empty'
                             )}
                         </div>
                     )

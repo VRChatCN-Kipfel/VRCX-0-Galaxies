@@ -1672,7 +1672,12 @@
                 "maps": "地圖",
                 "feed": "星友圈",
                 "other": "其他",
-                "empty": "此類型暫無通知"
+                "empty": "此類型暫無通知",
+                "search": "搜尋星遇通知",
+                "search_clear": "清除搜尋",
+                "search_empty": "沒有符合條件的通知",
+                "search_error": "通知搜尋失敗，請重試",
+                "searching": "正在搜尋…"
             }
         },
         "success": {

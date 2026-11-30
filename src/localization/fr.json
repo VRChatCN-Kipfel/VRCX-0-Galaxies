@@ -1179,7 +1179,12 @@
                 "maps": "Cartes",
                 "feed": "Fil",
                 "other": "Autres",
-                "empty": "Aucune notification de ce type"
+                "empty": "Aucune notification de ce type",
+                "search": "Rechercher des notifications Orbitune",
+                "search_clear": "Effacer la recherche",
+                "search_empty": "Aucune notification correspondante",
+                "search_error": "La recherche de notifications a échoué. Veuillez réessayer",
+                "searching": "Recherche en cours…"
             }
         },
         "success": {
