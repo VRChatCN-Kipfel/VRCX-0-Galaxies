@@ -39,8 +39,8 @@ import {
     matchesVrccNotificationFilter,
     type VrccNotificationFilter
 } from './vrccNotificationFilters';
+import { VrccNotificationStack } from './VrccNotificationStack';
 import { stackVrccNotifications } from './vrccNotificationStacks';
-import { VrccNotificationStackSummary } from './VrccNotificationStackSummary';
 
 export type NotificationDrawerHandlers = NotificationRowActionHandlers & {
     onDeleteNotification(notification: NotificationRow): void | Promise<void>;
@@ -342,30 +342,20 @@ export function NotificationDrawerList({
                                             return renderSourceRow(
                                                 stack.rows[0]!
                                             );
-                                        const isExpanded = expanded.has(key);
                                         return (
-                                            <div
+                                            <VrccNotificationStack
                                                 key={key}
-                                                className="border-border/50 border-b"
+                                                rows={stack.rows}
                                             >
-                                                <VrccNotificationStackSummary
-                                                    rows={stack.rows}
-                                                    expanded={isExpanded}
-                                                    onToggle={() => toggle(key)}
+                                                <NotificationGroupBranch
+                                                    variant="drawer"
+                                                    items={stack.rows}
+                                                    getKey={(row) =>
+                                                        String(row.id)
+                                                    }
+                                                    renderItem={renderSourceRow}
                                                 />
-                                                {isExpanded ? (
-                                                    <NotificationGroupBranch
-                                                        variant="drawer"
-                                                        items={stack.rows}
-                                                        getKey={(row) =>
-                                                            String(row.id)
-                                                        }
-                                                        renderItem={
-                                                            renderSourceRow
-                                                        }
-                                                    />
-                                                ) : null}
-                                            </div>
+                                            </VrccNotificationStack>
                                         );
                                     })}
                                 </section>
