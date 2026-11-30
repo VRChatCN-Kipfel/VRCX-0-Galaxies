@@ -9,6 +9,9 @@ import {
     ExternalLinkIcon,
     EyeOffIcon,
     GlobeIcon,
+    GiftIcon,
+    TicketIcon,
+    BadgeCheckIcon,
     LinkIcon,
     MessageCircleIcon,
     PersonStandingIcon,
@@ -84,7 +87,24 @@ export function usesAvatar(notification: NotificationRow | null | undefined) {
 export function getDiscIcon(
     notification: NotificationRow | null | undefined
 ): LucideIcon {
-    const type = String(notification?.type || '');
+    const type = String(notification?.type || '').trim();
+    // 图标描述事件，不表示通知行为者；通用与未知类型保留铃铛。
+    switch (type) {
+        case 'vrcc.note.link':
+            return LinkIcon;
+        case 'vrcc.note.mutual':
+            return UsersRoundIcon;
+        case 'vrcc.note.gift':
+            return GiftIcon;
+        case 'vrcc.note.invite':
+            return TicketIcon;
+        case 'vrcc.note.yq':
+            return MessageCircleIcon;
+        case 'vrcc.note.map':
+            return GlobeIcon;
+        case 'vrcc.note.about':
+            return BadgeCheckIcon;
+    }
     if (type === 'event.announcement' || type === 'group.event.created') {
         return CalendarIcon;
     }

@@ -1,11 +1,23 @@
 import type { TFunction } from 'i18next';
-import { ReplyIcon } from 'lucide-react';
+import {
+    ReplyIcon,
+    LinkIcon,
+    UsersRoundIcon,
+    GiftIcon,
+    TicketIcon,
+    MessageCircleIcon,
+    GlobeIcon,
+    BadgeCheckIcon,
+    BellIcon
+} from 'lucide-react';
 import { describe, expect, it, vi } from 'vitest';
 
 import type { NotificationRow } from '@/repositories/notificationPersistenceRepository';
 
 import {
     buildOrderedActions,
+    getDiscIcon,
+    usesAvatar,
     type NotificationRowActionHandlers
 } from './notificationRowActions';
 
@@ -35,6 +47,28 @@ function buildActions(
         t
     });
 }
+
+describe('vrcc event icons', () => {
+    it.each([
+        ['link', LinkIcon],
+        ['mutual', UsersRoundIcon],
+        ['gift', GiftIcon],
+        ['invite', TicketIcon],
+        ['yq', MessageCircleIcon],
+        ['map', GlobeIcon],
+        ['about', BadgeCheckIcon]
+    ])('uses an event icon, not a player avatar, for %s', (kind, Icon) => {
+        const row = { type: `vrcc.note.${kind}` };
+        expect(getDiscIcon(row)).toBe(Icon);
+        expect(usesAvatar(row)).toBe(false);
+    });
+    it('does not infer an event from generic message text', () => {
+        expect(getDiscIcon({ type: 'vrcc.notice', message: '星轨相交' })).toBe(
+            BellIcon
+        );
+        expect(getDiscIcon({ type: 'vrcc.note.future' })).toBe(BellIcon);
+    });
+});
 
 describe('buildOrderedActions', () => {
     it('adds mark seen as the third action for an unseen friend request', () => {
