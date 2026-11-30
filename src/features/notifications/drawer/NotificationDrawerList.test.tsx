@@ -221,6 +221,52 @@ describe('NotificationDrawerList', () => {
         expect(screen.queryByText('world reminder')).toBeNull();
     });
 
+    it('renders sticky date sections in the source pane and recomputes them after filtering', () => {
+        const today = new Date();
+        today.setHours(12, 0, 0, 0);
+        const yesterday = new Date(today);
+        yesterday.setDate(yesterday.getDate() - 1);
+        useVrcNotificationStore.setState({
+            rows: [
+                {
+                    id: 'vrcc_n_today',
+                    type: 'vrcc.note.map',
+                    message: 'today world',
+                    createdAt: today.toISOString()
+                },
+                {
+                    id: 'vrcc_n_yesterday',
+                    type: 'vrcc.note.mutual',
+                    message: 'yesterday relationship',
+                    createdAt: yesterday.toISOString()
+                }
+            ]
+        });
+        renderDrawer([]);
+        fireEvent.click(screen.getByRole('tab', { name: 'vrcc.title' }));
+        expect(
+            screen.getByRole('heading', {
+                name: 'view.notification.feed.today'
+            }).className
+        ).toContain('sticky');
+        expect(
+            screen.getByRole('heading', {
+                name: 'view.notification.feed.yesterday'
+            })
+        ).toBeTruthy();
+        fireEvent.click(
+            screen.getByRole('button', {
+                name: 'side_panel.notification_center.vrcc_filter.maps'
+            })
+        );
+        expect(
+            screen.queryByRole('heading', {
+                name: 'view.notification.feed.yesterday'
+            })
+        ).toBeNull();
+        expect(screen.getByText('today world')).toBeTruthy();
+    });
+
     it('marks the end of the history once paging runs out of older rows', () => {
         useVrcNotificationStore.setState({ historyStatus: 'done' });
         renderDrawer([activity('not_reply_1', 3)]);

@@ -1,7 +1,9 @@
 import { ChevronRightIcon } from 'lucide-react';
-import { useEffect, useMemo, useRef, useState } from 'react';
+import { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { useTranslation } from 'react-i18next';
 
+import { formatDateFilter } from '@/lib/dateTime';
+import { useMinuteNowMs } from '@/lib/useMinuteNowMs';
 import type { NotificationRow } from '@/repositories/notificationPersistenceRepository';
 import { isUnseenNotification } from '@/shared/utils/notificationSeen';
 import { isVrccNotification } from '@/shared/utils/vrccNotification';
@@ -31,6 +33,7 @@ import {
     type NotificationSourceKey
 } from './NotificationSourceCapsule';
 import { useVrccNotificationSearch } from './useVrccNotificationSearch';
+import { sectionVrccNotifications } from './vrccNotificationDates';
 import { VrccNotificationFilterCapsule } from './VrccNotificationFilterCapsule';
 import {
     matchesVrccNotificationFilter,
@@ -101,6 +104,21 @@ export function NotificationDrawerList({
     );
     const scrollRef = useRef<HTMLDivElement>(null);
     const sentinelRef = useRef<HTMLDivElement>(null);
+    const [scrollbarGutter, setScrollbarGutter] = useState(0);
+    // 来源与工具栏共用滚动区的内容宽度，实际测量槽位而非写死滚动条像素。
+    useLayoutEffect(() => {
+        const root = scrollRef.current;
+        if (!root) return;
+        const measure = () =>
+            setScrollbarGutter(
+                Math.max(0, root.offsetWidth - root.clientWidth)
+            );
+        measure();
+        if (typeof ResizeObserver === 'undefined') return;
+        const observer = new ResizeObserver(measure);
+        observer.observe(root);
+        return () => observer.disconnect();
+    }, []);
     // 「我正在看哪一栏」不是配置，只在本次会话里保留。
     const [source, setSource] = useState<NotificationSourceKey>('vrchat');
     const [vrccFilter, setVrccFilter] = useState<VrccNotificationFilter>('all');
@@ -143,6 +161,11 @@ export function NotificationDrawerList({
                 matchesVrccNotificationFilter(row, vrccFilter)
             ),
         [displayedVrccRows, vrccFilter]
+    );
+    const nowMs = useMinuteNowMs();
+    const vrccDateSections = useMemo(
+        () => sectionVrccNotifications(filteredVrccRows, nowMs),
+        [filteredVrccRows, nowMs]
     );
     // 两个数字各算各的：总数里含站外提醒，VRChat 那一段要把它减掉。
     const sourceOptions = useMemo(
@@ -219,25 +242,30 @@ export function NotificationDrawerList({
 
     return (
         <div className="flex min-h-0 flex-1 flex-col">
-            <div className="px-4 pt-2">
-                <NotificationSourceCapsule
-                    value={source}
-                    options={sourceOptions}
-                    onChange={setSource}
-                    label={t('side_panel.notification_center.source_filter')}
-                    className="w-full"
-                />
+            <div className="shrink-0" style={{ paddingRight: scrollbarGutter }}>
+                <div className="px-4 pt-2">
+                    <NotificationSourceCapsule
+                        value={source}
+                        options={sourceOptions}
+                        onChange={setSource}
+                        label={t(
+                            'side_panel.notification_center.source_filter'
+                        )}
+                        className="w-full"
+                    />
+                </div>
+                {source === 'vrcc' ? (
+                    <VrccNotificationFilterCapsule
+                        value={vrccFilter}
+                        onChange={changeVrccFilter}
+                        query={vrccQuery}
+                        onQueryChange={changeVrccQuery}
+                    />
+                ) : null}
             </div>
-            {source === 'vrcc' ? (
-                <VrccNotificationFilterCapsule
-                    value={vrccFilter}
-                    onChange={changeVrccFilter}
-                    query={vrccQuery}
-                    onQueryChange={changeVrccQuery}
-                />
-            ) : null}
             <div
                 ref={scrollRef}
+                style={{ scrollbarGutter: 'stable' }}
                 className="min-h-0 flex-1 overflow-y-auto py-2"
             >
                 {source === 'vrcc' ? (
@@ -264,17 +292,39 @@ export function NotificationDrawerList({
                         </div>
                     ) : filteredVrccRows.length ? (
                         <div>
-                            {filteredVrccRows.map((row) => (
-                                <NotificationDrawerRow
-                                    key={`vrcc:${row.id}`}
-                                    notification={row}
-                                    isUnseen={isUnseenNotification(row)}
-                                    currentUserId={currentUserId}
-                                    canInviteFromCurrentLocation={
-                                        canInviteFromCurrentLocation
-                                    }
-                                    handlers={handlers}
-                                />
+                            {vrccDateSections.map((section, index) => (
+                                <section key={`${section.key}:${index}`}>
+                                    <h3
+                                        className="text-muted-foreground border-border/40 sticky top-0 z-10 mx-4 my-1 rounded-lg border px-3 py-1.5 text-xs font-medium"
+                                        style={{
+                                            backgroundColor:
+                                                'color-mix(in srgb, var(--foreground) 6%, var(--background))'
+                                        }}
+                                    >
+                                        {section.label === 'date'
+                                            ? formatDateFilter(
+                                                  section.timestamp,
+                                                  'date'
+                                              )
+                                            : section.label === 'unknown'
+                                              ? '-'
+                                              : t(
+                                                    `view.notification.feed.${section.label}`
+                                                )}
+                                    </h3>
+                                    {section.rows.map((row) => (
+                                        <NotificationDrawerRow
+                                            key={`vrcc:${row.id}`}
+                                            notification={row}
+                                            isUnseen={isUnseenNotification(row)}
+                                            currentUserId={currentUserId}
+                                            canInviteFromCurrentLocation={
+                                                canInviteFromCurrentLocation
+                                            }
+                                            handlers={handlers}
+                                        />
+                                    ))}
+                                </section>
                             ))}
                         </div>
                     ) : (
