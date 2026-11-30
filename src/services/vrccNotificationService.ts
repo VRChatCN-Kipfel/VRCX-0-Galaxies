@@ -2,7 +2,7 @@
 
 import { commands } from '@/platform/tauri/bindings';
 import { tauriClient } from '@/platform/tauri/client';
-import { openVrccTab } from '@/shared/utils/vrccNavigation';
+import { openVrccTab, type VrccTabTarget } from '@/shared/utils/vrccNavigation';
 import { useVrcNotificationStore } from '@/state/vrcNotificationStore';
 
 /**
@@ -22,9 +22,11 @@ const VRCC_NOTICES_CHANGED_EVENT = 'vrccNoticesChanged';
  * 先收起通知中心抽屉：它是浮层，不随路由关闭，不收起来的话跳过去的页面
  * 会被它盖住——和「查看全部」跳表格页是同样的处理。
  */
-export function openVrccNotificationCenter(): void {
+export function openVrccNotificationCenter(
+    tab: VrccTabTarget = 'notifications'
+): void {
     useVrcNotificationStore.getState().setCenterOpen(false);
-    openVrccTab('notifications');
+    openVrccTab(tab);
 }
 
 /**

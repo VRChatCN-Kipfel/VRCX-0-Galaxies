@@ -3,7 +3,7 @@
 // @vitest-environment jsdom
 
 import type { TFunction } from 'i18next';
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
 
 import type { NotificationRow } from '@/repositories/notificationPersistenceRepository';
 import { NAV_NAVIGATE_REQUESTED_EVENT } from '@/shared/events/navLayoutEvents';
@@ -11,6 +11,14 @@ import { VRCC_NOTIFICATION_TYPE } from '@/shared/utils/vrccNotification';
 import { useVrcNotificationStore } from '@/state/vrcNotificationStore';
 
 import { canDeclineNotification, openSender } from './notificationCenterUtils';
+
+vi.mock('@/services/dialogService', () => ({
+    openWorldDialog: vi.fn(),
+    openUserDialog: vi.fn(),
+    openGroupDialog: vi.fn(),
+    openAvatarDialog: vi.fn()
+}));
+import { openWorldDialog, openUserDialog } from '@/services/dialogService';
 
 const t = ((key: string) => key) as TFunction;
 
@@ -44,6 +52,32 @@ function captureNavigateRequests() {
 }
 
 describe('openSender', () => {
+    it('opens the crossings tab for a resolved crossing and closes the drawer', () => {
+        const navigate = captureNavigateRequests();
+        useVrcNotificationStore.setState({ isCenterOpen: true });
+        try {
+            openSender(
+                { ...vrccRow(), message: '刚刚有一颗星和你星轨相交。' },
+                t
+            );
+            expect(navigate.targets).toEqual(['/vrcc?tab=crossings']);
+            expect(useVrcNotificationStore.getState().isCenterOpen).toBe(false);
+        } finally {
+            navigate.stop();
+        }
+    });
+    it('opens a structured source world without treating a legacy sender as a player', () => {
+        openSender(
+            {
+                ...vrccRow(),
+                link: 'vrcc:map:wrld_test',
+                senderUserId: 'usr_wrong'
+            },
+            t
+        );
+        expect(openWorldDialog).toHaveBeenCalledWith({ worldId: 'wrld_test' });
+        expect(openUserDialog).not.toHaveBeenCalled();
+    });
     /**
      * 站外提醒的行没有 VRChat 发送者可开，落点在 `link` 上：点了要跳到
      * 星遇同频自己的「提醒」页，而不是浏览器或一个空的玩家资料。

@@ -80,6 +80,19 @@ describe('vrcc event icons', () => {
 });
 
 describe('buildOrderedActions', () => {
+    it.each([
+        ['vrcc:map:wrld_test', 'vrcc.current_map.open'],
+        ['vrcc:post:12', 'view.notification.actions.open_vrcc'],
+        ['vrcc:notifications', 'view.notification.actions.open_vrcc']
+    ])('offers only the supported source target for %s', (link, label) => {
+        const actions = buildActions(
+            { type: 'vrcc.notice', link },
+            createHandlers()
+        );
+        expect(actions.map(({ key, label: text }) => [key, text])).toEqual([
+            ['open-vrcc-target', label]
+        ]);
+    });
     it('adds mark seen as the third action for an unseen friend request', () => {
         const handlers = createHandlers();
         const notification: NotificationRow = {

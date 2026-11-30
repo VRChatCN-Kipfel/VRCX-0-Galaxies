@@ -34,12 +34,14 @@ import type {
 import { hasGroupIdPrefix } from '@/shared/constants/vrchatIds';
 import { canIgnoreNotificationLocally } from '@/shared/utils/notificationLifecycle';
 import { isUnseenNotification } from '@/shared/utils/notificationSeen';
+import { isVrccNotification } from '@/shared/utils/vrccNotification';
 import { resolveVrccNotificationEvent } from '@/shared/utils/vrccNotificationEvent';
 
 import {
     canDeclineNotification,
     getResponseLabel,
-    isNotificationExpired
+    isNotificationExpired,
+    openSender
 } from './notificationCenterUtils';
 import { getNotificationLinkScheme } from './notificationViewModel';
 
@@ -192,6 +194,23 @@ export function buildOrderedActions({
     t: TFunction;
 }): NotificationRowAction[] {
     const type = notification?.type;
+    if (isVrccNotification(notification)) {
+        const worldTarget = /^vrcc:map:wrld_[^\s:]+$/.test(
+            notification.link ?? ''
+        );
+        return [
+            {
+                key: 'open-vrcc-target',
+                label: t(
+                    worldTarget
+                        ? 'vrcc.current_map.open'
+                        : 'view.notification.actions.open_vrcc'
+                ),
+                Icon: worldTarget ? GlobeIcon : StarIcon,
+                onClick: () => openSender(notification, t)
+            }
+        ];
+    }
     const isRemoteSender = notification?.senderUserId !== currentUserId;
     const canReplyToBoop =
         isRemoteSender && type === 'boop' && Boolean(notification.senderUserId);

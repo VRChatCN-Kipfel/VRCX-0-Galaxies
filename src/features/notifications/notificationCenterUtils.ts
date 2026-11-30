@@ -26,6 +26,7 @@ import {
     isVrccNotification,
     isVrccNotificationLink
 } from '@/shared/utils/vrccNotification';
+import { resolveVrccNotificationEvent } from '@/shared/utils/vrccNotificationEvent';
 
 import { getNotificationBodyText } from './notificationViewModel';
 
@@ -213,7 +214,7 @@ function openNotificationLink(link: unknown) {
         const vrccWorld = value.startsWith('vrcc:map:')
             ? value.slice('vrcc:map:'.length).trim()
             : '';
-        if (vrccWorld.startsWith('wrld_')) {
+        if (/^wrld_[^\s:]+$/.test(vrccWorld)) {
             openWorldDialog({ worldId: vrccWorld });
             return true;
         }
@@ -256,6 +257,17 @@ export function openSender(
     notification: NotificationRow | null | undefined,
     t: TFunction
 ) {
+    if (isVrccNotification(notification)) {
+        if (resolveVrccNotificationEvent(notification).kind === 'cross') {
+            openVrccNotificationCenter('crossings');
+            return;
+        }
+        // 来源动作只认本来源链接，不用历史数据中的发送者字段推断玩家。
+        if (isVrccNotificationLink(notification?.link))
+            openNotificationLink(notification?.link);
+        else openVrccNotificationCenter();
+        return;
+    }
     const userId = String(notification?.senderUserId || '').trim();
     const type = String(notification?.type || '');
     if (
