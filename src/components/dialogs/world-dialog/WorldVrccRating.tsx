@@ -4,6 +4,9 @@ import { useQuery } from '@tanstack/react-query';
 import { useTranslation } from 'react-i18next';
 
 import { VrccStars } from '@/components/vrcc/VrccStars';
+import { useTiltGrid } from '@/lib/useTiltGrid';
+
+import '@/styles/vrcc-rating-card.css';
 import { useVrccConnection } from '@/repositories/vrccConnectionRepository';
 import {
     vrccMyMapPageQueryOptions,
@@ -49,7 +52,13 @@ import {
  * 那个组件在值为 `—` 时直接 `return null`，整行会消失。这里没有数据的图要
  * 显示「不在榜上」、「还没有人打分」这类明确结论，语义不同，所以单独做。
  */
-export function WorldVrccRating({ worldId }: { worldId: string }) {
+export function WorldVrccRating({
+    worldId,
+    onOpenVrcc
+}: {
+    worldId: string;
+    onOpenVrcc?: () => void;
+}) {
     const { t } = useTranslation();
     const isWorld = worldId.startsWith('wrld_');
     const query = useQuery({
@@ -86,6 +95,8 @@ export function WorldVrccRating({ worldId }: { worldId: string }) {
     if (query.isPending) {
         return (
             <WorldVrccRatingShell
+                key={worldId}
+                onOpenVrcc={onOpenVrcc}
                 intro={intro}
                 value={
                     <span className="text-foreground text-sm font-medium tabular-nums">
@@ -102,6 +113,8 @@ export function WorldVrccRating({ worldId }: { worldId: string }) {
     if (query.data === null) {
         return (
             <WorldVrccRatingShell
+                key={worldId}
+                onOpenVrcc={onOpenVrcc}
                 intro={intro}
                 value={<span className="text-muted-foreground">—</span>}
                 note={t('dialog.world.vrcc.not_listed')}
@@ -121,6 +134,8 @@ export function WorldVrccRating({ worldId }: { worldId: string }) {
     if (avg === null || raters <= 0) {
         return (
             <WorldVrccRatingShell
+                key={worldId}
+                onOpenVrcc={onOpenVrcc}
                 intro={intro}
                 value={<span className="text-muted-foreground">—</span>}
                 note={t('dialog.world.vrcc.no_rating')}
@@ -130,6 +145,8 @@ export function WorldVrccRating({ worldId }: { worldId: string }) {
 
     return (
         <WorldVrccRatingShell
+            key={worldId}
+            onOpenVrcc={onOpenVrcc}
             intro={intro}
             value={
                 <>
@@ -152,14 +169,23 @@ export function WorldVrccRating({ worldId }: { worldId: string }) {
 function WorldVrccRatingShell({
     intro,
     value,
-    note
+    note,
+    onOpenVrcc
 }: {
+    onOpenVrcc?: () => void;
     /** 地图介绍首段；没有时整行不渲染。 */
     intro: string | null;
     value: React.ReactNode;
     note: string | null;
 }) {
     const { t } = useTranslation();
+    const tiltRef = useTiltGrid<HTMLDivElement>({
+        amplitude: 7,
+        scale: 1,
+        glare: true,
+        track: 'area',
+        areaSelector: '[data-slot="dialog-content"]'
+    });
 
     // 独立成块：`mt-3` 与上面的概览卡片拉开间隔，`rounded-lg border bg-card`
     // 让它自成一个圆角容器。塞在概览卡片内部时它会和上面的世界 ID、
@@ -169,46 +195,77 @@ function WorldVrccRatingShell({
     // 这一块的核心信息就是「这是谁家的评分、有多少人打过分」，压成灰字之后
     // 整块像附注，和它独立成卡片的意图自相矛盾。来源声明仍然留在弱化层。
     return (
-        <div
-            // 导览要点亮这一块：它是**唯一一个不用切到「星遇同频」页签**
-            // 就能看到星遇分数的地方——玩家打开任何一张图的详情，第一眼就在
-            // 左栏看到它。锚点放在外壳上，三种状态（读取中、没人打分、有分数）
-            // 共用同一个节点。
-            data-tour="world-vrcc-rating-card"
-            className="bg-card mt-3 min-w-0 rounded-lg border p-2.5"
-        >
-            <div className="text-foreground truncate text-xs font-medium">
-                {t('dialog.world.vrcc.rating')}
-            </div>
-            {/*
-             * 介绍：标题之下、星级之上，左对齐的灰字。
-             *
-             * 高度封在**三行半**——`/me/maps/{world}/page` 给的是**完整介绍**
-             * （可能几百字），不封顶会把这块卡片撑成一面墙。留出半行是故意的：
-             * 看得见下一行被切掉，玩家才知道「后面还有」，而不是以为介绍就这么
-             * 长。用 `lh` 而不是写死像素，换字体大小不会算错行数。
-             *
-             * 只有带了 `maps` 权限的玩家才看得到：公开接口不给 `intro`。
-             */}
-            {intro ? (
-                <p className="text-muted-foreground mt-1 max-h-[3.5lh] overflow-hidden text-[11px] leading-snug break-words whitespace-pre-wrap">
-                    {intro}
-                </p>
-            ) : null}
-            {/* 读数贴右：`justify-end` 兑现原来 `ml-auto` 的位置。
+        <div ref={tiltRef} className="mt-3 min-w-0">
+            <div data-tilt="" className="vrcc-rating-card">
+                <div
+                    // 导览要点亮这一块：它是**唯一一个不用切到「星遇同频」页签**
+                    // 就能看到星遇分数的地方——玩家打开任何一张图的详情，第一眼就在
+                    // 左栏看到它。锚点放在外壳上，三种状态（读取中、没人打分、有分数）
+                    // 共用同一个节点。
+                    data-tour="world-vrcc-rating-card"
+                    role="button"
+                    aria-disabled={!onOpenVrcc}
+                    tabIndex={onOpenVrcc ? 0 : -1}
+                    aria-label={
+                        onOpenVrcc ? t('dialog.world.vrcc.tab') : undefined
+                    }
+                    onClick={() => {
+                        if (window.getSelection()?.toString().trim()) return;
+                        onOpenVrcc?.();
+                    }}
+                    onKeyDown={(event) => {
+                        if (
+                            onOpenVrcc &&
+                            (event.key === 'Enter' || event.key === ' ')
+                        ) {
+                            event.preventDefault();
+                            onOpenVrcc();
+                        }
+                    }}
+                    className="vrcc-rating-card__rotor bg-card focus-visible:outline-ring relative min-w-0 rounded-lg border p-2.5 focus-visible:outline-2 focus-visible:outline-offset-2"
+                    style={{ cursor: onOpenVrcc ? 'pointer' : undefined }}
+                >
+                    <div
+                        className="vrcc-rating-card__glare"
+                        aria-hidden="true"
+                    />
+                    <div className="vrcc-rating-card__sheen" aria-hidden="true">
+                        <div className="vrcc-rating-card__sheen-band" />
+                    </div>
+                    <div className="text-foreground truncate text-xs font-medium">
+                        {t('dialog.world.vrcc.rating')}
+                    </div>
+                    {/*
+                     * 介绍：标题之下、星级之上，左对齐的灰字。
+                     *
+                     * 高度封在**三行半**——`/me/maps/{world}/page` 给的是**完整介绍**
+                     * （可能几百字），不封顶会把这块卡片撑成一面墙。留出半行是故意的：
+                     * 看得见下一行被切掉，玩家才知道「后面还有」，而不是以为介绍就这么
+                     * 长。用 `lh` 而不是写死像素，换字体大小不会算错行数。
+                     *
+                     * 只有带了 `maps` 权限的玩家才看得到：公开接口不给 `intro`。
+                     */}
+                    {intro ? (
+                        <p className="text-muted-foreground mt-1 max-h-[3.5lh] overflow-hidden text-[11px] leading-snug break-words whitespace-pre-wrap">
+                            {intro}
+                        </p>
+                    ) : null}
+                    {/* 读数贴右：`justify-end` 兑现原来 `ml-auto` 的位置。
                 人数是下一行同一边缘，两行成一组。 */}
-            <div className="mt-1 flex min-w-0 justify-end">
-                <span className="flex shrink-0 items-center gap-1.5">
-                    {value}
-                </span>
-            </div>
-            {note ? (
-                <div className="text-foreground mt-1 text-right text-[11px] leading-tight">
-                    {note}
+                    <div className="mt-1 flex min-w-0 justify-end">
+                        <span className="flex shrink-0 items-center gap-1.5">
+                            {value}
+                        </span>
+                    </div>
+                    {note ? (
+                        <div className="text-foreground mt-1 text-right text-[11px] leading-tight">
+                            {note}
+                        </div>
+                    ) : null}
+                    <div className="text-muted-foreground/70 mt-1 text-[10px] leading-tight">
+                        {t('dialog.world.vrcc.source')}
+                    </div>
                 </div>
-            ) : null}
-            <div className="text-muted-foreground/70 mt-1 text-[10px] leading-tight">
-                {t('dialog.world.vrcc.source')}
             </div>
         </div>
     );

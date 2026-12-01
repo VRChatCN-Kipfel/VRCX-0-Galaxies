@@ -596,6 +596,10 @@ export function WorldDialogTabbedView({
     return (
         <EntityDialogScaffold className="gap-3">
             <EntityDialogTwoColumnLayout
+                // 扩展滚动视口而非缩窄卡片：负外边距抵消投影留白的内边距，
+                // 内容仍在原位置，倾斜后的边角落在真实可见的滚动区域内。
+                className="overflow-visible"
+                railClassName="-mx-4 -my-3 px-4 py-3"
                 railMaxHeight="50vh"
                 rail={
                     <>
@@ -607,7 +611,10 @@ export function WorldDialogTabbedView({
                             塞进概览卡片内部的话，它会和世界 ID、分享链接挤成
                             一片，读不出「这是另一家平台的数据」。 */}
                         {headerModel.world.id ? (
-                            <WorldVrccRating worldId={headerModel.world.id} />
+                            <WorldVrccRating
+                                worldId={headerModel.world.id}
+                                onOpenVrcc={() => changeTab('vrcc')}
+                            />
                         ) : null}
                     </>
                 }

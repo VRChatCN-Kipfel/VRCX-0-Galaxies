@@ -3,9 +3,12 @@
 // @vitest-environment jsdom
 
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
-import { cleanup, render, screen } from '@testing-library/react';
+import { cleanup, fireEvent, render, screen } from '@testing-library/react';
 import type { ReactNode } from 'react';
 import { afterEach, describe, expect, it, vi, beforeEach } from 'vitest';
+
+const tilt = vi.hoisted(() => ({ useTiltGrid: vi.fn(() => () => {}) }));
+vi.mock('@/lib/useTiltGrid', () => ({ useTiltGrid: tilt.useTiltGrid }));
 
 const appVrccMapPage = vi.fn();
 const appVrccMyMapPage = vi.fn();
@@ -112,6 +115,77 @@ describe('WorldVrccRating', () => {
             'text-right'
         );
         expect(stars.closest('div')?.className).toContain('justify-end');
+    });
+
+    it('评分外壳接入区域跟随与高光，不放大', async () => {
+        appVrccMapPage.mockResolvedValue(mapPage());
+        renderWithClient(<WorldVrccRating worldId="wrld_test" />);
+        await screen.findByText('8.4');
+
+        expect(tilt.useTiltGrid).toHaveBeenLastCalledWith({
+            amplitude: 7,
+            scale: 1,
+            glare: true,
+            track: 'area',
+            areaSelector: '[data-slot="dialog-content"]'
+        });
+        const anchor = document.querySelector(
+            '[data-tour="world-vrcc-rating-card"]'
+        );
+        expect(anchor?.classList.contains('vrcc-rating-card__rotor')).toBe(
+            true
+        );
+        expect(
+            anchor?.parentElement?.matches('[data-tilt].vrcc-rating-card')
+        ).toBe(true);
+        expect(anchor?.querySelector('[data-tilt-tip]')).toBeNull();
+        expect(
+            anchor
+                ?.querySelector('.vrcc-rating-card__glare')
+                ?.getAttribute('aria-hidden')
+        ).toBe('true');
+    });
+
+    it('扫光层不拦交互，更新数据不重播，换世界才重新挂载', async () => {
+        appVrccMapPage.mockResolvedValue(mapPage());
+        const view = renderWithClient(<WorldVrccRating worldId="wrld_test" />);
+        const sheen = document.querySelector('.vrcc-rating-card__sheen');
+        expect(sheen?.getAttribute('aria-hidden')).toBe('true');
+        expect(
+            sheen?.querySelector('.vrcc-rating-card__sheen-band')
+        ).toBeTruthy();
+        await screen.findByText('8.4');
+        expect(document.querySelector('.vrcc-rating-card__sheen')).toBe(sheen);
+        view.rerender(
+            <QueryClientProvider
+                client={
+                    new QueryClient({
+                        defaultOptions: { queries: { retry: false } }
+                    })
+                }
+            >
+                <WorldVrccRating worldId="wrld_other" />
+            </QueryClientProvider>
+        );
+        expect(document.querySelector('.vrcc-rating-card__sheen')).not.toBe(
+            sheen
+        );
+    });
+
+    it('整卡点击和键盘激活会打开星遇页签', async () => {
+        appVrccMapPage.mockResolvedValue(mapPage());
+        const open = vi.fn();
+        renderWithClient(
+            <WorldVrccRating worldId="wrld_test" onOpenVrcc={open} />
+        );
+        await screen.findByText('8.4');
+        const card = screen.getByRole('button', {
+            name: 'dialog.world.vrcc.tab'
+        });
+        fireEvent.click(screen.getByText('412 人打分'));
+        fireEvent.keyDown(card, { key: 'Enter' });
+        fireEvent.keyDown(card, { key: ' ' });
+        expect(open).toHaveBeenCalledTimes(3);
     });
 
     it('名次不出现在概览里', async () => {
