@@ -15,19 +15,22 @@ it('toggles the stack without rerendering its parent or already-created row chil
         parentRender();
         return (
             <VrccNotificationStack
-                rows={[
-                    { id: 'a', type: 'vrcc.note.mutual' },
-                    { id: 'b', type: 'vrcc.note.mutual' }
-                ]}
+                rows={Array.from({ length: 250 }, (_, index) => ({
+                    id: String(index),
+                    type: 'vrcc.note.mutual'
+                }))}
+                expansionState={{ initial: false, save: vi.fn() }}
             >
-                <Row />
+                {Array.from({ length: 250 }, (_, index) => (
+                    <Row key={index} />
+                ))}
             </VrccNotificationStack>
         );
     }
     render(<Parent />);
     const parentCount = parentRender.mock.calls.length;
     fireEvent.click(screen.getByRole('button', { expanded: false }));
-    expect(screen.getByText('row content')).toBeTruthy();
+    expect(screen.getAllByText('row content')).toHaveLength(250);
     const childCount = childRender.mock.calls.length;
     fireEvent.click(screen.getByRole('button', { expanded: true }));
     expect(parentRender).toHaveBeenCalledTimes(parentCount);

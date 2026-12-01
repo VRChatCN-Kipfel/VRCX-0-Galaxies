@@ -1,5 +1,12 @@
 import { ChevronRightIcon } from 'lucide-react';
-import { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
+import {
+    useCallback,
+    useEffect,
+    useLayoutEffect,
+    useMemo,
+    useRef,
+    useState
+} from 'react';
 import { useTranslation } from 'react-i18next';
 
 import { formatDateFilter } from '@/lib/dateTime';
@@ -32,14 +39,17 @@ import {
     NotificationSourceCapsule,
     type NotificationSourceKey
 } from './NotificationSourceCapsule';
-import { useVrccNotificationSearch } from './useVrccNotificationSearch';
+import { useVrccNotificationHistory } from './useVrccNotificationHistory';
+import {
+    VirtualVrccNotificationList,
+    useVirtualVrccNotificationRows
+} from './VirtualVrccNotificationList';
 import { sectionVrccNotifications } from './vrccNotificationDates';
 import { VrccNotificationFilterCapsule } from './VrccNotificationFilterCapsule';
 import {
     matchesVrccNotificationFilter,
     type VrccNotificationFilter
 } from './vrccNotificationFilters';
-import { VrccNotificationStack } from './VrccNotificationStack';
 import { stackVrccNotifications } from './vrccNotificationStacks';
 
 export type NotificationDrawerHandlers = NotificationRowActionHandlers & {
@@ -67,6 +77,7 @@ const GROUP_LABEL_KEYS: Record<NotificationLifecycleBucket, string> = {
  * 160px 大约是一屏的提示距离：滚到底之前就已经在读了，玩家看不到等待。
  */
 const HISTORY_ROOT_MARGIN = '160px';
+const EMPTY_VRCC_ROWS: NotificationRow[] = [];
 
 function notificationBuckets(
     value: NotificationCategories
@@ -138,25 +149,23 @@ export function NotificationDrawerList({
     const vrccUnseenCount = useVrcNotificationStore(
         (state) => state.vrccUnseenCount
     );
-    /**
-     * VRCC 栏的内容：本地表里属于站外的那些行。
-     *
-     * 现在先把**已经在 `rows` 里**的取出来渲染——首屏本来就含全部未读 + 最近
-     * 24 小时，所以刚连上时看到的就是这些。更早的星遇历史要等 P2 换成
-     * `/me/notes` 的独立查询再翻页：`loadOlderForCurrentUser` 翻的是通知总表，
-     * 游标不按来源切分。
-     */
+    // 有账号时只渲染独立历史窗口，不能把 store 全量数据合回有界页缓存。
+    // 无账号时保留本地展示 fallback。
     const vrccRows = useMemo(
         () => rows.filter((row) => isVrccNotification(row)),
         [rows]
     );
-    const searchResult = useVrccNotificationSearch(
+    const vrccHistory = useVrccNotificationHistory(
         currentUserId,
-        vrccQuery,
         source === 'vrcc',
-        rows
+        rows,
+        vrccQuery
     );
-    const displayedVrccRows = searchResult?.rows ?? vrccRows;
+    const displayedVrccRows = currentUserId
+        ? vrccHistory.rows
+        : vrccQuery
+          ? EMPTY_VRCC_ROWS
+          : vrccRows;
     const filteredVrccRows = useMemo(
         () =>
             displayedVrccRows.filter((row) =>
@@ -174,6 +183,18 @@ export function NotificationDrawerList({
                 })
             ),
         [filteredVrccRows, nowMs]
+    );
+    const virtualVrcc = useVirtualVrccNotificationRows(
+        source === 'vrcc' ? vrccDateSections : [],
+        JSON.stringify([source, currentUserId, vrccFilter, vrccQuery])
+    );
+    const { viewportRef } = virtualVrcc;
+    const mergedScrollRef = useCallback(
+        (node: HTMLDivElement | null) => {
+            scrollRef.current = node;
+            viewportRef(node);
+        },
+        [viewportRef]
     );
     // 两个数字各算各的：总数里含站外提醒，VRChat 那一段要把它减掉。
     const sourceOptions = useMemo(
@@ -230,6 +251,56 @@ export function NotificationDrawerList({
         return () => observer.disconnect();
     }, [hasAny, historyStatus, loadOlderForCurrentUser, source]);
 
+    const vrccSentinelRef = useRef<HTMLDivElement>(null);
+    // An empty filter keeps the sentinel visible: bound automatic probing so
+    // a rare/missing event does not silently walk the entire database history.
+    const emptyFilterPages = useRef(0);
+    useEffect(() => {
+        emptyFilterPages.current = 0;
+    }, [currentUserId, vrccFilter, vrccQuery, source]);
+    const {
+        status: vrccHistoryStatus,
+        done: vrccHistoryDone,
+        loadOlder: loadVrccOlder
+    } = vrccHistory;
+    useEffect(() => {
+        const sentinel = vrccSentinelRef.current;
+        const root = scrollRef.current;
+        if (
+            source !== 'vrcc' ||
+            !currentUserId ||
+            !sentinel ||
+            !root ||
+            vrccHistoryStatus !== 'ready' ||
+            vrccHistoryDone ||
+            typeof IntersectionObserver === 'undefined'
+        )
+            return;
+        const observer = new IntersectionObserver(
+            (entries) => {
+                if (!entries.some((entry) => entry.isIntersecting)) return;
+                if (!filteredVrccRows.length) {
+                    if (emptyFilterPages.current >= 5) return;
+                    emptyFilterPages.current += 1;
+                } else {
+                    emptyFilterPages.current = 0;
+                }
+                void loadVrccOlder();
+            },
+            { root, rootMargin: HISTORY_ROOT_MARGIN }
+        );
+        observer.observe(sentinel);
+        return () => observer.disconnect();
+    }, [
+        source,
+        vrccQuery,
+        currentUserId,
+        vrccHistoryStatus,
+        vrccHistoryDone,
+        loadVrccOlder,
+        filteredVrccRows.length
+    ]);
+
     function renderRow(
         bucket: NotificationLifecycleBucket,
         entry: NotificationDrawerEntry,
@@ -270,39 +341,44 @@ export function NotificationDrawerList({
                         onQueryChange={changeVrccQuery}
                     />
                 ) : null}
+                {source === 'vrcc' &&
+                currentUserId &&
+                (vrccHistory.hasNewer || vrccHistory.hasNewLatest) ? (
+                    <div className="flex items-center justify-center gap-3 px-4 py-2 text-xs">
+                        {vrccHistory.hasNewer ? (
+                            <button
+                                type="button"
+                                disabled={vrccHistoryStatus === 'loading'}
+                                onClick={() => void vrccHistory.loadNewer()}
+                            >
+                                {t('table.pagination.previous')}
+                            </button>
+                        ) : null}
+                        <button
+                            type="button"
+                            disabled={vrccHistoryStatus === 'loading'}
+                            onClick={() => {
+                                virtualVrcc.scrollToStart();
+                                void vrccHistory.reloadLatest();
+                            }}
+                        >
+                            {t('view.friend_log.latest')}
+                        </button>
+                    </div>
+                ) : null}
             </div>
             <div
-                ref={scrollRef}
+                ref={mergedScrollRef}
                 data-notification-scroll-viewport
                 style={{ scrollbarGutter: 'stable' }}
                 className="min-h-0 flex-1 overflow-y-auto py-2"
             >
                 {source === 'vrcc' ? (
-                    searchResult?.status === 'loading' ||
-                    searchResult?.status === 'error' ? (
-                        <div
-                            role="status"
-                            className="text-muted-foreground p-8 text-center text-sm"
-                        >
-                            {t(
-                                searchResult.status === 'loading'
-                                    ? 'side_panel.notification_center.vrcc_filter.searching'
-                                    : 'side_panel.notification_center.vrcc_filter.search_error'
-                            )}
-                            {searchResult.status === 'error' ? (
-                                <button
-                                    type="button"
-                                    className="text-foreground mx-auto mt-2 block text-xs underline"
-                                    onClick={searchResult.retry}
-                                >
-                                    {t('common.actions.refresh')}
-                                </button>
-                            ) : null}
-                        </div>
-                    ) : filteredVrccRows.length ? (
-                        <div>
-                            {vrccDateSections.map((section, index) => (
-                                <section key={`${section.key}:${index}`}>
+                    <>
+                        {filteredVrccRows.length ? (
+                            <VirtualVrccNotificationList
+                                virtual={virtualVrcc}
+                                renderDate={(section) => (
                                     <h3
                                         className="text-muted-foreground border-border/40 sticky top-0 z-10 mx-4 my-1 rounded-lg border px-3 py-1.5 text-xs font-medium"
                                         style={{
@@ -321,58 +397,86 @@ export function NotificationDrawerList({
                                                     `view.notification.feed.${section.label}`
                                                 )}
                                     </h3>
-                                    {section.stacks.map((stack) => {
-                                        const key = `vrcc:${section.key}:${stack.key}`;
-                                        const renderSourceRow = (
-                                            row: NotificationRow
-                                        ) => (
-                                            <NotificationDrawerRow
-                                                key={`vrcc:${row.id}`}
-                                                notification={row}
-                                                isUnseen={isUnseenNotification(
-                                                    row
-                                                )}
-                                                currentUserId={currentUserId}
-                                                canInviteFromCurrentLocation={
-                                                    canInviteFromCurrentLocation
-                                                }
-                                                handlers={handlers}
-                                            />
-                                        );
-                                        if (stack.rows.length === 1)
-                                            return renderSourceRow(
-                                                stack.rows[0]!
-                                            );
-                                        return (
-                                            <VrccNotificationStack
-                                                key={key}
-                                                rows={stack.rows}
-                                            >
-                                                <NotificationGroupBranch
-                                                    variant="drawer"
-                                                    items={stack.rows}
-                                                    getKey={(row) =>
-                                                        String(row.id)
-                                                    }
-                                                    renderItem={renderSourceRow}
-                                                />
-                                            </VrccNotificationStack>
-                                        );
-                                    })}
-                                </section>
-                            ))}
-                        </div>
-                    ) : (
-                        <div className="text-muted-foreground flex items-center justify-center p-8 text-center text-sm">
-                            {t(
-                                vrccQuery
-                                    ? 'side_panel.notification_center.vrcc_filter.search_empty'
-                                    : vrccFilter === 'all'
-                                      ? 'vrcc.notifications.empty'
-                                      : 'side_panel.notification_center.vrcc_filter.empty'
-                            )}
-                        </div>
-                    )
+                                )}
+                                renderRow={(row) => (
+                                    <NotificationDrawerRow
+                                        key={`vrcc:${row.id}`}
+                                        notification={row}
+                                        isUnseen={isUnseenNotification(row)}
+                                        currentUserId={currentUserId}
+                                        canInviteFromCurrentLocation={
+                                            canInviteFromCurrentLocation
+                                        }
+                                        handlers={handlers}
+                                    />
+                                )}
+                            />
+                        ) : !currentUserId || vrccHistoryStatus === 'ready' ? (
+                            <div className="text-muted-foreground flex items-center justify-center p-8 text-center text-sm">
+                                {t(
+                                    vrccQuery
+                                        ? 'side_panel.notification_center.vrcc_filter.search_empty'
+                                        : vrccFilter === 'all'
+                                          ? 'vrcc.notifications.empty'
+                                          : 'side_panel.notification_center.vrcc_filter.empty'
+                                )}
+                            </div>
+                        ) : null}
+                        {currentUserId ? (
+                            <>
+                                <div ref={vrccSentinelRef} aria-hidden="true" />
+                                {!filteredVrccRows.length &&
+                                !vrccHistoryDone &&
+                                vrccHistoryStatus === 'ready' ? (
+                                    <button
+                                        type="button"
+                                        className="text-muted-foreground w-full p-3 text-xs"
+                                        onClick={() => {
+                                            emptyFilterPages.current = 0;
+                                            void loadVrccOlder();
+                                        }}
+                                    >
+                                        {t(
+                                            'side_panel.notification_center.loading_older'
+                                        )}
+                                    </button>
+                                ) : null}
+                                {vrccHistoryStatus === 'loading' ? (
+                                    <div
+                                        role="status"
+                                        className="text-muted-foreground p-3 text-center text-xs"
+                                    >
+                                        {t(
+                                            vrccQuery
+                                                ? 'side_panel.notification_center.vrcc_filter.searching'
+                                                : 'side_panel.notification_center.loading_older'
+                                        )}
+                                    </div>
+                                ) : null}
+                                {vrccHistoryStatus === 'error' ? (
+                                    <button
+                                        type="button"
+                                        className="text-muted-foreground w-full p-3 text-xs"
+                                        onClick={vrccHistory.retry}
+                                    >
+                                        {t(
+                                            vrccQuery
+                                                ? 'side_panel.notification_center.vrcc_filter.search_error'
+                                                : 'view.friend_log.load_older_failed'
+                                        )}{' '}
+                                        · {t('common.actions.refresh')}
+                                    </button>
+                                ) : null}
+                                {vrccHistoryDone ? (
+                                    <div className="text-muted-foreground p-3 text-center text-xs">
+                                        {t(
+                                            'side_panel.notification_center.no_more_history'
+                                        )}
+                                    </div>
+                                ) : null}
+                            </>
+                        ) : null}
+                    </>
                 ) : (
                     <>
                         {hasAny ? (

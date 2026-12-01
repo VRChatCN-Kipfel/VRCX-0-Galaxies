@@ -9,11 +9,33 @@ import type { NotificationCategories } from '@/state/vrcNotificationStore';
 
 import { NotificationDrawerList } from './NotificationDrawerList';
 
+const history = vi.hoisted(() => ({
+    rows: [] as NotificationRow[],
+    status: 'ready',
+    done: false,
+    hasNewer: false,
+    hasNewLatest: false,
+    loadOlder: vi.fn(),
+    loadNewer: vi.fn(),
+    reloadLatest: vi.fn(),
+    retry: vi.fn()
+}));
+vi.mock('./useVrccNotificationHistory', () => ({
+    useVrccNotificationHistory: () => history
+}));
+
 vi.mock('../useNotificationActorImage', () => ({
     useNotificationActorImage: () => ''
 }));
 
 afterEach(() => {
+    history.rows = [];
+    history.status = 'ready';
+    history.done = false;
+    vi.unstubAllGlobals();
+    history.hasNewer = false;
+    history.hasNewLatest = false;
+    vi.clearAllMocks();
     // 翻页状态是全局 store 的：每个用例自己设，跑完必须还原。
     useVrcNotificationStore.setState({
         historyStatus: 'idle',
@@ -382,4 +404,113 @@ describe('NotificationDrawerList', () => {
         expect(screen.getByText('reply not_reply_1')).toBeTruthy();
         expect(screen.queryByText('reply not_reply_3')).toBeNull();
     });
+});
+
+it('uses only the owned history window and exposes previous/latest recovery', () => {
+    history.rows = [
+        { id: 'window', type: 'vrcc.notice', message: 'owned window' }
+    ];
+    history.hasNewer = true;
+    history.hasNewLatest = true;
+    useVrcNotificationStore.setState({
+        rows: [{ id: 'store', type: 'vrcc.notice', message: 'outside window' }]
+    });
+    render(
+        <NotificationDrawerList
+            categories={{
+                friend: { unseen: [], recent: [] },
+                group: { unseen: [], recent: [] },
+                other: { unseen: [], recent: [] }
+            }}
+            currentUserId="usr_test"
+            canInviteFromCurrentLocation={false}
+            handlers={handlers()}
+            onNavigateToTable={vi.fn()}
+        />
+    );
+    fireEvent.click(screen.getByRole('tab', { name: 'vrcc.title' }));
+    expect(screen.getByText('owned window')).toBeTruthy();
+    expect(screen.queryByText('outside window')).toBeNull();
+    const searchInput = screen.getByRole('textbox', {
+        name: 'side_panel.notification_center.vrcc_filter.search'
+    });
+    fireEvent.change(searchInput, { target: { value: 'owned' } });
+    fireEvent.keyDown(searchInput, { key: 'Enter' });
+    fireEvent.click(
+        screen.getByRole('button', { name: 'table.pagination.previous' })
+    );
+    expect(history.loadNewer).toHaveBeenCalledTimes(1);
+    const viewport = document.querySelector(
+        '[data-notification-scroll-viewport]'
+    )!;
+    viewport.scrollTop = 300;
+    fireEvent.click(
+        screen.getByRole('button', { name: 'view.friend_log.latest' })
+    );
+    expect(history.reloadLatest).toHaveBeenCalledTimes(1);
+    expect(viewport.scrollTop).toBe(0);
+});
+
+it('bounds empty-filter automatic page probes, supports manual continuation and disables recovery while loading', () => {
+    let callback!: IntersectionObserverCallback;
+    vi.stubGlobal(
+        'IntersectionObserver',
+        class {
+            constructor(cb: IntersectionObserverCallback) {
+                callback = cb;
+            }
+            observe() {}
+            disconnect() {}
+        }
+    );
+    history.hasNewer = true;
+    const props = {
+        categories: {
+            friend: { unseen: [], recent: [] },
+            group: { unseen: [], recent: [] },
+            other: { unseen: [], recent: [] }
+        },
+        currentUserId: 'usr_test',
+        canInviteFromCurrentLocation: false,
+        handlers: handlers(),
+        onNavigateToTable: vi.fn()
+    };
+    const { rerender } = render(<NotificationDrawerList {...props} />);
+    fireEvent.click(screen.getByRole('tab', { name: 'vrcc.title' }));
+    for (let page = 0; page < 12; page += 1)
+        callback(
+            [{ isIntersecting: true } as IntersectionObserverEntry],
+            {} as IntersectionObserver
+        );
+    expect(history.loadOlder).toHaveBeenCalledTimes(5);
+    fireEvent.click(
+        screen.getByRole('button', {
+            name: 'side_panel.notification_center.loading_older'
+        })
+    );
+    expect(history.loadOlder).toHaveBeenCalledTimes(6);
+    history.status = 'loading';
+    rerender(<NotificationDrawerList {...props} />);
+    expect(
+        (
+            screen.getByRole('button', {
+                name: 'table.pagination.previous'
+            }) as HTMLButtonElement
+        ).disabled
+    ).toBe(true);
+    expect(
+        (
+            screen.getByRole('button', {
+                name: 'view.friend_log.latest'
+            }) as HTMLButtonElement
+        ).disabled
+    ).toBe(true);
+    history.status = 'ready';
+    history.done = true;
+    rerender(<NotificationDrawerList {...props} />);
+    expect(
+        screen.queryByRole('button', {
+            name: 'side_panel.notification_center.loading_older'
+        })
+    ).toBeNull();
 });
