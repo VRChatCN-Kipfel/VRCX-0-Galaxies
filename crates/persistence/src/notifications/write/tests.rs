@@ -621,6 +621,108 @@ fn notification_v2_upsert_does_not_make_seen_rows_unseen() -> Result<(), Error> 
     Ok(())
 }
 
+#[test]
+fn vrcc_details_merge_preserves_poll_url_but_accepts_later_updates() -> Result<(), Error> {
+    let (_dir, db) = test_db("vrcc-details-merge")?;
+    let row = |id: &str, kind: &str, details: Value| {
+        json!({
+            "id": id, "createdAt": "2026-07-22T00:00:00Z", "type": kind, "details": details
+        })
+    };
+    for transactional in [false, true] {
+        let id = if transactional { "vrcc_43" } else { "vrcc_42" };
+        let write = |details: Value| -> Result<(), Error> {
+            let value = row(id, "vrcc.notice", details);
+            if transactional {
+                db.write_transaction(|tx| upsert_notification_v2(tx, "usrself", &value).map(|_| ()))
+            } else {
+                notification_add_v2(&db, "usr_self".into(), value)
+            }
+        };
+        // 创建表后再覆盖两个实际写入入口。
+        notification_add_v2(&db, "usr_self".into(), row(id, "vrcc.notice", json!({})))?;
+        write(json!({"vrcc":{"url":"https://vrcc.cc/match/first","title":"original"}}))?;
+        write(json!({}))?;
+        let details = || -> Result<Value, Error> {
+            let rows = rows_by_id(
+                &db,
+                "SELECT details FROM usrself_notifications_v2 WHERE id = @id",
+                id,
+            )?;
+            Ok(serde_json::from_str(rows[0][0].as_str().unwrap()).unwrap())
+        };
+        assert_eq!(details()?["vrcc"]["url"], "https://vrcc.cc/match/first");
+        write(json!({"vrcc":{"url":"https://vrcc.cc/match/second"}}))?;
+        assert_eq!(details()?["vrcc"]["url"], "https://vrcc.cc/match/second");
+        assert_eq!(details()?["vrcc"]["title"], "original");
+    }
+    for (id, kind) in [("not_ordinary", "invite"), ("vrcc_ordinary", "invite")] {
+        notification_add_v2(&db, "usr_self".into(), row(id, kind, json!({"old":true})))?;
+        notification_add_v2(&db, "usr_self".into(), row(id, kind, json!({})))?;
+        assert_eq!(
+            rows_by_id(
+                &db,
+                "SELECT details FROM usrself_notifications_v2 WHERE id = @id",
+                id
+            )?[0][0],
+            "{}"
+        );
+    }
+    notification_add_v2(
+        &db,
+        "usr_self".into(),
+        row(
+            "vrcc_n_42",
+            "vrcc.note.link",
+            json!({"vrcc":{"kind":"link","post":1}}),
+        ),
+    )?;
+    notification_add_v2(
+        &db,
+        "usr_self".into(),
+        row(
+            "vrcc_n_42",
+            "vrcc.note.map",
+            json!({"vrcc":{"kind":"map","post":null,"world":"wrld_new"}}),
+        ),
+    )?;
+    let rows = rows_by_id(
+        &db,
+        "SELECT details FROM usrself_notifications_v2 WHERE id = @id",
+        "vrcc_n_42",
+    )?;
+    let details: Value = serde_json::from_str(rows[0][0].as_str().unwrap()).unwrap();
+    assert_eq!(details["vrcc"]["kind"], "map");
+    assert_eq!(details["vrcc"]["world"], "wrld_new");
+    assert!(details["vrcc"].get("post").is_none());
+    Ok(())
+}
+
+#[test]
+fn read_cursor_excludes_notes_and_invalid_suffixes() -> Result<(), Error> {
+    let (_dir, db) = test_db("read-cursor-id-spaces")?;
+    for id in [
+        "vrcc_42",
+        "vrcc_43",
+        "vrcc_n_42",
+        "vrcc_",
+        "vrcc_42bad",
+        "other_42",
+        "other_43",
+    ] {
+        add_unseen_v2(&db, id, "vrcc.notice")?;
+    }
+    notification_mark_seen_up_to(&db, "usr_self".into(), "vrcc_", 42)?;
+    assert_eq!(seen_flag(&db, "vrcc_42")?, 1);
+    for id in ["vrcc_43", "vrcc_n_42", "vrcc_", "vrcc_42bad", "other_42"] {
+        assert_eq!(seen_flag(&db, id)?, 0, "{id}");
+    }
+    notification_mark_seen_up_to(&db, "usr_self".into(), "other_", 42)?;
+    assert_eq!(seen_flag(&db, "other_42")?, 1);
+    assert_eq!(seen_flag(&db, "other_43")?, 0);
+    Ok(())
+}
+
 /// 往 v2 表塞一行，只关心 id / type / seen。
 fn add_unseen_v2(db: &DatabaseService, id: &str, kind: &str) -> Result<(), Error> {
     notification_add_v2(

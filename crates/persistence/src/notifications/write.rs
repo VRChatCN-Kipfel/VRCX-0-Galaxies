@@ -163,6 +163,20 @@ pub fn notification_friend_requests_sync(
     })
 }
 
+/// VRCC 的 recent 比 poll 多 URL；只为这些行合并对象，普通通知仍整体替换。
+fn notification_details_update(table: &str) -> String {
+    format!(
+        "CASE WHEN substr(excluded.id, 1, 5) = 'vrcc_' \
+         AND substr(excluded.type, 1, 5) = 'vrcc.' \
+         AND json_valid({table}.details) AND json_valid(excluded.details) \
+         THEN CASE WHEN json_type({table}.details) = 'object' \
+                   AND json_type(excluded.details) = 'object' \
+                   THEN json_patch({table}.details, excluded.details) \
+                   ELSE excluded.details END \
+         ELSE excluded.details END"
+    )
+}
+
 pub fn notification_add_v2(
     db: &DatabaseService,
     user_id: String,
@@ -190,6 +204,10 @@ pub fn notification_add_v2(
         )))
         .collect::<Vec<_>>()
         .join(", ");
+    let updates = updates.replace(
+        "details = excluded.details",
+        &format!("details = {}", notification_details_update(&table)),
+    );
     let sql = format!("{insert} ON CONFLICT(id) DO UPDATE SET {updates}");
     db.execute_non_query(
         &sql,
@@ -369,6 +387,8 @@ pub fn notification_mark_seen_up_to(
         "UPDATE {table} SET seen = 1 \
          WHERE seen = 0 \
            AND substr(id, 1, @prefix_len) = @prefix \
+           AND length(substr(id, @prefix_len + 1)) > 0 \
+           AND substr(id, @prefix_len + 1) NOT GLOB '*[^0-9]*' \
            AND CAST(substr(id, @prefix_len + 1) AS INTEGER) <= @read"
     );
     db.execute_non_query(
@@ -589,8 +609,9 @@ pub(crate) fn upsert_notification_v2(
             "Notification v2 upsert requires id, createdAt, and type.".into(),
         ));
     }
+    let details_update = notification_details_update(&format!("{user_prefix}_notifications_v2"));
     tx.execute_non_query(
-        &format!("INSERT INTO {user_prefix}_notifications_v2 (id, created_at, updated_at, expires_at, type, link, link_text, message, title, image_url, seen, sender_user_id, sender_username, data, responses, details) VALUES (@id, @created_at, @updated_at, @expires_at, @type, @link, @link_text, @message, @title, @image_url, @seen, @sender_user_id, @sender_username, @data, @responses, @details) ON CONFLICT(id) DO UPDATE SET created_at = excluded.created_at, updated_at = excluded.updated_at, expires_at = excluded.expires_at, type = excluded.type, link = excluded.link, link_text = excluded.link_text, message = excluded.message, title = excluded.title, image_url = excluded.image_url, seen = MAX({user_prefix}_notifications_v2.seen, excluded.seen), sender_user_id = excluded.sender_user_id, sender_username = excluded.sender_username, data = excluded.data, responses = excluded.responses, details = excluded.details"),
+        &format!("INSERT INTO {user_prefix}_notifications_v2 (id, created_at, updated_at, expires_at, type, link, link_text, message, title, image_url, seen, sender_user_id, sender_username, data, responses, details) VALUES (@id, @created_at, @updated_at, @expires_at, @type, @link, @link_text, @message, @title, @image_url, @seen, @sender_user_id, @sender_username, @data, @responses, @details) ON CONFLICT(id) DO UPDATE SET created_at = excluded.created_at, updated_at = excluded.updated_at, expires_at = excluded.expires_at, type = excluded.type, link = excluded.link, link_text = excluded.link_text, message = excluded.message, title = excluded.title, image_url = excluded.image_url, seen = MAX({user_prefix}_notifications_v2.seen, excluded.seen), sender_user_id = excluded.sender_user_id, sender_username = excluded.sender_username, data = excluded.data, responses = excluded.responses, details = {details_update}"),
         &ParamsBuilder::new()
             .set("id", id)
             .set("created_at", created_at)

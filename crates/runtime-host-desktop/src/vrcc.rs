@@ -166,8 +166,8 @@ impl DesktopVrccRuntime {
     ///
     /// 形态 `vrcc_n_<noteId>`，两个要求同时满足：
     /// - 以 `vrcc_` 开头 —— 托盘排除（`LIKE 'vrcc_%'`）与前端整体识别都认它；
-    /// - `vrcc_n_` 之后是纯数字 —— 已读回标那套 `CAST(substr(...) AS INTEGER)`
-    ///   认纯数字，混进来非数字会被当成 0，一次回标把整批标成已读。
+    /// - `vrcc_n_` 之后是纯数字；提醒游标只匹配 `vrcc_` 后纯数字的行，
+    ///   因而不会把 notes 的 `n_` 后缀 CAST 成 0 后误标。
     ///
     /// `n_` 让 notes 与提醒（`vrcc_<noticeId>`）落在两个互不相干的编号空间：
     /// 两个接口的编号各自从 1 开始，同前缀会互相吞行。
@@ -388,46 +388,36 @@ impl DesktopVrccRuntime {
 
     /// 最近的提醒。`mark` 为 `true` 时同时把已读状态同步到账号（跨设备）。
     ///
-    /// 拿到结果后顺手让通知中心里那几行跟上服务端的已读游标，见
-    /// [`Self::settle_notice_rows`]。
+    /// 结果写进通知中心，与增量 poll 共用 id；read 缺失时不擅自标已读。
     pub async fn recent_notifications(
         &self,
         mark: bool,
     ) -> Result<VrccRecentNotifications, VrccFailure> {
+        let owner = (self.owner)();
         let recent = self
             .service
             .recent_notifications(mark)
             .await
             .map_err(|error| VrccFailure::from_error(&error))?;
-        self.settle_notice_rows(mark, recent.read);
+        ensure_notice_owner(&owner, &(self.owner)())?;
+        if let Some(owner) = owner {
+            self.persist_recent_for(&owner, &recent)?;
+        }
         Ok(recent)
     }
 
-    /// 让通知中心里那几行跟上服务端的已读游标。
-    ///
-    /// 服务端的 `read` 是唯一的已读权威：`id > read` 才算未读。玩家打开
-    /// 「提醒」页时前端传 `mark=true`，服务器把 `read` 推到最新；本地那些行
-    /// 到这里就该跟着变已读，否则角标只增不减。
-    ///
-    /// `read` 缺失（账号上还没记过已读）时只在 `viewed` 为真这一种情况下
-    /// 全部标已读——那表示玩家确实看过了整张列表，而不是「不知道」。
-    fn settle_notice_rows(&self, viewed: bool, read: Option<i64>) {
-        let Some(owner) = (self.owner)() else {
-            return;
-        };
-        let cutoff = match read {
-            Some(read) => read,
-            None if viewed => i64::MAX,
-            None => return,
-        };
-        if let Err(error) = vrcx_0_outbound_adapters::mark_vrcc_notice_rows_seen_up_to(
+    /// recent 与 poll 共用提醒编号空间；已读只采用服务端 read，不根据 mark 猜测。
+    fn persist_recent_for(
+        &self,
+        owner: &vrcx_0_core::OwnerId,
+        recent: &VrccRecentNotifications,
+    ) -> Result<usize, VrccFailure> {
+        persist_recent_notices(
             &self.db,
-            owner.as_str(),
-            Self::NOTICE_ROW_ID_PREFIX,
-            cutoff,
-        ) {
-            tracing::warn!(%error, "vrcc: could not settle notification-centre rows");
-        }
+            owner,
+            recent,
+            &Self::service_name_for(self.config.as_ref()),
+        )
     }
 
     pub async fn poll_notifications(
@@ -463,13 +453,10 @@ impl DesktopVrccRuntime {
             .map_err(|error| VrccFailure::from_error(&error))
     }
 
-    /// 拉一次 `me/notes` 并写进通知中心，返回写成功的条数。
+    /// 兼容命令：同步 recent(false) 与 notes，不发远程 mark 写操作。
     ///
-    /// **只在玩家打开抽屉时调用**：`me/notes` 属于「第一份读」（每个授权每天
-    /// 1000 次），不能进后台轮询，否则光这一项一天就要 1440 次。
-    ///
-    /// 已读直接采用服务端的 `seen`：那是权威结论，本地那套 id 游标只适用于
-    /// `/me/notifications` 的 `read` 游标，两者不是一回事。
+    /// 只在玩家打开抽屉时调用；两种接口分别落入提醒与 notes 编号空间。
+    /// 旧服务器缺 notes 仍保留 recent，权限或写库失败返回错误而非成功条数。
     pub async fn sync_notes(&self) -> Result<usize, VrccFailure> {
         // 没连上时直接返回 0：抽屉每次打开都会调它，报错只会在日志里刷噪音。
         if !self.service.snapshot().connected {
@@ -478,19 +465,18 @@ impl DesktopVrccRuntime {
         let Some(owner) = (self.owner)() else {
             return Ok(0);
         };
-        let Some(notes) = self
-            .service
-            .notes()
-            .await
-            .map_err(|error| VrccFailure::from_error(&error))?
-        else {
-            return Ok(0);
-        };
         let sender = Self::service_name_for(self.config.as_ref());
-        // 身份（头像/星名）**不在这里补**：`/me/notes` 没有星号，任何"按编号猜
-        // 星友"的关联都会给玩家配上别人的头像。要身份得走 `me/inbox` /
-        // `me/mutuals` 那一层（见设计文档的"星卡区"）。
-        Ok(persist_notes(&self.db, &owner, &notes.notes, &sender))
+        sync_notice_sources(
+            NoticeSyncContext {
+                db: &self.db,
+                owner: &owner,
+                current_owner: self.owner.as_ref(),
+                sender: &sender,
+            },
+            || self.service.recent_notifications(false),
+            || self.service.notes(),
+        )
+        .await
     }
 
     /// 当前所在地图在地图榜上的状态。`off` 的地图返回 `None`（不给看）。
@@ -734,6 +720,7 @@ impl DesktopVrccRuntime {
         let service = Arc::clone(&self.service);
         let db = Arc::clone(&self.db);
         let config = self.config.clone();
+        let current_owner = Arc::clone(&self.owner);
         let base = Self::BACKGROUND_POLL_BASE;
         let jitter = Self::BACKGROUND_POLL_JITTER;
 
@@ -747,6 +734,7 @@ impl DesktopVrccRuntime {
             let dispatcher = Arc::clone(&dispatcher);
             let event_sink = Arc::clone(&event_sink);
             let owner = owner.clone();
+            let current_owner = Arc::clone(&current_owner);
             let stop = Arc::clone(&stop);
             async move {
                 // 去重状态在**所有轮次之间共享**，这是关键：服务端游标长期不动，
@@ -803,6 +791,7 @@ impl DesktopVrccRuntime {
                             owner: &owner,
                             unread_at: &mut unread_at,
                             service_name: &service_name,
+                            current_owner: current_owner.as_ref(),
                         };
                         match poll_once(ctx).await {
                             Ok(outcome) => {
@@ -942,6 +931,7 @@ struct PollContext<'a> {
     owner: &'a vrcx_0_core::OwnerId,
     unread_at: &'a mut Option<Instant>,
     service_name: &'a str,
+    current_owner: &'a (dyn Fn() -> Option<vrcx_0_core::OwnerId> + Send + Sync),
 }
 
 async fn poll_once(ctx: PollContext<'_>) -> Result<PollOutcome, VrccError> {
@@ -954,6 +944,7 @@ async fn poll_once(ctx: PollContext<'_>) -> Result<PollOutcome, VrccError> {
         owner,
         unread_at,
         service_name,
+        current_owner,
     } = ctx;
 
     let first_poll = service.notifications_cursor().is_none();
@@ -966,6 +957,11 @@ async fn poll_once(ctx: PollContext<'_>) -> Result<PollOutcome, VrccError> {
         Err(error) if error.is_throttled() => Vec::new(),
         Err(error) => return Err(error),
     };
+
+    if current_owner().as_ref() != Some(owner) {
+        tracing::warn!("vrcc: poll response discarded after account change");
+        return Ok(PollOutcome::default());
+    }
 
     // 落库要放在选通知之前：系统通知每轮最多弹 `MAX_NOTIFIED_PER_POLL` 条，
     // 但**这一轮拉到的每一条**都该进通知中心，否则超出的那几条就凭空消失了
@@ -1009,7 +1005,23 @@ async fn poll_once(ctx: PollContext<'_>) -> Result<PollOutcome, VrccError> {
             Ok(None) => {
                 if first_poll || !fresh.is_empty() {
                     match service.recent_notifications(false).await {
-                        Ok(_) => outcome.changed = true,
+                        Ok(recent) => {
+                            if current_owner().as_ref() != Some(owner) {
+                                tracing::warn!(
+                                    "vrcc: recent fallback discarded after account change"
+                                );
+                                return Ok(PollOutcome::default());
+                            }
+                            match persist_recent_notices(db, owner, &recent, service_name) {
+                                Ok(written) => {
+                                    outcome.persisted += written;
+                                    outcome.changed = true;
+                                }
+                                Err(error) => {
+                                    tracing::warn!(%error, "vrcc: recent fallback persistence failed")
+                                }
+                            }
+                        }
                         Err(error)
                             if classify_vrcc_error(&error).0 == VrccErrorKind::NeedsReauth =>
                         {
@@ -1069,6 +1081,153 @@ impl NotifiedIds {
     }
 }
 
+struct NoticeSyncContext<'a> {
+    db: &'a DatabaseService,
+    owner: &'a vrcx_0_core::OwnerId,
+    current_owner: &'a (dyn Fn() -> Option<vrcx_0_core::OwnerId> + Send + Sync),
+    sender: &'a str,
+}
+
+/// 延迟构造第二个读取，避免 recent await 期间换号后仍请求新账号的 notes。
+async fn sync_notice_sources<R, N>(
+    ctx: NoticeSyncContext<'_>,
+    recent: impl FnOnce() -> R,
+    notes: impl FnOnce() -> N,
+) -> Result<usize, VrccFailure>
+where
+    R: std::future::Future<Output = Result<VrccRecentNotifications, VrccError>>,
+    N: std::future::Future<Output = Result<Option<VrccNotes>, VrccError>>,
+{
+    let recent = recent().await.map_err(|error| {
+        tracing::warn!(%error, "vrcc: recent notification sync failed");
+        VrccFailure::from_error(&error)
+    })?;
+    ensure_notice_owner(&Some(ctx.owner.clone()), &(ctx.current_owner)())?;
+    let written = persist_recent_notices(ctx.db, ctx.owner, &recent, ctx.sender)?;
+    let notes = notes().await.map_err(|error| {
+        tracing::warn!(%error, "vrcc: notes sync failed after recent notification sync");
+        VrccFailure::from_error(&error)
+    })?;
+    ensure_notice_owner(&Some(ctx.owner.clone()), &(ctx.current_owner)())?;
+    match notes {
+        Some(notes) => Ok(written + persist_notes(ctx.db, ctx.owner, &notes.notes, ctx.sender)?),
+        None => Ok(written),
+    }
+}
+
+/// await 前后只接受同一账号；失效响应不能写入新账号的通知表。
+fn ensure_notice_owner(
+    expected: &Option<vrcx_0_core::OwnerId>,
+    current: &Option<vrcx_0_core::OwnerId>,
+) -> Result<(), VrccFailure> {
+    if expected == current {
+        return Ok(());
+    }
+    tracing::warn!("vrcc: notification sync discarded after account change");
+    Err(local_notice_failure("notification sync account changed"))
+}
+
+fn local_notice_failure(message: impl Into<String>) -> VrccFailure {
+    VrccFailure {
+        kind: VrccErrorKind::Other,
+        layer: vrcx_0_vrcc_client::ErrorLayer::Client,
+        need: None,
+        transport_kind: None,
+        op: None,
+        message: message.into(),
+    }
+}
+
+/// 接受官方 /match/ 相对路径或同站 HTTPS 地址，拒绝凭据、端口及其它站点。
+fn safe_recent_url(raw: Option<&str>) -> Option<String> {
+    let raw = raw?.trim();
+    if (!raw.starts_with("/match/") && !raw.starts_with("https://"))
+        || raw.contains('\\')
+        || raw.chars().any(char::is_control)
+    {
+        return None;
+    }
+    if let Some(absolute) = raw.strip_prefix("https://") {
+        let authority = absolute.split(['/', '?', '#']).next()?;
+        if authority.contains([':', '@']) {
+            return None;
+        }
+    }
+    let origin = url::Url::parse(vrcx_0_vrcc_client::VRCC_SITE_ORIGIN).ok()?;
+    let resolved = origin.join(raw).ok()?;
+    if resolved.scheme() != "https"
+        || resolved.host_str() != origin.host_str()
+        || !resolved.username().is_empty()
+        || resolved.password().is_some()
+        || resolved.port().is_some()
+        || !resolved.path().starts_with("/match/")
+    {
+        return None;
+    }
+    Some(resolved.to_string())
+}
+
+fn recent_notice_row(
+    item: &vrcx_0_contracts::vrcc::VrccRecentNotificationItem,
+    read: Option<i64>,
+    now: &str,
+    sender: &str,
+) -> serde_json::Value {
+    let mut row = notice_row(
+        &vrcx_0_contracts::vrcc::VrccNotificationItem {
+            id: item.id,
+            title: item.title.clone(),
+            body: item.body.clone(),
+            at: item.at,
+        },
+        now,
+        sender,
+    );
+    // recent 原正文包括显式空串，不用标题替代服务端实际给出的 body。
+    if let Some(body) = &item.body {
+        row["message"] = json!(body);
+    }
+    row["seen"] = json!(read.is_some_and(|read| item.id <= read));
+    row["details"] = json!({"vrcc": {"noticeId": item.id, "title": item.title}});
+    if let Some(url) = safe_recent_url(item.url.as_deref()) {
+        row["details"]["vrcc"]["url"] = json!(url);
+    }
+    row
+}
+
+fn persist_recent_notices(
+    db: &DatabaseService,
+    owner: &vrcx_0_core::OwnerId,
+    recent: &VrccRecentNotifications,
+    sender: &str,
+) -> Result<usize, VrccFailure> {
+    let now = vrcx_0_core::time::now_iso();
+    for item in &recent.items {
+        vrcx_0_outbound_adapters::upsert_vrcc_notice_row(
+            db,
+            owner.as_str(),
+            recent_notice_row(item, recent.read, &now, sender),
+        )
+        .map_err(|error| {
+            tracing::warn!(notice_id = item.id, %error, "vrcc: recent notice persistence failed");
+            local_notice_failure(error.to_string())
+        })?;
+    }
+    if let Some(read) = recent.read {
+        vrcx_0_outbound_adapters::mark_vrcc_notice_rows_seen_up_to(
+            db,
+            owner.as_str(),
+            DesktopVrccRuntime::NOTICE_ROW_ID_PREFIX,
+            read,
+        )
+        .map_err(|error| {
+            tracing::warn!(%error, "vrcc: notification read cursor persistence failed");
+            local_notice_failure(error.to_string())
+        })?;
+    }
+    Ok(recent.items.len())
+}
+
 /// 把一条提醒写成通知中心的一行。
 ///
 /// 纯函数：不碰库、不读时钟（时间由调用方给）。行的形状在这里收口，
@@ -1088,8 +1247,8 @@ fn notice_row(
         .map(vrcx_0_core::time::iso_millis)
         .unwrap_or_else(|| fallback_created_at.to_string());
     let title = notice.title.as_deref().unwrap_or_default().trim();
-    let body = notice.body.as_deref().unwrap_or_default().trim();
-    // 正文一栏只放正文，不拼接标题。
+    let body = notice.body.as_deref().unwrap_or_default();
+    // 正文原样保留（包括空白与换行），不拼接标题。
     //
     // 抽屉行经 `getNotificationMessage` 会把 `title` 与 `message` 两列**再拼
     // 一次**；先前把标题拼进正文，又让 `title` 与发送者同名，于是同一条提醒
@@ -1258,15 +1417,15 @@ fn note_row(
     })
 }
 
-/// 把一页 `me/notes` 写进通知中心。逐条写、单条失败只记日志。
+/// 把一页 `me/notes` 写进通知中心。失败明确返回，不伪装同步成功。
 fn persist_notes(
     db: &DatabaseService,
     owner: &vrcx_0_core::OwnerId,
     notes: &[vrcx_0_contracts::vrcc::VrccNote],
     sender: &str,
-) -> usize {
+) -> Result<usize, VrccFailure> {
     if notes.is_empty() {
-        return 0;
+        return Ok(0);
     }
     let now = vrcx_0_core::time::now_iso();
     let mut written = 0usize;
@@ -1281,10 +1440,11 @@ fn persist_notes(
                     %error,
                     "vrcc: note could not be written to the notification centre"
                 );
+                return Err(local_notice_failure(error.to_string()));
             }
         }
     }
-    written
+    Ok(written)
 }
 
 /// 处理一批刚拉到的新提醒：挑出要弹的、交给通知分发器。
@@ -1610,6 +1770,235 @@ fn select_notices_to_notify(
 mod tests {
     use super::*;
     use vrcx_0_contracts::vrcc::VrccNotificationItem;
+
+    #[tokio::test]
+    async fn sync_reads_recent_when_notes_absent_and_reports_scope_failures_and_owner_changes() {
+        let path = std::env::temp_dir().join(format!(
+            "vrcc-sync-{}-{}.sqlite3",
+            std::process::id(),
+            std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .unwrap()
+                .as_nanos()
+        ));
+        {
+            let db = DatabaseService::new(&path).unwrap();
+            let owner = vrcx_0_core::OwnerId::new("usr_self");
+            let current = std::sync::Mutex::new(Some(owner.clone()));
+            let get_owner = || current.lock().unwrap().clone();
+            let ctx = || NoticeSyncContext {
+                db: &db,
+                owner: &owner,
+                current_owner: &get_owner,
+                sender: "sender",
+            };
+            let recent = || async {
+                Ok(
+                    serde_json::from_value::<VrccRecentNotifications>(json!({"read":null,"items":[
+                        {"id":42,"body":"正文","at":1700000000000_i64,"url":"/match/inbox"}
+                    ]}))
+                    .unwrap(),
+                )
+            };
+            assert_eq!(
+                sync_notice_sources(ctx(), recent, || async { Ok(None) })
+                    .await
+                    .unwrap(),
+                1
+            );
+            let denied = sync_notice_sources(ctx(), recent, || async {
+                Err(VrccError::new(
+                    vrcx_0_vrcc_client::ErrorLayer::Server,
+                    vrcx_0_vrcc_client::ErrorDetail::Http(vrcx_0_vrcc_client::HttpDetail {
+                        status: 403,
+                        error: "scope".into(),
+                        need: Some("notes".into()),
+                        ..Default::default()
+                    }),
+                ))
+            })
+            .await
+            .unwrap_err();
+            assert_eq!(denied.kind, VrccErrorKind::MissingScope);
+            assert_eq!(denied.need.as_deref(), Some("notes"));
+            let switched = sync_notice_sources(ctx(), recent, || async {
+                *current.lock().unwrap() = Some(vrcx_0_core::OwnerId::new("usr_other"));
+                tokio::task::yield_now().await;
+                Ok(Some(
+                    serde_json::from_value::<VrccNotes>(
+                        json!({"notes":[{"id":7,"text":"must not persist"}]}),
+                    )
+                    .unwrap(),
+                ))
+            })
+            .await;
+            assert!(switched.is_err());
+            let connection = rusqlite::Connection::open(&path).unwrap();
+            let count: i64 = connection
+                .query_row("SELECT COUNT(*) FROM usrself_notifications_v2", [], |row| {
+                    row.get(0)
+                })
+                .unwrap();
+            assert_eq!(count, 1);
+            *current.lock().unwrap() = Some(owner.clone());
+            let notes_called = std::sync::atomic::AtomicBool::new(false);
+            assert!(sync_notice_sources(
+                ctx(),
+                || async {
+                    *current.lock().unwrap() = None;
+                    tokio::task::yield_now().await;
+                    recent().await
+                },
+                || {
+                    notes_called.store(true, std::sync::atomic::Ordering::Relaxed);
+                    async { Ok(None) }
+                }
+            )
+            .await
+            .is_err());
+            assert!(!notes_called.load(std::sync::atomic::Ordering::Relaxed));
+        }
+        let _ = std::fs::remove_file(path);
+    }
+
+    #[test]
+    fn recent_real_shape_keeps_body_timestamp_title_and_server_read() {
+        let recent: VrccRecentNotifications = serde_json::from_value(json!({
+            "items": [
+                {"id": 42, "title": "原标题", "body": "  原正文\n", "at": 1700000000000_i64, "url": "/match/inbox?star=8"},
+                {"id": 43, "body": "未读", "at": 1700000000001_i64, "url": null}
+            ],
+            "read": 42
+        })).unwrap();
+        let row = recent_notice_row(&recent.items[0], recent.read, "fallback", "星遇同频");
+        assert_eq!(row["id"], "vrcc_42");
+        assert_eq!(row["message"], "  原正文\n");
+        assert_eq!(row["createdAt"], "2023-11-14T22:13:20.000Z");
+        assert_eq!(row["details"]["vrcc"]["title"], "原标题");
+        assert_eq!(
+            row["details"]["vrcc"]["url"],
+            "https://vrcc.cc/match/inbox?star=8"
+        );
+        assert_eq!(row["seen"], true);
+        assert_eq!(
+            recent_notice_row(&recent.items[1], recent.read, "x", "y")["seen"],
+            false
+        );
+        assert_eq!(
+            recent_notice_row(&recent.items[0], None, "x", "y")["seen"],
+            false
+        );
+        assert_ne!(
+            row["id"],
+            note_row(&note_at(42, None, None, None, None), "x", "y")["id"]
+        );
+    }
+
+    #[test]
+    fn recent_urls_are_restricted_to_safe_official_match_paths() {
+        for safe in ["/match/inbox?star=8", "https://vrcc.cc/match/post/42"] {
+            assert!(safe_recent_url(Some(safe)).is_some(), "{safe}");
+        }
+        for unsafe_url in [
+            "//evil.test/match/x",
+            "https://evil.test/match/x",
+            "javascript:alert(1)",
+            "file:///match/x",
+            "http://vrcc.cc/match/x",
+            "https://vrcc.cc:443/match/x",
+            "https://vrcc.cc:444/match/x",
+            "https://u:p@vrcc.cc/match/x",
+            "/match/../../evil",
+            "/match/\\evil",
+            "/match/\nx",
+            "https://vrcc.cc.evil/match/x",
+        ] {
+            assert!(safe_recent_url(Some(unsafe_url)).is_none(), "{unsafe_url}");
+        }
+        assert!(safe_recent_url(None).is_none());
+    }
+
+    #[test]
+    fn notice_owner_check_rejects_account_switch_and_logout() {
+        let owner = Some(vrcx_0_core::OwnerId::new("usr_first"));
+        assert!(ensure_notice_owner(&owner, &owner).is_ok());
+        assert!(ensure_notice_owner(&owner, &None).is_err());
+        assert!(
+            ensure_notice_owner(&owner, &Some(vrcx_0_core::OwnerId::new("usr_second"))).is_err()
+        );
+        assert!(ensure_notice_owner(&None, &None).is_ok());
+        assert!(ensure_notice_owner(&None, &owner).is_err());
+    }
+
+    #[test]
+    fn recent_persistence_followed_by_poll_keeps_url_and_separate_notes() {
+        let path = std::env::temp_dir().join(format!(
+            "vrcc-recent-{}-{}.sqlite3",
+            std::process::id(),
+            std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .unwrap()
+                .as_nanos()
+        ));
+        {
+            let db = DatabaseService::new(&path).unwrap();
+            let owner = vrcx_0_core::OwnerId::new("usr_self");
+            let recent: VrccRecentNotifications =
+                serde_json::from_value(json!({"read":42,"items":[
+                    {"id":42,"body":"正文","at":1700000000000_i64,"url":"/match/inbox"}
+                ]}))
+                .unwrap();
+            assert_eq!(
+                persist_notes(
+                    &db,
+                    &owner,
+                    &[note_at(42, Some("link"), Some("note"), None, Some(false))],
+                    "sender"
+                )
+                .unwrap(),
+                1
+            );
+            assert_eq!(
+                persist_recent_notices(&db, &owner, &recent, "sender").unwrap(),
+                1
+            );
+            assert_eq!(
+                persist_notices(&db, &owner, &[item(42, None, Some("正文"))], "sender"),
+                1
+            );
+            let connection = rusqlite::Connection::open(&path).unwrap();
+            let mut statement = connection
+                .prepare("SELECT id, seen, details FROM usrself_notifications_v2 ORDER BY id")
+                .unwrap();
+            let rows: Vec<Vec<serde_json::Value>> = statement
+                .query_map([], |row| {
+                    Ok(vec![
+                        json!(row.get::<_, String>(0)?),
+                        json!(row.get::<_, i64>(1)?),
+                        json!(row.get::<_, String>(2)?),
+                    ])
+                })
+                .unwrap()
+                .collect::<Result<_, _>>()
+                .unwrap();
+            assert_eq!(rows.len(), 2);
+            assert_eq!(rows[0][0], "vrcc_42");
+            assert_eq!(rows[0][1], 1);
+            let details: serde_json::Value =
+                serde_json::from_str(rows[0][2].as_str().unwrap()).unwrap();
+            assert_eq!(details["vrcc"]["url"], "https://vrcc.cc/match/inbox");
+            assert_eq!(rows[1][0], "vrcc_n_42");
+            assert_eq!(rows[1][1], 0);
+            assert!(persist_recent_notices(
+                &db,
+                &vrcx_0_core::OwnerId::new("invalid!"),
+                &recent,
+                "sender"
+            )
+            .is_err());
+        }
+        let _ = std::fs::remove_file(path);
+    }
 
     fn item(id: i64, title: Option<&str>, body: Option<&str>) -> VrccNotificationItem {
         VrccNotificationItem {
