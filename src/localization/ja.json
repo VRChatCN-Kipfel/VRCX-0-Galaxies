@@ -1328,6 +1328,8 @@
             "title": "通知センター",
             "view_more": "さらに表示",
             "mark_all_read": "すべて既読にする",
+            "vrcc_remote_read": "通知の既読を同期",
+            "vrcc_remote_read_hint": "最近の通知のみ同期します。通知履歴は含みません",
             "marking_all_read": "既読にしています…",
             "mark_read_failed": "既読にできませんでした",
             "mark_as_read": "既読にする",

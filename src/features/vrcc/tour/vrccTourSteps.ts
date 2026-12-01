@@ -1,8 +1,10 @@
 // SPDX-License-Identifier: MPL-2.0
 
+import { openVrccNotificationCenter } from '@/services/vrccNotificationService';
 import { openVrccTab, type VrccTabTarget } from '@/shared/utils/vrccNavigation';
 import { useDialogStore } from '@/state/dialogStore';
 import { useVrccUnreadStore } from '@/state/vrccUnreadStore';
+import { useVrcNotificationStore } from '@/state/vrcNotificationStore';
 
 import type { TourStep } from './vrccTour';
 
@@ -12,7 +14,7 @@ import type { TourStep } from './vrccTour';
  * ## 顺序
  *
  * 照玩家真正会走的路径：认识入口 → 连接 → 地图榜（所在地图 / 榜单 / 排序 /
- * 详情 / 概览 / 打分短评）→ 提醒（视图切换 / 未读红点 / 点开看原文）→
+ * 详情 / 概览 / 打分短评）→ 提醒（紧凑入口 / 抽屉来源 / 筛选）→
  * 连上（在线状态 / 社区群）→ 星轨相交 → 用量与结束。
  *
  * ## 每步只讲一个动作
@@ -64,6 +66,7 @@ let openedWorld: string | null = null;
 function backToPage(): void {
     openedWorld = null;
     useDialogStore.getState().closeDialog();
+    useVrcNotificationStore.getState().setCenterOpen(false);
 }
 
 /**
@@ -86,6 +89,16 @@ function onPage(tab?: VrccTabTarget): () => void {
         backToPage();
         if (tab) openVrccTab(tab);
     };
+}
+
+/** 抽屉准备必须幂等，等待锚点时不反复关闭再打开。 */
+function onNotificationCenter(): void {
+    openedWorld = null;
+    useDialogStore.getState().closeDialog();
+    const state = useVrcNotificationStore.getState();
+    if (!state.isCenterOpen || state.centerSource !== 'vrcc') {
+        openVrccNotificationCenter();
+    }
 }
 
 function openFirstBoardWorld(): void {
@@ -389,54 +402,35 @@ export function buildVrccTour(): readonly TourStep[] {
             blockInteraction: false
         },
 
-        // ── 提醒 ──────────────────────────────────────────────────
+        // ── 统一提醒入口与抽屉 ─────────────────────────────────────
         {
-            element: '[data-tour="vrcc-notif-header"]',
-            // 从详情页回来：关掉对话框、切到提醒页。
-            prepareNext: onPage('notifications'),
-            prepare: onPage('notifications'),
-            titleKey: 'vrcc.tour.notif_views.title',
-            descriptionKey: 'vrcc.tour.notif_views.description',
-            side: 'bottom',
-            align: 'start',
-            skipIfMissing: true
-        },
-        {
-            // 高亮**红点区本身**，不是整个表头。
-            //
-            // 之前用的是 `vrcc-notif-header`，和上一步（视图切换）同一个锚点：
-            // 同一块区域讲两遍，而且高亮框罩住的是「切换按钮 + 一片空白」，
-            // 文案却在讲那四个数字——说的和指的完全不是一回事。
-            element: '[data-tour="vrcc-unread-counts"]',
-            // 红点区在**提醒页**的表头右侧。带参数不能省：万一上一步被跳过、
-            // 或玩家自己切走了，这里不切页就找不到锚点，接下去会连锁失败。
-            prepareNext: onPage('notifications'),
-            prepare: onPage('notifications'),
+            element: '[data-tour="vrcc-notification-shortcuts"]',
+            prepareNext: onPage('maps'),
+            prepare: onPage('maps'),
             titleKey: 'vrcc.tour.unread.title',
             descriptionKey: 'vrcc.tour.unread.description',
             side: 'bottom',
-            align: 'end',
-            // 星轨相交被服务端关掉、或一个计数都没有时这一块不存在，
-            // 跳过比停在空白上好。
-            skipIfMissing: true
+            align: 'start'
         },
         {
-            element: '[data-tour="vrcc-notif-list"]',
-            // **这一步必须自己也切页。**
-            //
-            // 早先它什么都没写，靠上一步（视图切换）切到提醒页。但只要上一步
-            // 被跳过（它也有 `skipIfMissing`），页面就停在别处，这一步必然
-            // 找不到锚点、也被跳过——而 driver 的跳过是**递归**的，于是连着
-            // 跳好几步，玩家看到的是「卡一下直接到结尾」。
-            prepareNext: onPage('notifications'),
-            prepare: onPage('notifications'),
+            element: '[data-tour="notification-center-source"]',
+            prepareNext: onNotificationCenter,
+            prepare: onNotificationCenter,
+            titleKey: 'vrcc.tour.notif_views.title',
+            descriptionKey: 'vrcc.tour.notif_views.description',
+            side: 'left',
+            align: 'start',
+            waitForElement: 4000
+        },
+        {
+            element: '[data-tour="notification-center-filters"]',
+            prepareNext: onNotificationCenter,
+            prepare: onNotificationCenter,
             titleKey: 'vrcc.tour.notif_open.title',
             descriptionKey: 'vrcc.tour.notif_open.description',
-            // 列表占满剩余高度、左右都占满，上方是视图切换与红点那一行。
-            // 放 `bottom` 压在列表下缘：那一行刚讲完，不该被盖住。
-            side: 'bottom',
-            align: 'end',
-            skipIfMissing: true
+            side: 'left',
+            align: 'start',
+            waitForElement: 4000
         },
 
         // ── 连上 ──────────────────────────────────────────────────

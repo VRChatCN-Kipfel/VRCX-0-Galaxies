@@ -1269,6 +1269,8 @@
             "title": "알림 센터",
             "view_more": "더 많이 보기",
             "mark_all_read": "모두 읽음으로 표시",
+            "vrcc_remote_read": "알림을 읽음으로 동기화",
+            "vrcc_remote_read_hint": "최근 알림만 동기화하며 알림 기록은 포함하지 않습니다",
             "marking_all_read": "읽음으로 표시하는 중…",
             "mark_read_failed": "읽음으로 표시하지 못했습니다",
             "mark_as_read": "읽음으로 표시",

@@ -1160,6 +1160,8 @@
             "title": "Centre de notifications",
             "view_more": "Voir plus",
             "mark_all_read": "Tout marquer comme lu",
+            "vrcc_remote_read": "Synchroniser les alertes comme lues",
+            "vrcc_remote_read_hint": "Synchronise uniquement les alertes récentes, pas l'historique des notifications",
             "mark_as_read": "Marquer comme lu",
             "more_actions": "Plus d'actions",
             "join_now": "Rejoindre",

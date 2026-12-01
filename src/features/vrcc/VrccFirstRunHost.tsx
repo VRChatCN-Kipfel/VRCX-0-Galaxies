@@ -7,6 +7,7 @@ import { openVrccTab } from '@/shared/utils/vrccNavigation';
 import { useRuntimeStore } from '@/state/runtimeStore';
 import { useVrccFirstRunStore } from '@/state/vrccFirstRunStore';
 import { useVrccForceAnnouncementStore } from '@/state/vrccForceAnnouncementStore';
+import { useVrcNotificationStore } from '@/state/vrcNotificationStore';
 
 import { retranslateTour, startTour, stopTour } from './tour/vrccTour';
 import { buildVrccTour } from './tour/vrccTourSteps';
@@ -94,6 +95,8 @@ export function VrccFirstRunHost() {
             // 走完或中途关掉都记 `seen`：玩家已经知道这件事存在了。
             record('seen');
             state.closeManual();
+            // Esc 中途退出通知步骤时，也收起导览打开的抽屉。
+            useVrcNotificationStore.getState().setCenterOpen(false);
         });
     };
 

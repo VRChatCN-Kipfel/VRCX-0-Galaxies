@@ -42,7 +42,7 @@ import type { VrccCrossingStar, VrccStarCard } from '../vrccApi';
 import { VrccCrossingsPanel } from './VrccCrossingsPanel';
 import { VrccMapsPanel } from './VrccMapsPanel';
 import { VrccMutualsPanel } from './VrccMutualsPanel';
-import { VrccNotificationsPanel, toAbsolute } from './VrccNotificationsPanel';
+import { toAbsolute } from './VrccNotificationsPanel';
 
 afterEach(() => {
     cleanup();
@@ -270,40 +270,6 @@ describe('VrccCrossingsPanel', () => {
             />
         );
         expect(screen.getByText('vrcc.crossings.need_connect')).toBeTruthy();
-    });
-});
-
-function renderNotifications(unread: {
-    inbox?: number;
-    cross?: number | null;
-    chats?: number;
-    notes?: number;
-}) {
-    render(
-        <VrccNotificationsPanel
-            connected
-            recent={{ items: [], read: 0 }}
-            unread={unread}
-            view="recent"
-            notes={null}
-            notesSupported={null}
-            onViewChange={() => {}}
-            onConnect={() => {}}
-            onOpenWorld={() => {}}
-        />
-    );
-}
-
-describe('VrccNotificationsPanel', () => {
-    it('令牌没有 crossings 时不显示「星轨相交」，而不是显示 0', () => {
-        renderNotifications({ inbox: 2, chats: 1, notes: 0 });
-        expect(screen.getByText(/vrcc\.unread\.inbox/)).toBeTruthy();
-        expect(screen.queryByText(/vrcc\.unread\.cross/)).toBeNull();
-    });
-
-    it('有 crossings 时照常显示，0 也显示', () => {
-        renderNotifications({ inbox: 0, cross: 0, chats: 0, notes: 0 });
-        expect(screen.getByText(/vrcc\.unread\.cross/)).toBeTruthy();
     });
 });
 

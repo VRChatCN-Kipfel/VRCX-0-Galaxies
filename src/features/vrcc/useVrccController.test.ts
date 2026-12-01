@@ -256,21 +256,13 @@ describe('useVrccController', () => {
         vi.useRealTimers();
     });
 
-    it('打开「提醒」页签时用 mark=true 同步账号已读', async () => {
+    it('切换页面不会隐式同步 recent 已读', async () => {
         const { result } = renderHook(() => useVrccController());
         await waitFor(() => expect(result.current.loading).toBe(false));
         mocks.recentNotifications.mockClear();
-
-        act(() => result.current.setTab('notifications'));
-
-        await waitFor(() =>
-            expect(mocks.recentNotifications).toHaveBeenCalledWith(true)
-        );
-        // 只有这一次是 true——后台轮询不会传 true。
-        const trues = mocks.recentNotifications.mock.calls.filter(
-            (call) => call[0] === true
-        );
-        expect(trues).toHaveLength(1);
+        act(() => result.current.setTab('maps'));
+        act(() => result.current.setTab('me'));
+        expect(mocks.recentNotifications).not.toHaveBeenCalled();
     });
 
     it('初次加载的提醒拉取不带 mark', async () => {
@@ -662,7 +654,9 @@ describe('useVrccController', () => {
         await waitFor(() => expect(result.current.loading).toBe(false));
         await waitFor(() => expect(mocks.unread).toHaveBeenCalled());
 
-        act(() => result.current.setNotificationsView('notes'));
+        await act(async () => {
+            await result.current.refreshNotes();
+        });
         await waitFor(() => expect(result.current.notesSupported).toBe(false));
         expect(result.current.unread).toBeNull();
         expect(result.current.announcements).toBeNull();
@@ -670,14 +664,15 @@ describe('useVrccController', () => {
         expect(mocks.toastAdd).not.toHaveBeenCalled();
     });
 
-    it('切到「通知」才拉通知中心', async () => {
+    it('保留显式刷新 notes API，不在加载时多拉', async () => {
         const { result } = renderHook(() => useVrccController());
         await waitFor(() => expect(result.current.loading).toBe(false));
         expect(mocks.notes).not.toHaveBeenCalled();
 
-        act(() => result.current.setNotificationsView('notes'));
+        await act(async () => {
+            await result.current.refreshNotes();
+        });
         await waitFor(() => expect(mocks.notes).toHaveBeenCalledTimes(1));
-        expect(result.current.notificationsView).toBe('notes');
         await waitFor(() => expect(result.current.notesSupported).toBe(true));
     });
 

@@ -3,7 +3,13 @@
 // @vitest-environment jsdom
 
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
-import { act, cleanup, render } from '@testing-library/react';
+import {
+    act,
+    cleanup,
+    fireEvent,
+    render,
+    screen
+} from '@testing-library/react';
 import type { PropsWithChildren } from 'react';
 import { MemoryRouter, useNavigate, useSearchParams } from 'react-router';
 import { afterEach, describe, expect, it, vi } from 'vitest';
@@ -27,7 +33,13 @@ const controller = vi.hoisted(() => ({
     hidden: false,
     checked: true,
     // 默认给足权限；要测「没开这个功能」的用例自己改。
-    scope: 'profile notifications maps mutuals crossings' as string | null
+    scope: 'profile notifications maps mutuals crossings' as string | null,
+    unread: null as {
+        inbox: number;
+        chats: number;
+        cross?: number;
+        notes: number;
+    } | null
 }));
 
 vi.mock('./useVrccController', () => ({
@@ -46,8 +58,7 @@ vi.mock('./useVrccController', () => ({
         boardQuery: '',
         boardSortSupported: true,
         recent: null,
-        unread: null,
-        notificationsView: 'recent',
+        unread: controller.unread,
         notes: null,
         notesSupported: null,
         announcements: null,
@@ -69,7 +80,6 @@ vi.mock('./useVrccController', () => ({
         refreshBoards: vi.fn(),
         setBoardSort: vi.fn(),
         setBoardQuery: vi.fn(),
-        setNotificationsView: vi.fn(),
         beginDeviceAuth: vi.fn(),
         disconnect: vi.fn(),
         openWorld: vi.fn(),
@@ -95,9 +105,6 @@ vi.mock('@/ui/shadcn/tabs', () => ({
 vi.mock('./components/VrccMapsPanel', () => ({
     VrccMapsPanel: () => null
 }));
-vi.mock('./components/VrccNotificationsPanel', () => ({
-    VrccNotificationsPanel: () => null
-}));
 vi.mock('./components/VrccMutualsPanel', () => ({
     VrccMutualsPanel: () => null
 }));
@@ -111,6 +118,22 @@ vi.mock('./components/VrccCurrentMapCard', () => ({
     VrccCurrentMapCard: () => null
 }));
 
+const openCenter = vi.hoisted(() => vi.fn());
+const openLink = vi.hoisted(() => vi.fn());
+vi.mock('@/services/vrccNotificationService', () => ({
+    openVrccNotificationCenter: openCenter
+}));
+vi.mock('./useOpenExternalLink', () => ({
+    useOpenExternalLink: () => ({ open: openLink, pending: false })
+}));
+vi.mock('react-i18next', async (importOriginal) => ({
+    ...(await importOriginal<typeof import('react-i18next')>()),
+    useTranslation: () => ({
+        t: (key: string) => key,
+        i18n: { language: 'en' }
+    })
+}));
+
 import { VrccPage } from './VrccPage';
 
 afterEach(() => {
@@ -121,6 +144,9 @@ afterEach(() => {
     controller.checked = true;
     controller.scope = 'profile notifications maps mutuals crossings';
     controller.setTab.mockReset();
+    controller.unread = null;
+    openCenter.mockReset();
+    openLink.mockReset();
 });
 
 /** 地址栏当前的样子：查询串 + 一个供用例调用的 `navigate`。 */
@@ -163,7 +189,8 @@ describe('VrccPage 的 ?tab= 深链', () => {
     it('落到请求的页签，并把参数清掉', () => {
         renderPage('/vrcc?tab=notifications');
 
-        expect(controller.setTab).toHaveBeenCalledWith('notifications');
+        expect(openCenter).toHaveBeenCalledOnce();
+        expect(controller.setTab).not.toHaveBeenCalled();
         expect(view.search).not.toContain('tab=');
     });
 
@@ -172,7 +199,7 @@ describe('VrccPage 的 ?tab= 深链', () => {
         // 通知。早先用一个永不复位的 `applied` 布尔挡重入，这一次会被吞掉。
         renderPage('/vrcc');
         await deepLink('/vrcc?tab=notifications');
-        expect(controller.setTab).toHaveBeenLastCalledWith('notifications');
+        expect(openCenter).toHaveBeenCalledOnce();
 
         await deepLink('/vrcc?tab=mutuals');
         expect(controller.setTab).toHaveBeenLastCalledWith('mutuals');
@@ -221,15 +248,51 @@ describe('VrccPage 的 ?tab= 深链', () => {
         expect(controller.setTab).not.toHaveBeenCalled();
     });
 
-    it('未连接时先不落页签，参数也不消费', () => {
-        // `setTab` 在未连接时自己会返回，那时「提醒」页的已读同步也一并跳过，
-        // 页签落过去而同步没发生。等连上再落。
+    it('未连接时旧提醒深链也打开统一抽屉并消费参数', () => {
         controller.connected = false;
-        renderPage('/vrcc?tab=notifications');
-
+        renderPage('/vrcc?tab=notifications&keep=1');
         expect(controller.setTab).not.toHaveBeenCalled();
-        expect(view.search).toContain('tab=notifications');
+        expect(openCenter).toHaveBeenCalledOnce();
+        expect(view.search).toBe('keep=1');
     });
+
+    it('重复旧提醒深链每次均打开统一抽屉', async () => {
+        renderPage('/vrcc?tab=notifications');
+        await deepLink('/vrcc?tab=notifications');
+        expect(openCenter).toHaveBeenCalledTimes(2);
+    });
+
+    it('紧凑入口使用原网页、页面和统一抽屉，不保留旧提醒 tab', () => {
+        controller.unread = { inbox: 2, chats: 3, cross: 4, notes: 5 };
+        const { container } = renderPage('/vrcc');
+        expect(screen.queryByText('vrcc.tab.notifications')).toBeNull();
+        expect(
+            container.querySelector('[data-tour="vrcc-notification-shortcuts"]')
+        ).toBeTruthy();
+        fireEvent.click(screen.getByText('vrcc.unread.inbox'));
+        fireEvent.click(screen.getByText('vrcc.unread.chats'));
+        expect(openLink.mock.calls).toEqual([
+            ['https://vrcc.cc/match/?tab=inbox'],
+            ['https://vrcc.cc/match/?tab=inbox']
+        ]);
+        fireEvent.click(screen.getByText('vrcc.unread.cross'));
+        expect(controller.setTab).toHaveBeenCalledWith('crossings');
+        fireEvent.click(screen.getByText('vrcc.unread.notes'));
+        expect(openCenter).toHaveBeenCalledOnce();
+    });
+
+    it.each(['hidden', 'unchecked', 'scope'])(
+        'cross 入口尊重 %s，不改远端总数',
+        (reason) => {
+            controller.unread = { inbox: 2, chats: 3, cross: 4, notes: 5 };
+            if (reason === 'hidden') controller.hidden = true;
+            if (reason === 'unchecked') controller.checked = false;
+            if (reason === 'scope') controller.scope = 'profile notifications';
+            renderPage('/vrcc');
+            expect(screen.queryByText('vrcc.unread.cross')).toBeNull();
+            expect(screen.getByText('14')).toBeTruthy();
+        }
+    );
 
     /**
      * 两个页签**不需要连接**，未连接时也要立刻落过去。
