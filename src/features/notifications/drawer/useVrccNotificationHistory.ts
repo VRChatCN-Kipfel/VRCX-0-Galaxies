@@ -1,0 +1,299 @@
+import { useCallback, useEffect, useRef, useState } from 'react';
+
+import {
+    queryVrccNotifications,
+    type NotificationCursor,
+    type NotificationRow
+} from '@/repositories/notificationPersistenceRepository';
+
+export const VRCC_HISTORY_PAGE_SIZE = 50;
+export const VRCC_HISTORY_MAX_PAGES = 5;
+type Page = { rows: NotificationRow[]; done: boolean };
+type History = {
+    owner: string;
+    query: string;
+    pages: Page[];
+    status: 'loading' | 'ready' | 'error';
+    hasNewer: boolean;
+    hasNewLatest: boolean;
+};
+type Operation = 'latest' | 'older' | 'newer';
+function rowCursor(
+    row: NotificationRow | undefined
+): NotificationCursor | undefined {
+    if (
+        !row ||
+        typeof row.id !== 'string' ||
+        !row.id ||
+        typeof row.createdAt !== 'string' ||
+        !row.createdAt
+    )
+        return undefined;
+    return { createdAt: row.createdAt, id: row.id };
+}
+function sameCursor(
+    a: NotificationCursor | undefined,
+    b: NotificationCursor | undefined
+) {
+    return a?.id === b?.id && a?.createdAt === b?.createdAt;
+}
+/** 最多保存五个原始查询页。丢页只释放内存，不修改数据库；after查询恢复紧邻的新页。 */
+export function useVrccNotificationHistory(
+    userId: string | undefined,
+    enabled: boolean,
+    revision: readonly NotificationRow[],
+    query = ''
+) {
+    const [history, setHistory] = useState<History | null>(null);
+    const state = useRef<History | null>(null);
+    const active = useRef({ userId, enabled, query, epoch: 0 });
+    if (
+        active.current.userId !== userId ||
+        active.current.enabled !== enabled ||
+        active.current.query !== query
+    )
+        active.current = {
+            userId,
+            enabled,
+            query,
+            epoch: active.current.epoch + 1
+        };
+    const epoch = active.current.epoch;
+    const generation = useRef(0);
+    const pending = useRef(false);
+    const latest = useRef<NotificationCursor | undefined>(undefined);
+    const probe = useRef(0);
+    const failedOperation = useRef<Operation>('latest');
+    const publish = useCallback((value: History | null) => {
+        state.current = value;
+        setHistory(value);
+    }, []);
+    const revisionRef = useRef(revision);
+    revisionRef.current = revision;
+    const checkLatest = useCallback(() => {
+        if (
+            !enabled ||
+            !userId ||
+            state.current?.owner !== userId ||
+            state.current.query !== query ||
+            !state.current.pages.length
+        )
+            return;
+        const current = generation.current;
+        const ticket = ++probe.current;
+        void queryVrccNotifications({
+            userId,
+            ...(query ? { search: query } : {}),
+            limit: 1
+        }).then(
+            (rows) => {
+                if (
+                    current !== generation.current ||
+                    ticket !== probe.current ||
+                    active.current.userId !== userId ||
+                    active.current.epoch !== epoch ||
+                    !active.current.enabled
+                )
+                    return;
+                publish({
+                    ...state.current!,
+                    hasNewLatest: !sameCursor(
+                        rowCursor(rows[0]),
+                        latest.current
+                    )
+                });
+            },
+            () => {
+                /* 探测失败保留当前提示，下一revision再次探测。 */
+            }
+        );
+    }, [enabled, userId, query, epoch, publish]);
+    const run = useCallback(
+        async (operation: Operation) => {
+            const initialRevision = revisionRef.current;
+            if (
+                !userId ||
+                !enabled ||
+                active.current.userId !== userId ||
+                active.current.epoch !== epoch ||
+                !active.current.enabled
+            )
+                return;
+            const value = state.current;
+            if (
+                operation !== 'latest' &&
+                (pending.current ||
+                    value?.owner !== userId ||
+                    value.query !== query ||
+                    !value.pages.length)
+            )
+                return;
+            if (operation === 'older' && value?.pages.at(-1)?.done) return;
+            if (operation === 'newer' && !value?.hasNewer) return;
+            const current =
+                operation === 'latest'
+                    ? ++generation.current
+                    : generation.current;
+            if (operation === 'latest') ++probe.current;
+            pending.current = true;
+            failedOperation.current = operation;
+            publish(
+                operation === 'latest'
+                    ? {
+                          owner: userId,
+                          query,
+                          pages: [],
+                          status: 'loading',
+                          hasNewer: false,
+                          hasNewLatest: false
+                      }
+                    : { ...value!, status: 'loading' }
+            );
+            const valid = () =>
+                current === generation.current &&
+                active.current.userId === userId &&
+                active.current.epoch === epoch &&
+                active.current.enabled;
+            try {
+                let rows: NotificationRow[];
+                let hasNewer = value?.hasNewer ?? false;
+                if (operation === 'newer') {
+                    const anchor = rowCursor(value!.pages[0].rows[0]);
+                    if (!anchor) throw new Error('Invalid history anchor');
+                    rows = await queryVrccNotifications({
+                        userId,
+                        ...(query ? { search: query } : {}),
+                        after: anchor,
+                        limit: VRCC_HISTORY_PAGE_SIZE
+                    });
+                    if (!valid()) return;
+                    if (rows.length && sameCursor(rowCursor(rows[0]), anchor))
+                        throw new Error('History cursor did not advance');
+                    // 整页只能说明可能还有更新页；下一次空页会可靠收敛。
+                    hasNewer = rows.length === VRCC_HISTORY_PAGE_SIZE;
+                } else {
+                    const before =
+                        operation === 'older'
+                            ? rowCursor(value!.pages.at(-1)?.rows.at(-1))
+                            : undefined;
+                    if (operation === 'older' && !before)
+                        throw new Error('Invalid history cursor');
+                    rows = await queryVrccNotifications({
+                        userId,
+                        ...(query ? { search: query } : {}),
+                        before,
+                        limit: VRCC_HISTORY_PAGE_SIZE
+                    });
+                    if (!valid()) return;
+                    if (
+                        operation === 'older' &&
+                        rows.length &&
+                        sameCursor(rowCursor(rows.at(-1)), before)
+                    )
+                        throw new Error('History cursor did not advance');
+                }
+                if (!valid()) return;
+                if (rows.length > VRCC_HISTORY_PAGE_SIZE)
+                    throw new Error('History query exceeded page size');
+                const page = {
+                    rows,
+                    done: rows.length < VRCC_HISTORY_PAGE_SIZE
+                };
+                let pages: Page[];
+                if (operation === 'latest') {
+                    pages = [page];
+                    latest.current = rowCursor(rows[0]);
+                    hasNewer = false;
+                } else if (operation === 'older') {
+                    pages = rows.length
+                        ? [...value!.pages, page]
+                        : value!.pages.map((p, i) =>
+                              i === value!.pages.length - 1
+                                  ? { ...p, done: true }
+                                  : p
+                          );
+                    if (pages.length > VRCC_HISTORY_MAX_PAGES) {
+                        pages = pages.slice(-VRCC_HISTORY_MAX_PAGES);
+                        hasNewer = true;
+                    }
+                } else {
+                    // 新页在窗口上方，不代表数据库历史的末尾。
+                    pages = rows.length
+                        ? [{ rows, done: false }, ...value!.pages].slice(
+                              0,
+                              VRCC_HISTORY_MAX_PAGES
+                          )
+                        : value!.pages;
+                }
+                publish({
+                    owner: userId,
+                    query,
+                    pages,
+                    status: 'ready',
+                    hasNewer,
+                    hasNewLatest:
+                        operation === 'latest'
+                            ? false
+                            : (state.current?.hasNewLatest ?? false)
+                });
+                if (
+                    operation === 'latest' &&
+                    initialRevision !== revisionRef.current
+                )
+                    checkLatest();
+            } catch {
+                if (valid()) publish({ ...state.current!, status: 'error' });
+            } finally {
+                if (valid()) pending.current = false;
+            }
+        },
+        [enabled, userId, query, epoch, publish, checkLatest]
+    );
+    const reloadLatest = useCallback(() => run('latest'), [run]);
+    const loadOlder = useCallback(() => run('older'), [run]);
+    const loadNewer = useCallback(() => run('newer'), [run]);
+    const retry = useCallback(() => run(failedOperation.current), [run]);
+    const invalidate = useCallback(() => {
+        ++generation.current;
+        ++probe.current;
+    }, []);
+    useEffect(() => {
+        void reloadLatest();
+        if (!enabled || !userId) {
+            ++generation.current;
+            pending.current = false;
+            publish(null);
+        }
+        return invalidate;
+    }, [userId, enabled, reloadLatest, publish, invalidate]);
+    // revision只探测最新首行，不替换已浏览的窗口，也不拿store里的有限行冒充DB历史。
+    useEffect(() => {
+        checkLatest();
+    }, [revision, checkLatest]);
+    const visible =
+        enabled &&
+        history &&
+        history.owner === userId &&
+        history.query === query
+            ? history
+            : null;
+    return {
+        rows: visible
+            ? [
+                  ...new Map(
+                      visible.pages
+                          .flatMap((page) => page.rows)
+                          .map((row) => [row.id, row])
+                  ).values()
+              ]
+            : [],
+        status: visible?.status ?? 'loading',
+        done: visible?.pages.at(-1)?.done ?? false,
+        hasNewer: visible?.hasNewer ?? false,
+        hasNewLatest: visible?.hasNewLatest ?? false,
+        loadOlder,
+        loadNewer,
+        reloadLatest,
+        retry
+    };
+}
