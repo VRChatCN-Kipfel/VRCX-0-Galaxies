@@ -190,12 +190,15 @@ async function queryNotifications({
     search = '',
     filters = [],
     before,
+    after,
     limit: requestedLimit
 }: NotificationUserOptions & {
     search?: string;
     filters?: string[];
     /** 向前翻页：上一页最后一行的游标。不给就是第一页（最新）。 */
     before?: NotificationCursor;
+    /** 紧邻的新页：SQL按ASC取LIMIT后返回DESC；不可与before同时使用。 */
+    after?: NotificationCursor;
     /** 每页几条。翻页时由调用方指定；不传沿用配置里的上限。 */
     limit?: number;
 } = {}): Promise<NotificationListRow[]> {
@@ -204,6 +207,10 @@ async function queryNotifications({
         return [];
     }
 
+    if (before && after)
+        throw new Error(
+            'Notification cursors before and after are mutually exclusive'
+        );
     const normalizedSearch = String(search || '').trim();
     const normalizedFilters = normalizeNotificationFilters(filters);
     const [maxTableSize, searchLimit] = await Promise.all([
@@ -225,9 +232,11 @@ async function queryNotifications({
         perTableLimit,
         limit,
         // 翻页时不展开未读：那条 SQL 没有 LIMIT，会把整张未读表拖进来。
-        includeUnseen: isDefaultList && !before,
+        includeUnseen: isDefaultList && !before && !after,
         beforeCreatedAt: before?.createdAt ?? '',
-        beforeId: before?.id ?? ''
+        beforeId: before?.id ?? '',
+        afterCreatedAt: after?.createdAt ?? '',
+        afterId: after?.id ?? ''
     } satisfies NotificationListQueryInput;
     const rows = await commands.appNotificationListQuery(query);
     return rows.map(normalizeNotificationListRow);
@@ -236,11 +245,22 @@ async function queryNotifications({
 /** 搜索账号通知历史，SQL 的类型条件在 LIMIT 前排除 VRChat 行。 */
 export async function queryVrccNotifications({
     userId,
-    search
-}: NotificationUserOptions & { search: string }): Promise<NotificationRow[]> {
+    search = '',
+    before,
+    after,
+    limit
+}: NotificationUserOptions & {
+    search?: string;
+    before?: NotificationCursor;
+    after?: NotificationCursor;
+    limit?: number;
+}): Promise<NotificationRow[]> {
     return queryNotifications({
         userId,
         search,
+        before,
+        after,
+        limit,
         filters: NOTIFICATION_TYPES.filter((type) => type.startsWith('vrcc.'))
     });
 }

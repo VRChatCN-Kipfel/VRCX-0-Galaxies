@@ -54,7 +54,9 @@ describe('notificationPersistenceRepository', () => {
             limit: 250,
             includeUnseen: true,
             beforeCreatedAt: '',
-            beforeId: ''
+            beforeId: '',
+            afterCreatedAt: '',
+            afterId: ''
         });
     });
 
@@ -77,7 +79,9 @@ describe('notificationPersistenceRepository', () => {
             limit: 1200,
             includeUnseen: false,
             beforeCreatedAt: '',
-            beforeId: ''
+            beforeId: '',
+            afterCreatedAt: '',
+            afterId: ''
         });
     });
 
@@ -97,7 +101,9 @@ describe('notificationPersistenceRepository', () => {
             limit: 50,
             includeUnseen: false,
             beforeCreatedAt: '2026-04-04T00:00:00.000Z',
-            beforeId: 'n3'
+            beforeId: 'n3',
+            afterCreatedAt: '',
+            afterId: ''
         });
     });
 
@@ -123,8 +129,58 @@ describe('notificationPersistenceRepository', () => {
             limit: 50000,
             includeUnseen: false,
             beforeCreatedAt: '',
-            beforeId: ''
+            beforeId: '',
+            afterCreatedAt: '',
+            afterId: ''
         });
+    });
+
+    it('passes source-limited newer cursors without expanding unseen rows', async () => {
+        const after = { createdAt: '2026-04-04T00:00:00.000Z', id: 'vrcc_099' };
+        await queryVrccNotifications({ userId: ' usr_2 ', after, limit: 50 });
+        expect(commandMocks.appNotificationListQuery).toHaveBeenCalledWith({
+            userId: 'usr_2',
+            search: '',
+            filters: [
+                'vrcc.notice',
+                'vrcc.note.link',
+                'vrcc.note.mutual',
+                'vrcc.note.gift',
+                'vrcc.note.invite',
+                'vrcc.note.yq',
+                'vrcc.note.map',
+                'vrcc.note.about'
+            ],
+            limit: 50,
+            perTableLimit: 50,
+            includeUnseen: false,
+            beforeCreatedAt: '',
+            beforeId: '',
+            afterCreatedAt: after.createdAt,
+            afterId: after.id
+        });
+        await queryNotifications({ userId: 'usr_2', after, limit: 50 });
+        expect(commandMocks.appNotificationListQuery).toHaveBeenLastCalledWith(
+            expect.objectContaining({
+                userId: 'usr_2',
+                includeUnseen: false,
+                afterCreatedAt: after.createdAt,
+                afterId: after.id
+            })
+        );
+    });
+
+    it('rejects ambiguous paging directions before calling IPC', async () => {
+        const cursor = { createdAt: '2026-01-01T00:00:00Z', id: 'n1' };
+        await expect(
+            queryVrccNotifications({
+                userId: 'usr_1',
+                before: cursor,
+                after: cursor,
+                limit: 50
+            })
+        ).rejects.toThrow('mutually exclusive');
+        expect(commandMocks.appNotificationListQuery).not.toHaveBeenCalled();
     });
 
     it('skips list IPC when no current user id is available', async () => {

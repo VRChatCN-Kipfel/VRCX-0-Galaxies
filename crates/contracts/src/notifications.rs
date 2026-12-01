@@ -91,6 +91,18 @@ pub struct NotificationListQueryInput {
     /// **同一毫秒里的行会在页边界上丢掉**；两者都给才不重不漏。
     #[serde(default)]
     pub before_id: String,
+    /// 较新紧邻页的游标：当前窗口第一行的时间（RFC3339）。
+    ///
+    /// 严格晚于游标，按升序取最近的 limit 条，最终仍按倒序输出。
+    /// 空串表示没有 after 游标；不能与任一 before 字段同时给出，
+    /// 也不能与 include_unseen = true 同用（未读扩展不属于有界历史页）。
+    #[serde(default)]
+    pub after_created_at: String,
+    /// 同时间按 id 严格大于切页；与时间一起给才不重不漏。
+    ///
+    /// 只给时间时严格晚于该时刻，跳过同时间行；只给 id 将拒绝。
+    #[serde(default)]
+    pub after_id: String,
 }
 
 #[derive(Clone, Debug, Serialize, specta::Type)]

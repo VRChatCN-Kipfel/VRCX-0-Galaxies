@@ -118,6 +118,8 @@ mod tests {
                 include_unseen: false,
                 before_created_at: String::new(),
                 before_id: String::new(),
+                after_created_at: String::new(),
+                after_id: String::new(),
             },
         )?;
         assert_eq!(rows.len(), 1);

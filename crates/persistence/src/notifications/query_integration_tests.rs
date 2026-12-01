@@ -111,6 +111,8 @@ fn query(
             include_unseen,
             before_created_at: String::new(),
             before_id: String::new(),
+            after_created_at: String::new(),
+            after_id: String::new(),
         },
     )
 }
@@ -132,8 +134,193 @@ fn query_page(
             include_unseen: false,
             before_created_at: cursor.map(|(at, _)| at.clone()).unwrap_or_default(),
             before_id: cursor.map(|(_, id)| id.clone()).unwrap_or_default(),
+            after_created_at: String::new(),
+            after_id: String::new(),
         },
     )
+}
+
+fn after_query_input(
+    user_id: &str,
+    at: &str,
+    id: &str,
+    page_size: i64,
+) -> NotificationListQueryInput {
+    NotificationListQueryInput {
+        user_id: user_id.into(),
+        search: String::new(),
+        filters: Vec::new(),
+        per_table_limit: page_size,
+        limit: page_size,
+        include_unseen: false,
+        before_created_at: String::new(),
+        before_id: String::new(),
+        after_created_at: at.into(),
+        after_id: id.into(),
+    }
+}
+
+fn add_app(db: &DatabaseService, owner: &str, id: &str, at: &str) -> Result<(), Error> {
+    crate::realtime::write_realtime_batch(
+        db,
+        &crate::ownership::OwnerId::new(owner),
+        &crate::realtime::RealtimePersistenceBatch {
+            app_notification_upserts: vec![AppNotification {
+                id: id.into(),
+                created_at: at.into(),
+                r#type: "groupChange".into(),
+                subject_id: "grp_1".into(),
+                subject_name: "Club".into(),
+                image_url: String::new(),
+                message_key: "notifications.group_left".into(),
+                message_params: Default::default(),
+            }],
+            ..Default::default()
+        },
+    )?;
+    Ok(())
+}
+
+#[test]
+fn after_cursor_walks_equal_timestamp_history_without_duplicates_or_gaps() -> Result<(), Error> {
+    let (_dir, db) = test_db("after-ties")?;
+    let owner = "usr_owner";
+    let at = "2026-04-04T00:00:00Z";
+    add_v2(&db, owner, "n0", "2026-04-03T00:00:00Z", true, "")?;
+    add_v1(&db, owner, "n1", at, "legacy")?;
+    add_v2(&db, owner, "n2", at, true, "")?;
+    add_app(&db, owner, "n3", at)?;
+    add_v2(&db, owner, "n4", "2026-04-05T00:00:00Z", true, "")?;
+    let mut cursor = ("2026-04-02T00:00:00Z".to_string(), String::new());
+    let mut collected = Vec::new();
+    for _ in 0..10 {
+        let page = notification_list_query(&db, after_query_input(owner, &cursor.0, &cursor.1, 2))?;
+        if page.is_empty() {
+            break;
+        }
+        let first = &page[0];
+        cursor = (first.created_at.clone(), first.id.clone());
+        // 输出仍然 DESC；翻向较新时按每页反序拼接才是全局 ASC。
+        collected.extend(page.into_iter().rev().map(|row| row.id));
+    }
+    assert_eq!(collected, vec!["n0", "n1", "n2", "n3", "n4"]);
+    Ok(())
+}
+
+#[test]
+fn after_cursor_returns_nearest_page_across_all_sources_not_latest_page() -> Result<(), Error> {
+    let (_dir, db) = test_db("after-nearest")?;
+    let owner = "usr_owner";
+    let at = "2026-04-04T00:00:00Z";
+    // 每张表都超过 LIMIT，能分别抓出 SQL DESC 和合并后错误截取最新页。
+    for index in 0..6 {
+        add_v1(&db, owner, &format!("n{index}a"), at, "legacy")?;
+        add_v2(&db, owner, &format!("n{index}b"), at, true, "")?;
+        add_app(&db, owner, &format!("n{index}c"), at)?;
+    }
+    let rows = notification_list_query(&db, after_query_input(owner, at, "n0c", 3))?;
+    assert_eq!(
+        rows.iter().map(|row| row.id.as_str()).collect::<Vec<_>>(),
+        vec!["n1c", "n1b", "n1a"]
+    );
+    let next = notification_list_query(&db, after_query_input(owner, at, &rows[0].id, 3))?;
+    assert_eq!(
+        next.iter().map(|row| row.id.as_str()).collect::<Vec<_>>(),
+        vec!["n2c", "n2b", "n2a"]
+    );
+    Ok(())
+}
+
+#[test]
+fn after_cursor_filters_source_types_before_limit_and_isolates_accounts() -> Result<(), Error> {
+    let (_dir, db) = test_db("after-filter-owner")?;
+    let at = "2026-04-04T00:00:00Z";
+    for owner in ["usr_owner_a", "usr_owner_b"] {
+        for index in 0..4 {
+            add_v1(&db, owner, &format!("n{index}a"), at, "legacy")?;
+            add_app(&db, owner, &format!("n{index}b"), at)?;
+            notification_add_v2(
+                &db,
+                owner.into(),
+                json!({
+                    "id": format!("n{index}c"), "createdAt": at, "type": "vrcc.notice",
+                    "message": owner, "seen": true
+                }),
+            )?;
+        }
+    }
+    notification_add_v2(
+        &db,
+        "usr_owner_b".into(),
+        json!({
+            "id": "n0d", "createdAt": at, "type": "vrcc.note.link", "seen": true
+        }),
+    )?;
+    for owner in ["usr_owner_a", "usr_owner_b"] {
+        let mut input = after_query_input(owner, at, "n0b", 2);
+        input.filters = vec!["vrcc.notice".into(), "vrcc.note.link".into()];
+        let rows = notification_list_query(&db, input)?;
+        let expected = if owner == "usr_owner_a" {
+            vec!["n1c", "n0c"]
+        } else {
+            vec!["n0d", "n0c"]
+        };
+        assert_eq!(
+            rows.iter().map(|row| row.id.as_str()).collect::<Vec<_>>(),
+            expected
+        );
+        assert_eq!(
+            rows.iter().find(|row| row.id == "n0c").unwrap().message,
+            owner
+        );
+        assert!(rows
+            .iter()
+            .all(|row| row.version == 2 && row.r#type.starts_with("vrcc.")));
+    }
+    Ok(())
+}
+
+#[test]
+fn after_cursor_validation_and_timestamp_only_semantics_are_explicit() -> Result<(), Error> {
+    let (_dir, db) = test_db("after-validation")?;
+    let owner = "usr_owner";
+    let at = "2026-04-04T00:00:00Z";
+    add_v2(&db, owner, "same", at, false, "")?;
+    add_v2(&db, owner, "later", "2026-04-05T00:00:00Z", true, "")?;
+    let rows = notification_list_query(&db, after_query_input(owner, at, "", 2))?;
+    assert_eq!(
+        rows.iter().map(|row| row.id.as_str()).collect::<Vec<_>>(),
+        vec!["later"]
+    );
+    let mut invalid = after_query_input(owner, at, "same", 2);
+    invalid.before_created_at = at.into();
+    assert!(
+        matches!(notification_list_query(&db, invalid), Err(Error::InvalidData(message)) if message.contains("cannot be combined"))
+    );
+    let mut invalid = after_query_input(owner, at, "same", 2);
+    invalid.before_id = "same".into();
+    assert!(
+        matches!(notification_list_query(&db, invalid), Err(Error::InvalidData(message)) if message.contains("cannot be combined"))
+    );
+    assert!(
+        matches!(notification_list_query(&db, after_query_input(owner, "", "same", 2)), Err(Error::InvalidData(message)) if message.contains("requires after_created_at"))
+    );
+    let mut invalid = after_query_input(owner, at, "same", 2);
+    invalid.include_unseen = true;
+    assert!(
+        matches!(notification_list_query(&db, invalid), Err(Error::InvalidData(message)) if message.contains("unseen expansion"))
+    );
+    Ok(())
+}
+
+#[test]
+fn old_notification_query_payload_defaults_after_fields() {
+    let input: NotificationListQueryInput =
+        serde_json::from_value(json!({ "userId": "usr_owner" })).unwrap();
+    assert!(input.before_created_at.is_empty());
+    assert!(input.before_id.is_empty());
+    assert!(input.after_created_at.is_empty());
+    assert!(input.after_id.is_empty());
 }
 
 /// 游标翻页：同一毫秒里的多行也不能重、不能漏。
@@ -404,6 +591,8 @@ fn app_notifications_list_with_their_message_key_and_can_be_deleted() -> Result<
             include_unseen: true,
             before_created_at: String::new(),
             before_id: String::new(),
+            after_created_at: String::new(),
+            after_id: String::new(),
         },
     )?;
     assert_eq!(filtered.len(), 1);
@@ -514,6 +703,8 @@ fn vrcc_type_filtered_substring_search_reaches_old_history_and_isolates_accounts
                 include_unseen: false,
                 before_created_at: String::new(),
                 before_id: String::new(),
+                after_created_at: String::new(),
+                after_id: String::new(),
             },
         )
     };

@@ -17,9 +17,20 @@ use super::schema::{APP_NOTIFICATION_COLUMNS, NOTIFICATION_V1_COLUMNS, NOTIFICAT
 use super::types::*;
 
 fn notification_select_sql(table: &str, columns: &[&str], where_sql: &str, limit: bool) -> String {
+    notification_ordered_select_sql(table, columns, where_sql, limit, false)
+}
+
+fn notification_ordered_select_sql(
+    table: &str,
+    columns: &[&str],
+    where_sql: &str,
+    limit: bool,
+    after: bool,
+) -> String {
     let limit_sql = if limit { " LIMIT @limit" } else { "" };
+    let direction = if after { "ASC" } else { "DESC" };
     format!(
-        "SELECT {} FROM {table}{where_sql} ORDER BY created_at DESC, id DESC{limit_sql}",
+        "SELECT {} FROM {table}{where_sql} ORDER BY created_at {direction}, id {direction}{limit_sql}",
         columns.join(", ")
     )
 }
@@ -37,7 +48,7 @@ fn notification_filter_params(
     filters: &[String],
     search: &str,
     search_columns: &[&str],
-    cursor: Option<(&str, &str)>,
+    cursor: Option<(&str, &str, bool)>,
 ) -> (String, DbParams) {
     let mut params = HashMap::new();
     let mut clauses = Vec::new();
@@ -64,25 +75,24 @@ fn notification_filter_params(
         ));
     }
 
-    if let Some((created_at, id)) = cursor {
+    if let Some((created_at, id, after)) = cursor {
         let created_at = created_at.trim();
         let id = id.trim();
         if !created_at.is_empty() {
-            params.insert(
-                "@before_created_at".into(),
-                Value::String(created_at.to_string()),
-            );
+            let direction = if after { "after" } else { "before" };
+            let operator = if after { ">" } else { "<" };
+            let time_param = format!("@{direction}_created_at");
+            let id_param = format!("@{direction}_id");
+            params.insert(time_param.clone(), Value::String(created_at.to_string()));
             if id.is_empty() {
-                // 只有时间：严格早于。同一毫秒里的行会在页边界上丢掉，所以调用
-                // 方只要拿得到 id 就必须一起给。
-                clauses.push("created_at < @before_created_at".to_string());
+                // 时间单段游标严格跨过该时刻；不重不漏需要同时带 id。
+                clauses.push(format!("created_at {operator} {time_param}"));
             } else {
-                params.insert("@before_id".into(), Value::String(id.to_string()));
-                clauses.push(
-                    "(created_at < @before_created_at \
-                     OR (created_at = @before_created_at AND id < @before_id))"
-                        .to_string(),
-                );
+                params.insert(id_param.clone(), Value::String(id.to_string()));
+                clauses.push(format!(
+                    "(created_at {operator} {time_param} \
+                     OR (created_at = {time_param} AND id {operator} {id_param}))"
+                ));
             }
         }
     }
@@ -399,6 +409,25 @@ fn query_notification_list(
     db: &DatabaseService,
     query: NotificationListQueryInput,
 ) -> Result<Vec<NotificationListItemOutput>, Error> {
+    let after = !query.after_created_at.trim().is_empty();
+    let has_after = after || !query.after_id.trim().is_empty();
+    let has_before =
+        !query.before_created_at.trim().is_empty() || !query.before_id.trim().is_empty();
+    if has_after && has_before {
+        return Err(Error::InvalidData(
+            "notification after and before cursors cannot be combined".into(),
+        ));
+    }
+    if has_after && !after {
+        return Err(Error::InvalidData(
+            "notification after_id requires after_created_at".into(),
+        ));
+    }
+    if after && query.include_unseen {
+        return Err(Error::InvalidData(
+            "notification after cursor cannot include unseen expansion".into(),
+        ));
+    }
     let user_id = normalize_text(query.user_id);
     if user_id.is_empty() {
         return Ok(Vec::new());
@@ -437,8 +466,20 @@ fn query_notification_list(
         "data",
         "details",
     ];
-    // 翻页游标。三张表都要带上，否则「更早的一页」里会混进已经被翻过去的新行。
-    let cursor = Some((query.before_created_at.as_str(), query.before_id.as_str()));
+    // 三张表都在 SQL 限页前应用游标；after 必须 ASC 取紧邻页，不能从最新扫描。
+    let cursor = if after {
+        Some((
+            query.after_created_at.as_str(),
+            query.after_id.as_str(),
+            true,
+        ))
+    } else {
+        Some((
+            query.before_created_at.as_str(),
+            query.before_id.as_str(),
+            false,
+        ))
+    };
     let (v1_where_sql, mut v1_params) =
         notification_filter_params(&query.filters, &search, &v1_search_columns, cursor);
     let (v2_where_sql, mut v2_params) =
@@ -455,11 +496,12 @@ fn query_notification_list(
 
     let v1_rows = db
         .execute(
-            &notification_select_sql(
+            &notification_ordered_select_sql(
                 &format!("{user_prefix}_notifications"),
                 NOTIFICATION_V1_COLUMNS,
                 &v1_where_sql,
                 true,
+                after,
             ),
             &v1_params,
         )?
@@ -468,11 +510,12 @@ fn query_notification_list(
         .collect::<Result<Vec<_>, _>>()?;
     let v2_rows = db
         .execute(
-            &notification_select_sql(
+            &notification_ordered_select_sql(
                 &format!("{user_prefix}_notifications_v2"),
                 NOTIFICATION_V2_COLUMNS,
                 &v2_where_sql,
                 true,
+                after,
             ),
             &v2_params,
         )?
@@ -493,11 +536,12 @@ fn query_notification_list(
 
     let app_rows = db
         .execute(
-            &notification_select_sql(
+            &notification_ordered_select_sql(
                 &format!("{user_prefix}_app_notification_log"),
                 APP_NOTIFICATION_COLUMNS,
                 &app_where_sql,
                 true,
+                after,
             ),
             &app_params,
         )?
@@ -529,7 +573,13 @@ fn query_notification_list(
             .cmp(&notification_date_millis(&left.created_at))
             .then_with(|| right.id.cmp(&left.id))
     });
-    notifications.truncate(final_limit as usize);
+    if after {
+        // 已倒序合并，最近游标的是尾部；先保留紧邻的 limit 行再倒序返回。
+        let remove = notifications.len().saturating_sub(final_limit as usize);
+        notifications.drain(..remove);
+    } else {
+        notifications.truncate(final_limit as usize);
+    }
     Ok(notifications)
 }
 

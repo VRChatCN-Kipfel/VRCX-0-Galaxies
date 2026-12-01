@@ -243,6 +243,8 @@ impl NotificationChainActions for LocalNotificationChainActions<'_> {
                 include_unseen: false,
                 before_created_at: String::new(),
                 before_id: String::new(),
+                after_created_at: String::new(),
+                after_id: String::new(),
             },
         )?
         .into_iter()
