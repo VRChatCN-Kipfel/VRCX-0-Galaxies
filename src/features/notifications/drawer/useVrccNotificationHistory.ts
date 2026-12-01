@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useRef, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 
 import {
     queryVrccNotifications,
@@ -277,16 +277,22 @@ export function useVrccNotificationHistory(
         history.query === query
             ? history
             : null;
+    const visiblePages = visible?.pages;
+    const visibleRows = useMemo(
+        () =>
+            visiblePages
+                ? [
+                      ...new Map(
+                          visiblePages
+                              .flatMap((page) => page.rows)
+                              .map((row) => [row.id, row])
+                      ).values()
+                  ]
+                : [],
+        [visiblePages]
+    );
     return {
-        rows: visible
-            ? [
-                  ...new Map(
-                      visible.pages
-                          .flatMap((page) => page.rows)
-                          .map((row) => [row.id, row])
-                  ).values()
-              ]
-            : [],
+        rows: visibleRows,
         status: visible?.status ?? 'loading',
         done: visible?.pages.at(-1)?.done ?? false,
         hasNewer: visible?.hasNewer ?? false,

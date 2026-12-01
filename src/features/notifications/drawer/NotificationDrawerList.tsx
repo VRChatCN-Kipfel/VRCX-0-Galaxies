@@ -301,6 +301,20 @@ export function NotificationDrawerList({
         filteredVrccRows.length
     ]);
 
+    const renderVrccRow = useCallback(
+        (row: NotificationRow) => (
+            <NotificationDrawerRow
+                key={`vrcc:${row.id}`}
+                notification={row}
+                isUnseen={isUnseenNotification(row)}
+                currentUserId={currentUserId}
+                canInviteFromCurrentLocation={canInviteFromCurrentLocation}
+                handlers={handlers}
+            />
+        ),
+        [currentUserId, canInviteFromCurrentLocation, handlers]
+    );
+
     function renderRow(
         bucket: NotificationLifecycleBucket,
         entry: NotificationDrawerEntry,
@@ -398,18 +412,7 @@ export function NotificationDrawerList({
                                                 )}
                                     </h3>
                                 )}
-                                renderRow={(row) => (
-                                    <NotificationDrawerRow
-                                        key={`vrcc:${row.id}`}
-                                        notification={row}
-                                        isUnseen={isUnseenNotification(row)}
-                                        currentUserId={currentUserId}
-                                        canInviteFromCurrentLocation={
-                                            canInviteFromCurrentLocation
-                                        }
-                                        handlers={handlers}
-                                    />
-                                )}
+                                renderRow={renderVrccRow}
                             />
                         ) : !currentUserId || vrccHistoryStatus === 'ready' ? (
                             <div className="text-muted-foreground flex items-center justify-center p-8 text-center text-sm">

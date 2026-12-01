@@ -1,4 +1,11 @@
-import { useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
+import {
+    memo,
+    useEffect,
+    useMemo,
+    useRef,
+    useState,
+    type ReactNode
+} from 'react';
 
 import { useVirtualSidebarRows } from '@/components/sidebar/useVirtualSidebarRows';
 import type { NotificationRow } from '@/repositories/notificationPersistenceRepository';
@@ -64,6 +71,35 @@ export function useVirtualVrccNotificationRows(
 }
 
 type VirtualRows = ReturnType<typeof useVirtualVrccNotificationRows>;
+
+/** 外层定位随测高变化，通知内容只在数据或回调变化时重渲染。 */
+const VirtualStackContent = memo(function VirtualStackContent({
+    entry,
+    expansion,
+    renderRow
+}: {
+    entry: Extract<Entry, { kind: 'stack' }>;
+    expansion: Map<string, boolean>;
+    renderRow(row: NotificationRow): ReactNode;
+}) {
+    if (entry.stack.rows.length === 1) return renderRow(entry.stack.rows[0]!);
+    return (
+        <VrccNotificationStack
+            rows={entry.stack.rows}
+            expansionState={{
+                initial: expansion.get(entry.key) ?? false,
+                save: (expanded) => expansion.set(entry.key, expanded)
+            }}
+        >
+            <NotificationGroupBranch
+                variant="drawer"
+                items={entry.stack.rows}
+                getKey={(row) => String(row.id)}
+                renderItem={renderRow}
+            />
+        </VrccNotificationStack>
+    );
+});
 
 export function VirtualVrccNotificationList({
     virtual,
@@ -149,30 +185,12 @@ export function VirtualVrccNotificationList({
                                 >
                                     {renderDate(entry.section)}
                                 </div>
-                            ) : entry.stack.rows.length === 1 ? (
-                                renderRow(entry.stack.rows[0]!)
                             ) : (
-                                <VrccNotificationStack
-                                    rows={entry.stack.rows}
-                                    expansionState={{
-                                        initial:
-                                            virtual.expansion.current.get(
-                                                entry.key
-                                            ) ?? false,
-                                        save: (expanded) =>
-                                            virtual.expansion.current.set(
-                                                entry.key,
-                                                expanded
-                                            )
-                                    }}
-                                >
-                                    <NotificationGroupBranch
-                                        variant="drawer"
-                                        items={entry.stack.rows}
-                                        getKey={(row) => String(row.id)}
-                                        renderItem={renderRow}
-                                    />
-                                </VrccNotificationStack>
+                                <VirtualStackContent
+                                    entry={entry}
+                                    expansion={virtual.expansion.current}
+                                    renderRow={renderRow}
+                                />
                             )}
                         </div>
                     );
