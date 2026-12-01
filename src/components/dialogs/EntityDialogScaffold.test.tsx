@@ -152,3 +152,50 @@ describe('EntityDialogTabs 导览锚点', () => {
         expect(screen.getByText('more')).toBeTruthy();
     });
 });
+
+describe('EntityDialogTabContent', () => {
+    afterEach(() => {
+        cleanup();
+    });
+
+    function renderTabs(activeTab: string, keptTabs: ReadonlySet<string>) {
+        return (
+            <EntityDialogTabs
+                value={activeTab}
+                onValueChange={vi.fn()}
+                tabs={[
+                    { value: 'info', label: 'Info' },
+                    { value: 'groups', label: 'Groups' }
+                ]}
+                keptTabs={keptTabs}
+            >
+                <EntityDialogTabContent value="info">
+                    <span>info panel</span>
+                </EntityDialogTabContent>
+                <EntityDialogTabContent value="groups">
+                    <span>groups panel</span>
+                </EntityDialogTabContent>
+            </EntityDialogTabs>
+        );
+    }
+
+    it('keeps inactive panels mounted only when they are listed as kept', () => {
+        const view = render(renderTabs('groups', new Set(['groups'])));
+        expect(screen.queryByText('info panel')).toBeNull();
+
+        view.rerender(renderTabs('groups', new Set(['info', 'groups'])));
+        const inactivePanel = screen
+            .getByText('info panel')
+            .closest('[role="tabpanel"]');
+        expect(inactivePanel?.hasAttribute('data-hidden')).toBe(true);
+        expect(screen.getByText('groups panel')).not.toBeNull();
+
+        view.rerender(renderTabs('info', new Set(['info', 'groups'])));
+        expect(
+            screen
+                .getByText('info panel')
+                .closest('[role="tabpanel"]')
+                ?.hasAttribute('data-hidden')
+        ).toBe(false);
+    });
+});

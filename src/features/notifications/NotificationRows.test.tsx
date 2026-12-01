@@ -496,6 +496,40 @@ describe('group invite notification rows', () => {
     );
 });
 
+describe('VRCC notification rows', () => {
+    it('keeps its in-app link and marks the read action as local', async () => {
+        renderTextNotification('page', {
+            id: 'vrcc_7',
+            type: 'vrcc.notice',
+            version: 2,
+            senderUserId: '',
+            senderUsername: '星遇同频',
+            message: 'Someone connected with you',
+            link: 'vrcc:notifications',
+            seen: false
+        });
+
+        expect(
+            screen.getByRole('button', {
+                name: 'view.notification.actions.open_vrcc'
+            })
+        ).toBeTruthy();
+        fireEvent.click(
+            screen.getByRole('button', {
+                name: 'side_panel.notification_center.more_actions'
+            })
+        );
+        expect(
+            await screen.findByRole('menuitem', {
+                name: /view.notification.action.mark_seen.*view.notification.action_scope.local/
+            })
+        ).toBeTruthy();
+        expect(
+            screen.queryByText('view.notification.action_scope.vrchat')
+        ).toBeNull();
+    });
+});
+
 describe('friend request notification rows', () => {
     it('renders mark seen as the third action in the notification page row', () => {
         const handlers: NotificationFeedHandlers = {
@@ -519,13 +553,13 @@ describe('friend request notification rows', () => {
             .filter((button) =>
                 [
                     'view.notification.actions.accept',
-                    'view.notification.actions.decline',
+                    'view.notification.actions.ignore',
                     'view.notification.action.mark_seen'
                 ].includes(button.textContent || '')
             );
         expect(actionButtons.map((button) => button.textContent)).toEqual([
             'view.notification.actions.accept',
-            'view.notification.actions.decline',
+            'view.notification.actions.ignore',
             'view.notification.action.mark_seen'
         ]);
 

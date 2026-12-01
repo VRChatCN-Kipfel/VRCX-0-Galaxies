@@ -7,9 +7,22 @@ use super::{
     notification_add_v1, notification_add_v2, notification_delete,
     notification_friend_requests_sync, notification_has_unseen_action_required,
     notification_has_unseen_action_required_excluding, notification_list_query,
-    notification_mark_seen, NotificationListItemOutput, NotificationListQueryInput,
+    notification_mark_read_bulk, NotificationListItemOutput, NotificationListQueryInput,
+    NotificationRead,
 };
 use crate::{DatabaseService, Error};
+
+fn mark_read(db: &DatabaseService, user_id: &str, id: &str, version: i64) -> Result<(), Error> {
+    notification_mark_read_bulk(
+        db,
+        user_id.into(),
+        vec![NotificationRead {
+            id: id.into(),
+            version,
+            expire: false,
+        }],
+    )
+}
 
 struct TestDir {
     path: PathBuf,
@@ -253,7 +266,7 @@ fn seen_v1_friend_request_stays_seen_when_remote_sync_keeps_it_active() -> Resul
         "senderUsername": "Sender"
     });
     notification_add_v1(&db, user_id.into(), friend_request.clone())?;
-    notification_mark_seen(&db, user_id.into(), "notif_friend_request".into(), 1)?;
+    mark_read(&db, user_id, "notif_friend_request", 1)?;
 
     notification_friend_requests_sync(
         &db,
@@ -378,7 +391,7 @@ fn unseen_indicator_matches_frontend_action_required_rules() -> Result<(), Error
     )?;
     assert!(notification_has_unseen_action_required(&db, user_id)?);
 
-    notification_mark_seen(&db, user_id.into(), "friend_request".into(), 1)?;
+    mark_read(&db, user_id, "friend_request", 1)?;
     assert!(!notification_has_unseen_action_required(&db, user_id)?);
 
     add_v2(
@@ -391,7 +404,7 @@ fn unseen_indicator_matches_frontend_action_required_rules() -> Result<(), Error
     )?;
     assert!(notification_has_unseen_action_required(&db, user_id)?);
 
-    notification_mark_seen(&db, user_id.into(), "unseen_v2".into(), 2)?;
+    mark_read(&db, user_id, "unseen_v2", 2)?;
     add_v2(
         &db,
         user_id,
@@ -430,7 +443,7 @@ fn out_of_app_notices_do_not_light_the_unseen_indicator() -> Result<(), Error> {
     assert!(notification_has_unseen_action_required(&db, user_id)?);
 
     // 标掉待办之后，只剩站外提醒，红点要灭。
-    notification_mark_seen(&db, user_id.into(), "unseen_v2".into(), 2)?;
+    mark_read(&db, user_id, "unseen_v2", 2)?;
     assert!(!notification_has_unseen_action_required(&db, user_id)?);
     Ok(())
 }
@@ -469,7 +482,7 @@ fn a_blank_excluded_prefix_does_not_disable_the_indicator() -> Result<(), Error>
     )?);
 
     // 只剩被排除的两类时，红点应当灭掉。
-    notification_mark_seen(&db, user_id.into(), "unseen_v2".into(), 2)?;
+    mark_read(&db, user_id, "unseen_v2", 2)?;
     assert!(!notification_has_unseen_action_required_excluding(
         &db,
         user_id,

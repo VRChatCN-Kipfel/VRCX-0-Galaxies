@@ -29,8 +29,9 @@ use vrcx_0_application_realtime::{
     RealtimeInstanceQueueProjection, RealtimeNotificationProjection, RealtimeUserProjection,
 };
 use vrcx_0_assistant::{
-    AssistantChoiceRequestEvent, AssistantDeltaEvent, AssistantDoneEvent, AssistantErrorEvent,
-    AssistantToolCallEvent, AssistantToolResultEvent, AssistantTurnEntitiesEvent,
+    AssistantApprovalRequestEvent, AssistantChoiceRequestEvent, AssistantDeltaEvent,
+    AssistantDoneEvent, AssistantErrorEvent, AssistantToolCallEvent, AssistantToolResultEvent,
+    AssistantTurnEntitiesEvent,
 };
 use vrcx_0_core::realtime::RealtimeWsStatusPayload;
 use vrcx_0_core::screenshots::{ScreenshotExportProgress, ScreenshotLibraryScanStatus};
@@ -113,6 +114,7 @@ pub fn builder() -> Builder<tauri::Wry> {
         .typ::<AssistantToolCallEvent>()
         .typ::<AssistantToolResultEvent>()
         .typ::<AssistantChoiceRequestEvent>()
+        .typ::<AssistantApprovalRequestEvent>()
         .typ::<AssistantTurnEntitiesEvent>()
         .typ::<AssistantDoneEvent>()
         .typ::<AssistantErrorEvent>()
@@ -299,6 +301,7 @@ pub fn builder() -> Builder<tauri::Wry> {
             commands::application::assistant::app__assistant_send_message,
             commands::application::assistant::app__assistant_cancel,
             commands::application::assistant::app__assistant_answer_choice,
+            commands::application::assistant::app__assistant_answer_approval,
             commands::application::assistant::app__assistant_list_sessions,
             commands::application::assistant::app__assistant_get_session,
             commands::application::assistant::app__assistant_new_session,
@@ -416,6 +419,7 @@ pub fn builder() -> Builder<tauri::Wry> {
             commands::local::worlds::app__world_get,
             commands::local::files::app__file_metadata_get,
             commands::local::worlds::app__world_friend_visits,
+            commands::local::worlds::app__world_recent_friend_counts,
             commands::local::favorites::app__favorite_list,
             commands::local::favorites::app__favorite_local_custom_order,
             commands::local::favorites::app__favorite_local_snapshot,
@@ -559,6 +563,7 @@ pub fn builder() -> Builder<tauri::Wry> {
             commands::vrchat::instances::service::app__vrchat_instances_active_get,
             commands::vrchat::instances::service::app__vrchat_instances_discover_get,
             commands::vrchat::instances::service::app__vrchat_instance_create,
+            commands::vrchat::instances::service::app__vrchat_instance_create_options_get,
             commands::vrchat::instances::service::app__vrchat_instance_get,
             commands::vrchat::instances::service::app__vrchat_instance_join,
             commands::vrchat::instances::service::app__vrchat_instance_self_invite,
@@ -646,6 +651,8 @@ pub fn builder() -> Builder<tauri::Wry> {
             commands::vrchat::worlds::service::app__vrchat_world_persistent_data_delete,
             commands::vrchat::worlds::service::app__vrchat_world_persistent_data_exists,
             commands::vrchat::worlds::service::app__vrchat_world_publish,
+            commands::vrchat::worlds::service::app__vrchat_world_rating_get,
+            commands::vrchat::worlds::service::app__vrchat_world_rating_set,
             commands::vrchat::worlds::service::app__vrchat_world_save,
             commands::vrchat::worlds::service::app__vrchat_world_unpublish,
             commands::host::shell::app__open_link,

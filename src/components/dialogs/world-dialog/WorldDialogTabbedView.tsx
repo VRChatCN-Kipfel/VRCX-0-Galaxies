@@ -44,7 +44,10 @@ import {
     type WorldWorldScreenshots
 } from './useWorldDialogScreenshots';
 import { WorldDialogOverviewSection } from './WorldDialogHeaderSection';
-import { buildWorldDialogDisplayInstanceRows } from './worldDialogInstanceRows';
+import {
+    buildWorldDialogDisplayInstanceRows,
+    worldDialogInstanceViewer
+} from './worldDialogInstanceRows';
 import { WorldDialogTabPanels } from './WorldDialogTabPanels';
 import {
     authorWorldTags,
@@ -111,6 +114,7 @@ export interface WorldDialogHeaderCommands {
 }
 
 export interface WorldDialogTabModel {
+    actionStatus: string;
     activeTab: string;
     authorTags: string[];
     currentUserId: string | null;
@@ -140,6 +144,7 @@ export interface WorldDialogTabCommands {
     onOpenAuthor: () => void;
     onOpenScreenshot: (path: string) => void;
     onPreviousInstancesChange: Dispatch<SetStateAction<WorldPreviousInstances>>;
+    onRefresh: () => void;
     onRefreshScreenshots: () => void;
     onSaveMemo: (memo: string) => void | Promise<void>;
 }
@@ -296,21 +301,21 @@ export function WorldDialogTabbedView({
             ...instance,
             ref: detail,
             userCount: firstKnownValue(
+                detail.n_users,
                 detail.userCount,
                 detail.occupants,
-                detail.n_users,
                 instance.userCount
             ),
             occupants: firstKnownValue(
+                detail.n_users,
                 detail.userCount,
                 detail.occupants,
-                detail.n_users,
                 instance.occupants
             ),
             playerCount: firstKnownValue(
+                detail.n_users,
                 detail.userCount,
                 detail.occupants,
-                detail.n_users,
                 Array.isArray(detail.users) ? detail.users.length : undefined,
                 instance.playerCount,
                 instance.userCount,
@@ -360,6 +365,10 @@ export function WorldDialogTabbedView({
         }
         return userIds;
     }, [currentUserId, currentUserSnapshot?.id, friendsById]);
+    const instanceViewer = useMemo(
+        () => worldDialogInstanceViewer(currentUserSnapshot),
+        [currentUserSnapshot]
+    );
     const { creatorGroupKey, displayInstanceRows } =
         buildWorldDialogDisplayInstanceRows({
             creatorGroupsById,
@@ -369,6 +378,7 @@ export function WorldDialogTabbedView({
             instanceRows: hydratedInstanceRows,
             isInstanceLocation,
             normalizedWorldId,
+            viewer: instanceViewer,
             world,
             worldDialogShortName
         });
@@ -545,6 +555,7 @@ export function WorldDialogTabbedView({
         onRefresh
     };
     const tabModel: WorldDialogTabModel = {
+        actionStatus,
         activeTab,
         authorTags,
         currentUserId,
@@ -577,6 +588,7 @@ export function WorldDialogTabbedView({
             }),
         onOpenScreenshot,
         onPreviousInstancesChange,
+        onRefresh,
         onRefreshScreenshots: refreshWorldScreenshots,
         onSaveMemo
     };

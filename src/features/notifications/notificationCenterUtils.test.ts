@@ -10,7 +10,11 @@ import { NAV_NAVIGATE_REQUESTED_EVENT } from '@/shared/events/navLayoutEvents';
 import { VRCC_NOTIFICATION_TYPE } from '@/shared/utils/vrccNotification';
 import { useVrcNotificationStore } from '@/state/vrcNotificationStore';
 
-import { canDeclineNotification, openSender } from './notificationCenterUtils';
+import {
+    canDeclineNotification,
+    openSender,
+    shouldShowDeleteLog
+} from './notificationCenterUtils';
 
 const t = ((key: string) => key) as TFunction;
 
@@ -80,5 +84,24 @@ describe('canDeclineNotification', () => {
                 link: 'user:usr_1'
             })
         ).toBe(true);
+    });
+});
+
+describe('shouldShowDeleteLog', () => {
+    it.each(['friendRequest', 'ignoredFriendRequest'])(
+        'allows deleting a %s only after it expired',
+        (type) => {
+            expect(shouldShowDeleteLog({ id: 'not_1', type })).toBe(false);
+            expect(
+                shouldShowDeleteLog({ id: 'not_1', type, expired: false })
+            ).toBe(false);
+            expect(
+                shouldShowDeleteLog({ id: 'not_1', type, expired: true })
+            ).toBe(true);
+        }
+    );
+
+    it('allows deleting other notification types', () => {
+        expect(shouldShowDeleteLog({ id: 'not_1', type: 'invite' })).toBe(true);
     });
 });
