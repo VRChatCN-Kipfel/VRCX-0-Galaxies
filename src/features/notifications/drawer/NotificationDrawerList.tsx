@@ -273,6 +273,7 @@ export function NotificationDrawerList({
             </div>
             <div
                 ref={scrollRef}
+                data-notification-scroll-viewport
                 style={{ scrollbarGutter: 'stable' }}
                 className="min-h-0 flex-1 overflow-y-auto py-2"
             >

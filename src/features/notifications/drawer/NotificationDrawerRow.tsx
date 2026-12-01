@@ -68,6 +68,7 @@ import {
     getNotificationRelativeTime,
     getNotificationTypeLabel
 } from './notificationDrawerRowUtils';
+import { VrccNotificationWorldThumbnail } from './VrccNotificationWorldThumbnail';
 
 const STATUS_JOINME_TINT =
     'color-mix(in srgb, var(--status-joinme) 14%, transparent)';
@@ -245,7 +246,14 @@ export function NotificationDrawerRow({
                                 aria-label={senderName || typeLabel}
                                 onClick={() => openSender(notification, t)}
                             >
-                                {showAvatar ? (
+                                {isVrcc &&
+                                /^vrcc:map:wrld_[^\s:]+$/.test(
+                                    notification.link ?? ''
+                                ) ? (
+                                    <VrccNotificationWorldThumbnail
+                                        notification={notification}
+                                    />
+                                ) : showAvatar ? (
                                     <NotificationPersonAvatar
                                         notification={notification}
                                         imageUrl={actorImageUrl}
