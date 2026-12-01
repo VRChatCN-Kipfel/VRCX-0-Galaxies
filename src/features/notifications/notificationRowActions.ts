@@ -195,18 +195,29 @@ export function buildOrderedActions({
 }): NotificationRowAction[] {
     const type = notification?.type;
     if (isVrccNotification(notification)) {
+        const kind = resolveVrccNotificationEvent(notification).kind;
         const worldTarget = /^vrcc:map:wrld_[^\s:]+$/.test(
-            notification.link ?? ''
+            (notification.link ?? '').trim()
         );
+        const mapTarget = worldTarget || kind === 'map';
+        const crossTarget = kind === 'cross';
         return [
             {
                 key: 'open-vrcc-target',
                 label: t(
                     worldTarget
                         ? 'vrcc.current_map.open'
-                        : 'view.notification.actions.open_vrcc'
+                        : mapTarget
+                          ? 'vrcc.tab.maps'
+                          : crossTarget
+                            ? 'vrcc.tab.crossings'
+                            : 'vrcc.crossings.open_page'
                 ),
-                Icon: worldTarget ? GlobeIcon : StarIcon,
+                Icon: mapTarget
+                    ? GlobeIcon
+                    : crossTarget
+                      ? RouteIcon
+                      : ExternalLinkIcon,
                 onClick: () => openSender(notification, t)
             }
         ];

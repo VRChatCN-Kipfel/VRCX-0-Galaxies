@@ -150,6 +150,7 @@ export type MarkAllSeenResult = {
  * - `done`：已经翻到底（库里没有更早的了），不再发请求。
  */
 export type NotificationHistoryStatus = 'idle' | 'loading' | 'done';
+export type NotificationCenterSource = 'vrchat' | 'vrcc';
 type VrcNotificationStore = {
     rows: NotificationRow[];
     categories: NotificationCategories;
@@ -158,6 +159,7 @@ type VrcNotificationStore = {
     vrccUnseenCount: number;
     pendingInviteCount: number;
     isCenterOpen: boolean;
+    centerSource: NotificationCenterSource;
     loadStatus: LoadStatus;
     historyStatus: NotificationHistoryStatus;
     detail: string;
@@ -174,7 +176,8 @@ type VrcNotificationStore = {
      */
     loadOlderForCurrentUser(): Promise<number>;
     setCenterOpen(isCenterOpen: boolean): void;
-    openCenter(): void;
+    setCenterSource(source: NotificationCenterSource): void;
+    openCenter(source?: NotificationCenterSource): void;
     upsertNotification(notification: NotificationRow): void;
     patchNotification(id: string, fields: NotificationPatch): void;
     expireNotifications(ids: string | string[]): void;
@@ -466,6 +469,7 @@ export const useVrcNotificationStore = create<VrcNotificationStore>(
         vrccUnseenCount: 0,
         pendingInviteCount: 0,
         isCenterOpen: false,
+        centerSource: 'vrchat',
         loadStatus: 'idle',
         historyStatus: 'idle',
         detail: '',
@@ -636,7 +640,11 @@ export const useVrcNotificationStore = create<VrcNotificationStore>(
                     .catch(() => {});
             }
         },
-        openCenter() {
+        setCenterSource(centerSource) {
+            set({ centerSource });
+        },
+        openCenter(source) {
+            if (source) get().setCenterSource(source);
             get().setCenterOpen(true);
         },
         upsertNotification(notification: NotificationRow) {
@@ -1019,6 +1027,7 @@ export const useVrcNotificationStore = create<VrcNotificationStore>(
                 vrccUnseenCount: 0,
                 pendingInviteCount: 0,
                 isCenterOpen: false,
+                centerSource: 'vrchat',
                 loadStatus: 'idle',
                 historyStatus: 'idle',
                 detail: '',

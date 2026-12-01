@@ -38,6 +38,7 @@ afterEach(() => {
     vi.clearAllMocks();
     // 翻页状态是全局 store 的：每个用例自己设，跑完必须还原。
     useVrcNotificationStore.setState({
+        centerSource: 'vrchat',
         historyStatus: 'idle',
         rows: [],
         unseenCount: 0,
@@ -101,6 +102,29 @@ function renderDrawer(
 }
 
 describe('NotificationDrawerList', () => {
+    it('uses the requested source before mounting and responds to store source changes', () => {
+        useVrcNotificationStore.getState().setCenterSource('vrcc');
+        renderDrawer([activity('not_reply_1', 3)]);
+        expect(
+            screen
+                .getByRole('tab', { name: 'vrcc.title' })
+                .getAttribute('aria-selected')
+        ).toBe('true');
+        expect(screen.queryByText('reply not_reply_1')).toBeNull();
+        expect(
+            document.querySelector(
+                '[data-tour="notification-center-source"] [role="tablist"]'
+            )
+        ).toBeTruthy();
+        expect(
+            document.querySelector(
+                '[data-tour="notification-center-filters"] [role="group"]'
+            )
+        ).toBeTruthy();
+        fireEvent.click(screen.getByRole('tab', { name: 'VRChat' }));
+        expect(useVrcNotificationStore.getState().centerSource).toBe('vrchat');
+        expect(screen.getByText('reply not_reply_1')).toBeTruthy();
+    });
     it('shows the full notification history link when the drawer is empty', () => {
         const categories: NotificationCategories = {
             friend: { unseen: [], recent: [] },

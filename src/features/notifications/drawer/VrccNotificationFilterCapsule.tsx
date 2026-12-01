@@ -33,7 +33,10 @@ export function VrccNotificationFilterCapsule({
         onQueryChange('');
     }
     return (
-        <div className="flex min-w-0 flex-wrap items-center justify-between gap-2 px-4 pt-2 pb-1">
+        <div
+            data-tour="notification-center-filters"
+            className="flex min-w-0 flex-wrap items-center justify-between gap-2 px-4 pt-2 pb-1"
+        >
             <div className="max-w-[48%] min-w-0 flex-1">
                 <div
                     className={cn(

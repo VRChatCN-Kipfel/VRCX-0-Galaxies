@@ -3,6 +3,7 @@
 import { commands } from '@/platform/tauri/bindings';
 import { tauriClient } from '@/platform/tauri/client';
 import { openVrccTab, type VrccTabTarget } from '@/shared/utils/vrccNavigation';
+import { useRuntimeStore } from '@/state/runtimeStore';
 import { useVrcNotificationStore } from '@/state/vrcNotificationStore';
 
 /**
@@ -14,18 +15,18 @@ import { useVrcNotificationStore } from '@/state/vrcNotificationStore';
 const VRCC_NOTICES_CHANGED_EVENT = 'vrccNoticesChanged';
 
 /**
- * 跳到星遇同频的「提醒」页。
- *
- * 页签通过查询参数传递，而不是另开一个事件：跳转本来就会带上 search，
- * 页面自己读它即可，少一条跨模块的事件契约。
- *
- * 先收起通知中心抽屉：它是浮层，不随路由关闭，不收起来的话跳过去的页面
- * 会被它盖住——和「查看全部」跳表格页是同样的处理。
+ * 提醒在统一通知中心的星遇来源打开；其他页签仍跳到星遇页面。
+ * 跳页前收起浮层，避免抽屉盖住目标页面。
  */
 export function openVrccNotificationCenter(
     tab: VrccTabTarget = 'notifications'
 ): void {
-    useVrcNotificationStore.getState().setCenterOpen(false);
+    const store = useVrcNotificationStore.getState();
+    if (tab === 'notifications') {
+        store.openCenter('vrcc');
+        return;
+    }
+    store.setCenterOpen(false);
     openVrccTab(tab);
 }
 
@@ -60,7 +61,12 @@ export async function bindVrccNotificationCenterEvents(): Promise<() => void> {
  * 页面自己的请求。
  */
 const NOTES_SYNC_INTERVAL_MS = 5 * 60 * 1000;
-let notesSyncedAt = 0;
+const syncTimes = new Map<string, number>();
+const pendingSync = new Map<string, Promise<void>>();
+const remoteReadTasks = new Map<string, Promise<void>>();
+function currentOwner(): string {
+    return useRuntimeStore.getState().auth.currentUserId ?? '';
+}
 
 /**
  * 打开抽屉时把星遇的通知中心拉一次、写进本地表。
@@ -72,18 +78,48 @@ let notesSyncedAt = 0;
  *
  * 没连上星遇时后端直接返回 0（它自己判连接状态），这里不必再问一遍。
  */
-export async function syncVrccNotesIfDue(): Promise<void> {
+export async function syncVrccNotesIfDue(force = false): Promise<void> {
+    const owner = currentOwner();
+    if (!owner) return;
+    const pending = pendingSync.get(owner);
+    if (pending) return pending;
     const now = Date.now();
-    if (now - notesSyncedAt < NOTES_SYNC_INTERVAL_MS) {
+    if (!force && now - (syncTimes.get(owner) ?? 0) < NOTES_SYNC_INTERVAL_MS)
         return;
-    }
-    notesSyncedAt = now;
-    try {
-        const written = await commands.appVrccNotesSync();
-        if (written > 0) {
+    syncTimes.set(owner, now);
+    while (syncTimes.size > 8) syncTimes.delete(syncTimes.keys().next().value!);
+    const task = (async () => {
+        await commands.appVrccNotesSync();
+        if (currentOwner() !== owner) return;
+        await commands.appVrccUnread(true);
+        if (currentOwner() === owner)
             await useVrcNotificationStore.getState().loadForCurrentUser();
-        }
-    } catch (error) {
-        console.warn('[vrcc] notes sync failed:', error);
+    })();
+    pendingSync.set(owner, task);
+    try {
+        await task;
+    } finally {
+        if (pendingSync.get(owner) === task) pendingSync.delete(owner);
+    }
+}
+
+/** 明确同步recent的服务端已读游标；不是逐条notes已读接口。 */
+export async function markVrccRecentRead(): Promise<void> {
+    const owner = currentOwner();
+    if (!owner) return;
+    const pending = remoteReadTasks.get(owner);
+    if (pending) return pending;
+    const task = (async () => {
+        await commands.appVrccRecentNotifications(true);
+        if (currentOwner() !== owner) return;
+        await commands.appVrccUnread(true);
+        if (currentOwner() === owner)
+            await useVrcNotificationStore.getState().loadForCurrentUser();
+    })();
+    remoteReadTasks.set(owner, task);
+    try {
+        await task;
+    } finally {
+        if (remoteReadTasks.get(owner) === task) remoteReadTasks.delete(owner);
     }
 }

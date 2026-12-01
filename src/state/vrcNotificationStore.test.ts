@@ -109,6 +109,38 @@ describe('vrcNotificationStore', () => {
         useVrcNotificationStore.getState().resetVrcNotificationState();
     });
 
+    it('controls center source, preserves it for generic opening, and resets with session state', () => {
+        const store = useVrcNotificationStore.getState();
+        const refresh = vi
+            .spyOn(store, 'refreshForCurrentUser')
+            .mockResolvedValue([]);
+        try {
+            expect(store.centerSource).toBe('vrchat');
+            store.openCenter('vrcc');
+            expect(useVrcNotificationStore.getState()).toMatchObject({
+                isCenterOpen: true,
+                centerSource: 'vrcc'
+            });
+            store.setCenterOpen(false);
+            store.openCenter();
+            expect(useVrcNotificationStore.getState().centerSource).toBe(
+                'vrcc'
+            );
+            store.setCenterSource('vrchat');
+            expect(useVrcNotificationStore.getState().centerSource).toBe(
+                'vrchat'
+            );
+            store.openCenter('vrcc');
+            store.resetVrcNotificationState();
+            expect(useVrcNotificationStore.getState()).toMatchObject({
+                isCenterOpen: false,
+                centerSource: 'vrchat'
+            });
+        } finally {
+            refresh.mockRestore();
+        }
+    });
+
     async function loadRowsAtCap() {
         notificationRepositoryMock.queryNotifications.mockResolvedValue(
             Array.from({ length: 2000 }, (_, index) => ({

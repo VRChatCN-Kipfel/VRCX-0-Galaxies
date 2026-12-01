@@ -14,7 +14,7 @@ import { cn } from '@/lib/utils';
 import type { NotificationRow as NotificationRecord } from '@/repositories/notificationPersistenceRepository';
 import { convertFileUrlToImageUrl } from '@/services/entityMediaService';
 import { getDismissResponse } from '@/shared/utils/notificationResponse';
-import { isVrccNotificationLink } from '@/shared/utils/vrccNotification';
+import { isVrccNotification } from '@/shared/utils/vrccNotification';
 import { HintTooltip } from '@/ui/hint-tooltip';
 import { Button } from '@/ui/shadcn/button';
 import {
@@ -89,7 +89,6 @@ export function NotificationRow({
     const actorImageUrl = useNotificationActorImage(view.actor);
     const clockLabel = formatClock(view.createdAt);
     const absoluteLabel = formatDateFilter(view.createdAt, 'long');
-    const LinkIcon = getNotificationLinkIcon(view.link?.href);
 
     const orderedActions = buildOrderedActions({
         notification,
@@ -156,16 +155,23 @@ export function NotificationRow({
             />
         </span>
     ) : null;
-    const linkButtonText = isVrccNotificationLink(view.link?.href)
-        ? t('view.notification.actions.open_vrcc')
-        : view.link?.text;
+    // 来源按钮与行操作共用目标语义，不能只传 link 丢掉安全 URL / event 信息。
+    const sourceAction = isVrccNotification(notification)
+        ? orderedActions.find((action) => action.key === 'open-vrcc-target')
+        : undefined;
+    const LinkIcon =
+        sourceAction?.Icon ?? getNotificationLinkIcon(view.link?.href);
+    const linkButtonText = sourceAction?.label ?? view.link?.text;
     const linkButton = linkButtonText ? (
         <Button
             type="button"
             variant="link"
             size="xs"
             className="h-auto max-w-56 justify-start p-0 text-xs font-normal no-underline transition-opacity duration-150 ease-out hover:no-underline hover:opacity-70"
-            onClick={() => handlers.onOpenLink(view.link?.href)}
+            onClick={() => {
+                if (sourceAction) openSender(notification, t);
+                else handlers.onOpenLink(view.link?.href);
+            }}
         >
             <LinkIcon data-icon="inline-start" />
             <span className="truncate">{linkButtonText}</span>

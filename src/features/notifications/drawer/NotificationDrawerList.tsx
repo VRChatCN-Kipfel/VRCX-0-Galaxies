@@ -35,10 +35,7 @@ import {
     type NotificationLifecycleBucket
 } from './notificationDrawerBuckets';
 import { NotificationDrawerRow } from './NotificationDrawerRow';
-import {
-    NotificationSourceCapsule,
-    type NotificationSourceKey
-} from './NotificationSourceCapsule';
+import { NotificationSourceCapsule } from './NotificationSourceCapsule';
 import { useVrccNotificationHistory } from './useVrccNotificationHistory';
 import {
     VirtualVrccNotificationList,
@@ -132,8 +129,9 @@ export function NotificationDrawerList({
         observer.observe(root);
         return () => observer.disconnect();
     }, []);
-    // 「我正在看哪一栏」不是配置，只在本次会话里保留。
-    const [source, setSource] = useState<NotificationSourceKey>('vrchat');
+    // 来源由 store 受控：页面入口可在抽屉挂载前或已打开时选择星遇。
+    const source = useVrcNotificationStore((state) => state.centerSource);
+    const setSource = useVrcNotificationStore((state) => state.setCenterSource);
     const [vrccFilter, setVrccFilter] = useState<VrccNotificationFilter>('all');
     const [vrccQuery, setVrccQuery] = useState('');
     function changeVrccQuery(query: string) {
@@ -336,7 +334,10 @@ export function NotificationDrawerList({
     return (
         <div className="flex min-h-0 flex-1 flex-col">
             <div className="shrink-0" style={{ paddingRight: scrollbarGutter }}>
-                <div className="px-4 pt-2">
+                <div
+                    className="px-4 pt-2"
+                    data-tour="notification-center-source"
+                >
                     <NotificationSourceCapsule
                         value={source}
                         options={sourceOptions}

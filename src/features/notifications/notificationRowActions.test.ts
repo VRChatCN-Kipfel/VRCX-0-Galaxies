@@ -1,5 +1,6 @@
 import type { TFunction } from 'i18next';
 import {
+    ExternalLinkIcon,
     ReplyIcon,
     LinkIcon,
     UsersRoundIcon,
@@ -82,8 +83,8 @@ describe('vrcc event icons', () => {
 describe('buildOrderedActions', () => {
     it.each([
         ['vrcc:map:wrld_test', 'vrcc.current_map.open'],
-        ['vrcc:post:12', 'view.notification.actions.open_vrcc'],
-        ['vrcc:notifications', 'view.notification.actions.open_vrcc']
+        ['vrcc:post:12', 'vrcc.crossings.open_page'],
+        ['vrcc:notifications', 'vrcc.crossings.open_page']
     ])('offers only the supported source target for %s', (link, label) => {
         const actions = buildActions(
             { type: 'vrcc.notice', link },
@@ -92,6 +93,26 @@ describe('buildOrderedActions', () => {
         expect(actions.map(({ key, label: text }) => [key, text])).toEqual([
             ['open-vrcc-target', label]
         ]);
+    });
+    it('distinguishes external browser actions from internal crossings and maps', () => {
+        const generic = buildActions(
+            { type: 'vrcc.notice', link: 'vrcc:notifications' },
+            createHandlers()
+        )[0];
+        expect(generic.Icon).toBe(ExternalLinkIcon);
+        expect(generic.label).toBe('vrcc.crossings.open_page');
+        const crossing = buildActions(
+            { type: 'vrcc.notice', message: '刚刚有一颗星和你星轨相交。' },
+            createHandlers()
+        )[0];
+        expect(crossing.Icon).toBe(RouteIcon);
+        expect(crossing.label).toBe('vrcc.tab.crossings');
+        const map = buildActions(
+            { type: 'vrcc.note.map' },
+            createHandlers()
+        )[0];
+        expect(map.Icon).toBe(GlobeIcon);
+        expect(map.label).toBe('vrcc.tab.maps');
     });
     it('adds mark seen as the third action for an unseen friend request', () => {
         const handlers = createHandlers();
