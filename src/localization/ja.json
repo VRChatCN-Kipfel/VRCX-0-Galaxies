@@ -7898,6 +7898,19 @@
     },
     "vrcc": {
         "title": "ほしあい",
+        "notifications": {
+            "empty": "最近の通知はありません"
+        },
+        "current_map": {
+            "open": "ワールド詳細を開く"
+        },
+        "tab": {
+            "maps": "マップランキング",
+            "crossings": "出会い"
+        },
+        "crossings": {
+            "open_page": "vrcc.ccで開く"
+        },
         "scope": {
             "needs": "The {scope} permission is required. Reconnect your $t(vrcc.title) account, or check that the permissions currently held on the Me tab include {scope}."
         }

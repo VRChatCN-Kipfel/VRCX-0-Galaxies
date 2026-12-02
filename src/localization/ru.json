@@ -7229,6 +7229,7 @@
         }
     },
     "notifications": {
+        "vrcc_title": "Orbitune",
         "group_instance_opened": "Создан новый инстанс",
         "group_instance_opened_location": "Создан новый инстанс: {location}",
         "group_instances_opened": "Создано новых инстансов: {count}",
@@ -7883,6 +7884,20 @@
         "room_scan_running": "Идёт проверка общих друзей в этом инстансе. Повторите после завершения."
     },
     "vrcc": {
+        "title": "Orbitune",
+        "notifications": {
+            "empty": "Нет недавних уведомлений"
+        },
+        "current_map": {
+            "open": "Открыть сведения о мире"
+        },
+        "tab": {
+            "maps": "Рейтинг карт",
+            "crossings": "Встречи"
+        },
+        "crossings": {
+            "open_page": "Открыть на vrcc.cc"
+        },
         "scope": {
             "needs": "The {scope} permission is required. Reconnect your $t(vrcc.title) account, or check that the permissions currently held on the Me tab include {scope}."
         }

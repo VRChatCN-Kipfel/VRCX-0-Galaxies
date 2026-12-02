@@ -7235,6 +7235,7 @@
         }
     },
     "notifications": {
+        "vrcc_title": "Orbitune",
         "group_instance_opened": "Vytvořena nová instance",
         "group_instance_opened_location": "Vytvořena nová instance: {location}",
         "group_instances_opened": "Vytvořeno nových instancí: {count}",
@@ -7889,6 +7890,20 @@
         "room_scan_running": "Probíhá zjišťování společných přátel v této instanci. Zkuste to po dokončení znovu."
     },
     "vrcc": {
+        "title": "Orbitune",
+        "notifications": {
+            "empty": "Žádná nedávná oznámení"
+        },
+        "current_map": {
+            "open": "Otevřít podrobnosti světa"
+        },
+        "tab": {
+            "maps": "Žebříček map",
+            "crossings": "Setkání"
+        },
+        "crossings": {
+            "open_page": "Otevřít na vrcc.cc"
+        },
         "scope": {
             "needs": "The {scope} permission is required. Reconnect your $t(vrcc.title) account, or check that the permissions currently held on the Me tab include {scope}."
         }

@@ -7199,6 +7199,7 @@
         }
     },
     "notifications": {
+        "vrcc_title": "Orbitune",
         "group_instance_opened": "Hat eine neue Instanz erstellt",
         "group_instance_opened_location": "Hat eine neue Instanz erstellt: {location}",
         "group_instances_opened": "Hat {count} neue Instanzen erstellt",
@@ -7853,6 +7854,20 @@
         "room_scan_running": "Gemeinsame Freunde für diese Instanz werden abgefragt. Bitte danach erneut versuchen."
     },
     "vrcc": {
+        "title": "Orbitune",
+        "notifications": {
+            "empty": "Keine aktuellen Benachrichtigungen"
+        },
+        "current_map": {
+            "open": "Weltdetails öffnen"
+        },
+        "tab": {
+            "maps": "Kartenrangliste",
+            "crossings": "Begegnungen"
+        },
+        "crossings": {
+            "open_page": "Auf vrcc.cc öffnen"
+        },
         "scope": {
             "needs": "The {scope} permission is required. Reconnect your $t(vrcc.title) account, or check that the permissions currently held on the Me tab include {scope}."
         }

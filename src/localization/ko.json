@@ -7903,6 +7903,19 @@
     },
     "vrcc": {
         "title": "Orbitune",
+        "notifications": {
+            "empty": "최근 알림이 없습니다"
+        },
+        "current_map": {
+            "open": "월드 상세 정보 열기"
+        },
+        "tab": {
+            "maps": "맵 순위",
+            "crossings": "만남"
+        },
+        "crossings": {
+            "open_page": "vrcc.cc에서 열기"
+        },
         "scope": {
             "needs": "The {scope} permission is required. Reconnect your $t(vrcc.title) account, or check that the permissions currently held on the Me tab include {scope}."
         }

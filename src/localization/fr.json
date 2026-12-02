@@ -1165,6 +1165,7 @@
             "vrcc_remote_read": "Synchroniser les alertes comme lues",
             "vrcc_remote_read_hint": "Synchronise uniquement les alertes récentes, pas l'historique des notifications",
             "mark_as_read": "Marquer comme lu",
+            "mark_read_failed": "Impossible de marquer comme lu",
             "more_actions": "Plus d'actions",
             "join_now": "Rejoindre",
             "group_action": "À traiter",
@@ -6619,6 +6620,7 @@
         }
     },
     "notifications": {
+        "vrcc_title": "Orbitune",
         "has_joined": "a rejoint",
         "has_left": "est parti",
         "joined_with_others": "et {count} autre(s) ont rejoint",
@@ -7249,6 +7251,20 @@
         "room_scan_running": "Vérification des amis en commun pour cette instance. Veuillez réessayer une fois l'opération terminée."
     },
     "vrcc": {
+        "title": "Orbitune",
+        "notifications": {
+            "empty": "Aucune notification récente"
+        },
+        "current_map": {
+            "open": "Ouvrir les détails du monde"
+        },
+        "tab": {
+            "maps": "Classement des cartes",
+            "crossings": "Rencontres"
+        },
+        "crossings": {
+            "open_page": "Ouvrir sur vrcc.cc"
+        },
         "scope": {
             "needs": "The {scope} permission is required. Reconnect your $t(vrcc.title) account, or check that the permissions currently held on the Me tab include {scope}."
         }
