@@ -41,7 +41,6 @@ import {
     type VrccModelBoard,
     type VrccMutuals,
     type VrccMyMap,
-    type VrccNotes,
     type VrccRecentNotifications,
     type VrccStatus,
     type VrccUnread,
@@ -173,10 +172,6 @@ type State = {
     recent: VrccRecentNotifications | null;
     /** 几处未读数；null 表示还没拿到，或服务器还没有 `me/unread`。 */
     unread: VrccUnread | null;
-    /** 通知中心；null 表示还没拉过，或服务器还没有 `me/notes`。 */
-    notes: VrccNotes | null;
-    /** 服务器有没有通知中心；还不知道时为 null。 */
-    notesSupported: boolean | null;
     /** 公告和停站；null 表示没拉到，或服务器还没有这个接口。 */
     announcements: VrccAnnouncements | null;
     /** 当前所在地图在榜上的状态；null 表示不显示（未连接、无地图、或被隐藏）。 */
@@ -261,8 +256,6 @@ const initialState: State = {
     modelsAvailable: true,
     recent: null,
     unread: null,
-    notes: null,
-    notesSupported: null,
     announcements: null,
     myMap: null,
     mutuals: null,
@@ -296,7 +289,6 @@ const SIGNED_OUT_STATE: Partial<State> = {
     deviceAuth: null,
     recent: null,
     unread: null,
-    notes: null,
     // 「所在地图」「互相连上」「星轨相交」都是**上一个账号**的
     // 个人数据。不清的话，`VrccPage` 只看 `myMap` 是否存在就渲染
     // 卡片，断开后还会继续显示别人的评分和擦肩记录。
@@ -785,12 +777,6 @@ export function useVrccController() {
         },
         [patch]
     );
-
-    /** 通知中心（`me/notes`）。只在玩家切到「通知」时拉，读了不标已读。 */
-    const refreshNotes = useCallback(async () => {
-        const notes = await vrccApi.notes();
-        patch({ notes, notesSupported: notes !== null });
-    }, [patch]);
 
     /**
      * 公告和停站。拿不到不算页面错误：它只是附加信息，停站时个人接口
@@ -1535,7 +1521,6 @@ export function useVrccController() {
         refreshModels: () => refreshModels(modelSortRef.current),
         setModelSort,
         setBoardQuery,
-        refreshNotes,
         refreshMyMap,
         refreshMutuals,
         refreshCrossings,

@@ -59,8 +59,6 @@ vi.mock('./useVrccController', () => ({
         boardSortSupported: true,
         recent: null,
         unread: controller.unread,
-        notes: null,
-        notesSupported: null,
         announcements: null,
         stickers: null,
         myMap: null,

@@ -32,16 +32,3 @@ export const useVrccTourDemoStore = create<VrccTourDemoState>((set) => ({
     setActive: (active) =>
         set((state) => (state.active === active ? state : { active }))
 }));
-
-/**
- * 导览展示用的红点值。
- *
- * 四个都给了非零数，并且**故意不一致**：两个个位数、一个两位数、一个很小，
- * 这样玩家一眼能看出「这里是计数」，而不是以为是个固定标签。
- */
-export const VRCC_TOUR_DEMO_UNREAD = {
-    inbox: 3,
-    cross: 1,
-    chats: 7,
-    notes: 2
-} as const;

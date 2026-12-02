@@ -175,7 +175,6 @@ beforeEach(() => {
     );
     mocks.announcements.mockResolvedValue({ stop: null, posts: [] });
     mocks.unread.mockResolvedValue({ inbox: 1, cross: 0, chats: 2, notes: 0 });
-    mocks.notes.mockResolvedValue({ notes: [] });
     mocks.recentNotifications.mockResolvedValue({ items: [], read: 0 });
     mocks.myMap.mockResolvedValue(null);
     mocks.mutuals.mockResolvedValue({ stars: [], n: 0 });
@@ -308,6 +307,12 @@ describe('useVrccController', () => {
 
         mocks.recentNotifications.mockClear();
         mocks.unread.mockClear();
+        mocks.unread.mockResolvedValue({
+            inbox: 1,
+            cross: 0,
+            chats: 2,
+            notes: 4
+        });
         act(() => handlers.vrccNoticesChanged());
 
         // 后台发现的提醒不能替玩家标记已读。
@@ -316,6 +321,7 @@ describe('useVrccController', () => {
         );
         // 未读数读后台刚问过的缓存，不再花一次 me/unread。
         expect(mocks.unread).toHaveBeenCalledWith(false);
+        await waitFor(() => expect(result.current.unread?.notes).toBe(4));
     });
 
     it('后端说连接失效时重读连接状态', async () => {
@@ -638,42 +644,41 @@ describe('useVrccController', () => {
         consoleSpy.mockRestore();
     });
 
-    it('连上后拉一次未读数（发请求）', async () => {
+    it('连上后拉一次未读数（发请求），保留真实 notes 计数', async () => {
+        mocks.unread.mockResolvedValue({
+            inbox: 1,
+            cross: 0,
+            chats: 2,
+            notes: 3
+        });
         const { result } = renderHook(() => useVrccController());
         await waitFor(() => expect(result.current.unread).not.toBeNull());
         expect(mocks.unread).toHaveBeenCalledWith(true);
         expect(result.current.unread?.chats).toBe(2);
+        expect(result.current.unread?.notes).toBe(3);
     });
 
     it('服务器还没有新接口时安静地不显示', async () => {
         mocks.unread.mockResolvedValue(null);
         mocks.announcements.mockResolvedValue(null);
-        mocks.notes.mockResolvedValue(null);
 
         const { result } = renderHook(() => useVrccController());
         await waitFor(() => expect(result.current.loading).toBe(false));
         await waitFor(() => expect(mocks.unread).toHaveBeenCalled());
 
-        await act(async () => {
-            await result.current.refreshNotes();
-        });
-        await waitFor(() => expect(result.current.notesSupported).toBe(false));
         expect(result.current.unread).toBeNull();
         expect(result.current.announcements).toBeNull();
         expect(result.current.error).toBeNull();
         expect(mocks.toastAdd).not.toHaveBeenCalled();
     });
 
-    it('保留显式刷新 notes API，不在加载时多拉', async () => {
+    it('页面控制器不再拉取旧 notes 列表', async () => {
         const { result } = renderHook(() => useVrccController());
         await waitFor(() => expect(result.current.loading).toBe(false));
         expect(mocks.notes).not.toHaveBeenCalled();
-
-        await act(async () => {
-            await result.current.refreshNotes();
-        });
-        await waitFor(() => expect(mocks.notes).toHaveBeenCalledTimes(1));
-        await waitFor(() => expect(result.current.notesSupported).toBe(true));
+        expect(result.current).not.toHaveProperty('notes');
+        expect(result.current).not.toHaveProperty('notesSupported');
+        expect(result.current).not.toHaveProperty('refreshNotes');
     });
 
     it('连上且带 maps 权限时，地图榜走玩家视角', async () => {

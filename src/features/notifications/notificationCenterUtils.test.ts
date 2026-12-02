@@ -156,18 +156,26 @@ describe('VRCC source entry', () => {
 });
 
 describe('safe VRCC notification targets', () => {
-    it.each(['https://vrcc.cc/post/12?q=a#reply', 'https://VRCC.CC:443/match'])(
-        'opens a safe source URL: %s',
-        (url) => {
-            openSender({ ...vrccRow(), details: { vrcc: { url } } }, t);
-            expect(openExternalLink).toHaveBeenCalledWith(new URL(url).href, {
-                directAccess: true
-            });
-            expect(openUserDialog).not.toHaveBeenCalled();
-        }
-    );
+    // 旧 toAbsolute 的 URL 用例迁到实际消费者；不再替不可信路径拼接域名。
+    it.each([
+        'https://vrcc.cc/post/12?q=a#reply',
+        'https://VRCC.CC:443/match',
+        'https://vrcc.cc/match/?tab=inbox'
+    ])('opens a safe source URL: %s', (url) => {
+        expect(getSafeVrccNotificationUrl(url)).toBe(new URL(url).href);
+        openSender({ ...vrccRow(), details: { vrcc: { url } } }, t);
+        expect(openExternalLink).toHaveBeenCalledWith(new URL(url).href, {
+            directAccess: true
+        });
+        expect(openUserDialog).not.toHaveBeenCalled();
+    });
     it.each([
         'http://vrcc.cc/match',
+        'http://vrcc.cc/match/',
+        'https://evil.example/match/',
+        'https://vrcc.cc.evil.example/',
+        '/match/?tab=inbox',
+        'match/?tab=inbox',
         'javascript:alert(1)',
         'https://vrcc.cc.evil.test/',
         'https://evil.test/vrcc.cc',
