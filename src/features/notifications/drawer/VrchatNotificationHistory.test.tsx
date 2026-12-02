@@ -160,7 +160,7 @@ it('keeps unknown VRChat system history and old pending actions reachable, synci
     );
     expect(screen.getByText('old pending invite')).toBeTruthy();
     expect(
-        screen.getByText('side_panel.notification_center.group_action')
+        screen.getByText('side_panel.notification_center.group_pending')
     ).toBeTruthy();
     expect(
         screen.getByText('side_panel.notification_center.group_system')

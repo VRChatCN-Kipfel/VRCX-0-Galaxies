@@ -1279,6 +1279,8 @@
             "more_actions": "추가 작업",
             "join_now": "지금 참가",
             "group_action": "처리 필요",
+            "group_pending": "처리 필요",
+            "group_action_history": "상호작용 기록",
             "group_activity": "활동",
             "group_system": "시스템",
             "tab_friend": "친구",

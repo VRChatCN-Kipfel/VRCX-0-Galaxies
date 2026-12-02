@@ -1356,6 +1356,8 @@
             "more_actions": "Další akce",
             "join_now": "Připojit se nyní",
             "group_action": "Vyžaduje akci",
+            "group_pending": "Vyžaduje akci",
+            "group_action_history": "Historie interakcí",
             "group_activity": "Aktivita",
             "group_system": "Systém",
             "tab_friend": "Přítel",

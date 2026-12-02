@@ -1338,6 +1338,8 @@
             "more_actions": "その他の操作",
             "join_now": "今すぐ参加",
             "group_action": "要対応",
+            "group_pending": "要対応",
+            "group_action_history": "やり取りの履歴",
             "group_activity": "アクティビティ",
             "group_system": "システム",
             "tab_friend": "フレンド",

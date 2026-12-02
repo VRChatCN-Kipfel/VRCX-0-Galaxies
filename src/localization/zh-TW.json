@@ -1660,6 +1660,8 @@
             "more_actions": "更多操作",
             "join_now": "立即加入",
             "group_action": "待處理",
+            "group_pending": "需要處理",
+            "group_action_history": "互動紀錄",
             "group_activity": "活動",
             "group_system": "系統",
             "tab_friend": "好友",

@@ -1664,6 +1664,8 @@
             "more_actions": "More actions",
             "join_now": "Join now",
             "group_action": "Needs Action",
+            "group_pending": "Needs Action",
+            "group_action_history": "Interaction History",
             "group_activity": "Activity",
             "group_system": "System",
             "tab_friend": "Friend",

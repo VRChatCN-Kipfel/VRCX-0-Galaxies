@@ -1342,6 +1342,8 @@
             "more_actions": "Mais ações",
             "join_now": "Entrar agora",
             "group_action": "Requer Ação",
+            "group_pending": "Requer Ação",
+            "group_action_history": "Histórico de interações",
             "group_activity": "Atividade",
             "group_system": "Sistema",
             "tab_friend": "Amigo",

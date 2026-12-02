@@ -1342,6 +1342,8 @@
             "more_actions": "Weitere Aktionen",
             "join_now": "Jetzt beitreten",
             "group_action": "Aktion erforderlich",
+            "group_pending": "Aktion erforderlich",
+            "group_action_history": "Interaktionsverlauf",
             "group_activity": "Aktivität",
             "group_system": "System",
             "tab_friend": "Freund",

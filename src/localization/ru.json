@@ -1356,6 +1356,8 @@
             "more_actions": "Дополнительные действия",
             "join_now": "Присоединяйтесь.",
             "group_action": "Требует действия",
+            "group_pending": "Требует действия",
+            "group_action_history": "История взаимодействий",
             "group_activity": "Вид деятельности",
             "group_system": "Система",
             "tab_friend": "Друг",

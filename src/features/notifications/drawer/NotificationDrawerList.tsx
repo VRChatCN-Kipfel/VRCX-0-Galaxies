@@ -63,7 +63,7 @@ type NotificationDrawerListProps = {
 };
 
 const GROUP_LABEL_KEYS: Record<NotificationLifecycleBucket, string> = {
-    action: 'side_panel.notification_center.group_action',
+    action: 'side_panel.notification_center.group_action_history',
     activity: 'side_panel.notification_center.group_activity',
     system: 'side_panel.notification_center.group_system'
 };
@@ -681,7 +681,11 @@ export function NotificationDrawerList({
                                         className="text-muted-foreground flex items-center gap-1.5 px-4 py-1.5 text-xs font-medium"
                                     >
                                         <span>
-                                            {t(GROUP_LABEL_KEYS[bucket])}
+                                            {t(
+                                                isPending
+                                                    ? 'side_panel.notification_center.group_pending'
+                                                    : GROUP_LABEL_KEYS[bucket]
+                                            )}
                                         </span>
                                         <span>({count})</span>
                                     </div>

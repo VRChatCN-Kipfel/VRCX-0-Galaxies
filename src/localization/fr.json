@@ -1169,6 +1169,8 @@
             "more_actions": "Plus d'actions",
             "join_now": "Rejoindre",
             "group_action": "À traiter",
+            "group_pending": "À traiter",
+            "group_action_history": "Historique des interactions",
             "group_activity": "Activité",
             "group_system": "Système",
             "tab_friend": "Ami",
