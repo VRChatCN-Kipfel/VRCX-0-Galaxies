@@ -358,3 +358,112 @@ fn validation_empty_scope_and_query_plan_indexes() {
         "{details}"
     );
 }
+
+#[test]
+fn pending_cursors_use_selected_database_key_when_text_disagrees() {
+    let f = Fixture::new();
+    for (version, id, at, key) in [
+        (1, "a", "2029-01-01T00:00:00Z", 1000),
+        (2, "b", "invalid-text", 2000),
+        (1, "c", "2020-01-01T00:00:00Z", 3000),
+    ] {
+        f.add(version, id, "invite", true, false, at, "");
+        let suffix = if version == 1 {
+            "notifications"
+        } else {
+            "notifications_v2"
+        };
+        f.db.execute_non_query(
+            &format!("UPDATE usrpending_{suffix} SET created_at_ms=@key WHERE id=@id"),
+            &ParamsBuilder::new().set("key", key).set("id", id).build(),
+        )
+        .unwrap();
+    }
+    let first = f.page(1, None);
+    assert_eq!(first.rows[0].id, "c");
+    assert_eq!(first.rows[0].created_at, "2020-01-01T00:00:00Z");
+    assert_eq!(
+        first.next_cursor.as_ref().unwrap().created_at,
+        "1970-01-01T00:00:03.000Z"
+    );
+    let second = f.page(1, first.next_cursor);
+    assert_eq!(second.rows[0].id, "b");
+    assert_eq!(second.rows[0].created_at, "invalid-text");
+    assert_eq!(
+        second.next_cursor.as_ref().unwrap().created_at,
+        "1970-01-01T00:00:02.000Z"
+    );
+    assert_eq!(f.page(1, second.next_cursor).rows[0].id, "a");
+    let page = notification_pending_query(
+        &f.db,
+        NotificationPendingQueryInput {
+            user_id: "usr_pending".into(),
+            limit: 1,
+            before_created_at: String::new(),
+            before_id: String::new(),
+            after_created_at: "1970-01-01T00:00:00.999Z".into(),
+            after_id: "start".into(),
+        },
+    )
+    .unwrap();
+    assert_eq!(page.rows[0].id, "a");
+    assert_eq!(
+        page.next_cursor.unwrap().created_at,
+        "1970-01-01T00:00:01.000Z"
+    );
+}
+
+#[test]
+fn pending_selected_corrupt_key_returns_explicit_error() {
+    for version in [1, 2] {
+        for value in ["NULL", "'bad-key'", "1.5", "9223372036854775807"] {
+            let f = Fixture::new();
+            f.add(
+                version,
+                "bad",
+                "invite",
+                true,
+                false,
+                "2020-01-01T00:00:00Z",
+                "",
+            );
+            let suffix = if version == 1 {
+                "notifications"
+            } else {
+                "notifications_v2"
+            };
+            f.db.execute_non_query(
+                &format!("ALTER TABLE usrpending_{suffix} RENAME TO old_keys"),
+                &Default::default(),
+            )
+            .unwrap();
+            f.db.execute_non_query(
+                &format!("CREATE TABLE usrpending_{suffix} AS SELECT * FROM old_keys"),
+                &Default::default(),
+            )
+            .unwrap();
+            f.db.execute_non_query("DROP TABLE old_keys", &Default::default())
+                .unwrap();
+            f.db.execute_non_query(
+                &format!("UPDATE usrpending_{suffix} SET created_at_ms={value}"),
+                &Default::default(),
+            )
+            .unwrap();
+            let result = notification_pending_query(
+                &f.db,
+                NotificationPendingQueryInput {
+                    user_id: "usr_pending".into(),
+                    limit: 10,
+                    before_created_at: String::new(),
+                    before_id: String::new(),
+                    after_created_at: String::new(),
+                    after_id: String::new(),
+                },
+            );
+            assert!(
+                matches!(result, Err(Error::Database(message)) if message.contains("created_at_ms")),
+                "version={version}, {value}"
+            );
+        }
+    }
+}

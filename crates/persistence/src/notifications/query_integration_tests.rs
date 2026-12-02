@@ -1643,3 +1643,172 @@ fn notification_list_attaches_group_keys_only_to_groupable_rows() -> Result<(), 
     );
     Ok(())
 }
+
+fn set_stored_key(db: &DatabaseService, suffix: &str, id: &str, key: i64) -> Result<(), Error> {
+    db.execute_non_query(
+        &format!("UPDATE usrowner_{suffix} SET created_at_ms = @key WHERE id = @id"),
+        &crate::common::ParamsBuilder::new()
+            .set("key", key)
+            .set("id", id)
+            .build(),
+    )?;
+    Ok(())
+}
+
+#[test]
+fn stored_database_keys_override_display_text_for_merge_and_both_cursor_directions(
+) -> Result<(), Error> {
+    let (_dir, db) = test_db("stored-key-pages")?;
+    let owner = "usr_owner";
+    // Each table exceeds the small page window; text order is opposite to DB order.
+    let mut expected = Vec::new();
+    for i in 0..4 {
+        let at = format!("2026-01-0{}T00:00:00Z", 4 - i);
+        for (suffix, label) in [
+            ("notifications", "a"),
+            ("notifications_v2", "b"),
+            ("app_notification_log", "c"),
+        ] {
+            let id = format!("n{i}{label}");
+            match label {
+                "a" => add_v1(&db, owner, &id, &at, "needle")?,
+                "b" => add_v2(&db, owner, &id, &at, true, "")?,
+                _ => add_app(&db, owner, &id, &at)?,
+            }
+            set_stored_key(&db, suffix, &id, 1000 + i * 10)?;
+            expected.push(id);
+        }
+    }
+    expected.reverse();
+    let full = query(&db, owner, 100, 100, false)?;
+    assert_eq!(
+        full.iter().map(|r| r.id.clone()).collect::<Vec<_>>(),
+        expected
+    );
+    for row in full {
+        let i: i64 = row.id[1..2].parse().unwrap();
+        assert_eq!(
+            super::parse_notification_epoch_ms(&row.cursor_created_at),
+            Some(1000 + i * 10)
+        );
+        assert_eq!(row.created_at, row.created_at_legacy);
+        assert!(row.created_at.starts_with("2026-"));
+        assert!(serde_json::to_value(&row)
+            .unwrap()
+            .get("createdAtMs")
+            .is_none());
+    }
+    for size in [1, 2, 4] {
+        for after in [false, true] {
+            let mut at = if after {
+                "1970-01-01T00:00:00.999Z".into()
+            } else {
+                String::new()
+            };
+            let mut id = String::new();
+            let mut collected = Vec::new();
+            for _ in 0..20 {
+                let mut input = search_query_input(owner, "", size);
+                if after {
+                    input.after_created_at = at.clone();
+                    input.after_id = id.clone();
+                } else {
+                    input.before_created_at = at.clone();
+                    input.before_id = id.clone();
+                }
+                let rows = notification_list_query(&db, input)?;
+                if rows.is_empty() {
+                    break;
+                }
+                let cursor = if after {
+                    rows.first().unwrap()
+                } else {
+                    rows.last().unwrap()
+                };
+                at = cursor.cursor_created_at.clone();
+                id = cursor.id.clone();
+                if after {
+                    collected.extend(rows.into_iter().rev().map(|r| r.id));
+                } else {
+                    collected.extend(rows.into_iter().map(|r| r.id));
+                }
+            }
+            if after {
+                collected.reverse();
+            }
+            assert_eq!(collected, expected, "size={size}, after={after}");
+        }
+    }
+    Ok(())
+}
+
+#[test]
+fn stored_key_stays_with_winning_v2_and_unseen_search_source_projection() -> Result<(), Error> {
+    let (_dir, db) = test_db("stored-key-precedence")?;
+    let owner = "usr_owner";
+    add_app(&db, owner, "shared", "2029-01-01T00:00:00Z")?;
+    add_v1(&db, owner, "shared", "2028-01-01T00:00:00Z", "needle")?;
+    notification_add_v2(
+        &db,
+        owner.into(),
+        json!({"id":"shared", "createdAt":"bad-display", "type":"vrcc.notice", "message":"needle", "seen":false}),
+    )?;
+    add_v1(&db, owner, "other", "2020-01-01T00:00:00Z", "needle")?;
+    set_stored_key(&db, "app_notification_log", "shared", 9000)?;
+    set_stored_key(&db, "notifications", "shared", 8000)?;
+    set_stored_key(&db, "notifications_v2", "shared", 1000)?;
+    set_stored_key(&db, "notifications", "other", 2000)?;
+    let rows = query(&db, owner, 10, 10, true)?;
+    assert_eq!(
+        rows.iter().map(|r| r.id.as_str()).collect::<Vec<_>>(),
+        ["other", "shared"]
+    );
+    assert_eq!(rows[1].version, 2);
+    assert_eq!(rows[1].created_at, "bad-display");
+    assert_eq!(
+        super::parse_notification_epoch_ms(&rows[1].cursor_created_at),
+        Some(1000)
+    );
+    let mut input = search_query_input(owner, "needle", 10);
+    input.source = "vrcc".into();
+    input.include_unseen = true;
+    let rows = notification_list_query(&db, input)?;
+    assert_eq!(rows.len(), 1);
+    assert_eq!(rows[0].id, "shared");
+    assert_eq!(
+        super::parse_notification_epoch_ms(&rows[0].cursor_created_at),
+        Some(1000)
+    );
+    Ok(())
+}
+
+#[test]
+fn selected_corrupt_database_keys_error_instead_of_falling_back_to_zero() -> Result<(), Error> {
+    for suffix in ["notifications", "notifications_v2", "app_notification_log"] {
+        for value in ["NULL", "'bad-key'", "1.5", "9223372036854775807"] {
+            let (_dir, db) = test_db("stored-key-corruption")?;
+            add_v1(&db, "usr_owner", "v1", "2026-01-01T00:00:00Z", "legacy")?;
+            add_v2(&db, "usr_owner", "v2", "2026-01-01T00:00:00Z", false, "")?;
+            add_app(&db, "usr_owner", "app", "2026-01-01T00:00:00Z")?;
+            // Model legacy nullable columns without touching production schema/migrations.
+            db.execute_non_query(
+                &format!("ALTER TABLE usrowner_{suffix} RENAME TO old_keys"),
+                &Default::default(),
+            )?;
+            db.execute_non_query(
+                &format!("CREATE TABLE usrowner_{suffix} AS SELECT * FROM old_keys"),
+                &Default::default(),
+            )?;
+            db.execute_non_query("DROP TABLE old_keys", &Default::default())?;
+            db.execute_non_query(
+                &format!("UPDATE usrowner_{suffix} SET created_at_ms = {value}"),
+                &Default::default(),
+            )?;
+            assert!(
+                matches!(query(&db, "usr_owner", 10, 10, true), Err(Error::Database(message)) if message.contains("created_at_ms")),
+                "{suffix}: {value}"
+            );
+        }
+    }
+    Ok(())
+}

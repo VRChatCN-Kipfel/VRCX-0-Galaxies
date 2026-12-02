@@ -128,11 +128,14 @@ pub fn notification_pending_query(
         if record[3].is_null() {
             continue;
         }
-        let row = if strict_row_i64(&record, 3)? == 1 {
+        let key = query::notification_db_key(&record, 1)?;
+        let cursor_created_at = query::notification_db_cursor(key)?;
+        let mut row = if strict_row_i64(&record, 3)? == 1 {
             query::notification_v1_list_item(query::notification_v1_from_row(&record[4..20])?)
         } else {
             query::notification_v2_list_item(query::notification_v2_from_row(&record[4..20])?, now)
         };
+        row.cursor_created_at = cursor_created_at;
         output.rows.push(row);
     }
     output.has_more = output.rows.len() > input.limit as usize;

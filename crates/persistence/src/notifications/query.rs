@@ -107,6 +107,7 @@ fn notification_filter_params(
     }
 }
 
+#[cfg(test)]
 fn notification_date_millis(value: &str) -> i64 {
     super::notification_epoch_ms(value)
 }
@@ -230,19 +231,67 @@ pub(super) fn notification_v2_list_item(
     })
 }
 
+// List-only projection: shared columns also drive writes and pending's fixed slices.
+fn notification_list_select_sql(
+    table: &str,
+    columns: &[&str],
+    where_sql: &str,
+    limit: bool,
+    after: bool,
+) -> String {
+    let columns = [columns, &["created_at_ms"]].concat();
+    notification_ordered_select_sql(table, &columns, where_sql, limit, after)
+}
+
+pub(super) fn notification_db_key(row: &[Value], index: usize) -> Result<i64, Error> {
+    row.get(index).and_then(Value::as_i64).ok_or_else(|| {
+        Error::Database(format!(
+            "notification created_at_ms column {index} must be a non-NULL stored integer"
+        ))
+    })
+}
+
+pub(super) fn notification_db_cursor(created_at_ms: i64) -> Result<String, Error> {
+    let date = DateTime::<Utc>::from_timestamp_millis(created_at_ms).ok_or_else(|| {
+        Error::Database("notification created_at_ms is outside the cursor timestamp range".into())
+    })?;
+    let cursor = vrcx_0_core::time::iso_millis(date);
+    if super::parse_notification_epoch_ms(&cursor) != Some(created_at_ms) {
+        return Err(Error::Database(
+            "notification created_at_ms cannot round-trip through an RFC3339 cursor".into(),
+        ));
+    }
+    Ok(cursor)
+}
+
+struct KeyedNotification {
+    created_at_ms: i64,
+    item: NotificationListItemOutput,
+}
+
+impl KeyedNotification {
+    fn new(created_at_ms: i64, mut item: NotificationListItemOutput) -> Result<Self, Error> {
+        item.cursor_created_at = notification_db_cursor(created_at_ms)?;
+        Ok(Self {
+            created_at_ms,
+            item,
+        })
+    }
+}
+
 fn notification_push_dedup(
-    deduped: &mut HashMap<String, NotificationListItemOutput>,
-    notification: NotificationListItemOutput,
+    deduped: &mut HashMap<String, KeyedNotification>,
+    notification: KeyedNotification,
 ) {
-    if notification.id.trim().is_empty() {
+    if notification.item.id.trim().is_empty() {
         return;
     }
     let should_replace = deduped
-        .get(&notification.id)
-        .map(|existing| notification.version >= existing.version)
+        .get(&notification.item.id)
+        .map(|existing| notification.item.version >= existing.item.version)
         .unwrap_or(true);
     if should_replace {
-        deduped.insert(notification.id.clone(), notification);
+        deduped.insert(notification.item.id.clone(), notification);
     }
 }
 
@@ -542,7 +591,7 @@ fn query_notification_list(
 
     let v1_rows = db
         .execute(
-            &notification_ordered_select_sql(
+            &notification_list_select_sql(
                 &format!("{user_prefix}_notifications"),
                 NOTIFICATION_V1_COLUMNS,
                 &v1_where_sql,
@@ -552,11 +601,17 @@ fn query_notification_list(
             &v1_params,
         )?
         .into_iter()
-        .map(|row| notification_v1_from_row(&row))
+        .map(|row| {
+            let key = notification_db_key(&row, NOTIFICATION_V1_COLUMNS.len())?;
+            KeyedNotification::new(
+                key,
+                notification_v1_list_item(notification_v1_from_row(&row)?),
+            )
+        })
         .collect::<Result<Vec<_>, _>>()?;
     let v2_rows = db
         .execute(
-            &notification_ordered_select_sql(
+            &notification_list_select_sql(
                 &format!("{user_prefix}_notifications_v2"),
                 NOTIFICATION_V2_COLUMNS,
                 &v2_where_sql,
@@ -566,7 +621,13 @@ fn query_notification_list(
             &v2_params,
         )?
         .into_iter()
-        .map(|row| notification_v2_from_row(&row))
+        .map(|row| {
+            let key = notification_db_key(&row, NOTIFICATION_V2_COLUMNS.len())?;
+            KeyedNotification::new(
+                key,
+                notification_v2_list_item(notification_v2_from_row(&row)?, now),
+            )
+        })
         .collect::<Result<Vec<_>, _>>()?;
     let unseen_v2_rows = if query.include_unseen {
         // 未读扩展没有历史游标/每表限页，但必须使用与主查询相同的搜索合同。
@@ -583,16 +644,23 @@ fn query_notification_list(
         );
         params.insert("@now".into(), Value::String(now_iso()));
         db.execute(
-            &notification_select_sql(
+            &notification_list_select_sql(
                 &format!("{user_prefix}_notifications_v2"),
                 NOTIFICATION_V2_COLUMNS,
                 &where_sql,
+                false,
                 false,
             ),
             &params,
         )?
         .into_iter()
-        .map(|row| notification_v2_from_row(&row))
+        .map(|row| {
+            let key = notification_db_key(&row, NOTIFICATION_V2_COLUMNS.len())?;
+            KeyedNotification::new(
+                key,
+                notification_v2_list_item(notification_v2_from_row(&row)?, now),
+            )
+        })
         .collect::<Result<Vec<_>, _>>()?
     } else {
         Vec::new()
@@ -600,7 +668,7 @@ fn query_notification_list(
 
     let app_rows = db
         .execute(
-            &notification_ordered_select_sql(
+            &notification_list_select_sql(
                 &format!("{user_prefix}_app_notification_log"),
                 APP_NOTIFICATION_COLUMNS,
                 &app_where_sql,
@@ -610,31 +678,31 @@ fn query_notification_list(
             &app_params,
         )?
         .into_iter()
-        .map(|row| app_notification_from_row(&row))
+        .map(|row| {
+            let key = notification_db_key(&row, APP_NOTIFICATION_COLUMNS.len())?;
+            KeyedNotification::new(key, app_notification_from_row(&row)?.list_item())
+        })
         .collect::<Result<Vec<_>, _>>()?;
 
     let mut deduped = HashMap::new();
-    for row in app_rows {
-        notification_push_dedup(&mut deduped, row.list_item());
-    }
-    for row in v1_rows {
-        notification_push_dedup(&mut deduped, notification_v1_list_item(row));
-    }
-    for row in v2_rows {
-        notification_push_dedup(&mut deduped, notification_v2_list_item(row, now));
-    }
-    for row in unseen_v2_rows {
-        notification_push_dedup(&mut deduped, notification_v2_list_item(row, now));
+    for row in app_rows
+        .into_iter()
+        .chain(v1_rows)
+        .chain(v2_rows)
+        .chain(unseen_v2_rows)
+    {
+        notification_push_dedup(&mut deduped, row);
     }
 
     let mut notifications = deduped
         .into_values()
-        .filter(|notification| notification_matches_filters(notification, &query.filters))
+        .filter(|notification| notification_matches_filters(&notification.item, &query.filters))
         .collect::<Vec<_>>();
     notifications.sort_by(|left, right| {
-        notification_date_millis(&right.created_at)
-            .cmp(&notification_date_millis(&left.created_at))
-            .then_with(|| right.id.cmp(&left.id))
+        right
+            .created_at_ms
+            .cmp(&left.created_at_ms)
+            .then_with(|| right.item.id.cmp(&left.item.id))
     });
     if after {
         // 已倒序合并，最近游标的是尾部；先保留紧邻的 limit 行再倒序返回。
@@ -643,7 +711,10 @@ fn query_notification_list(
     } else {
         notifications.truncate(final_limit as usize);
     }
-    Ok(notifications)
+    Ok(notifications
+        .into_iter()
+        .map(|notification| notification.item)
+        .collect())
 }
 
 pub fn notification_list_query(
@@ -783,6 +854,39 @@ mod tests {
             responses: r#"[{"responseType":"accept"}]"#.into(),
             details: r#"{"worldId":"wrld_2","worldName":"Second World"}"#.into(),
         }
+    }
+
+    #[test]
+    fn database_key_decode_and_cursor_are_strict_and_round_trip() {
+        for value in [Value::Null, json!("123"), json!(1.5), json!(true)] {
+            assert!(notification_db_key(&[value], 0).is_err());
+        }
+        assert!(notification_db_key(&[], 0).is_err());
+        for key in [
+            -62_167_219_200_000,
+            -1,
+            0,
+            1,
+            1_775_260_800_123,
+            253_402_300_799_999,
+        ] {
+            assert_eq!(notification_db_key(&[json!(key)], 0).unwrap(), key);
+            let cursor = notification_db_cursor(key).unwrap();
+            assert_eq!(
+                super::super::parse_notification_epoch_ms(&cursor),
+                Some(key)
+            );
+        }
+        assert!(notification_db_cursor(i64::MAX).is_err());
+        assert!(notification_db_cursor(i64::MIN).is_err());
+        assert!(notification_db_cursor(-62_167_219_200_001).is_err());
+        assert!(notification_db_cursor(253_402_300_800_000).is_err());
+        // Chrono supports expanded years, but RFC3339 cursors do not.
+        let expanded = Utc
+            .with_ymd_and_hms(10000, 1, 1, 0, 0, 0)
+            .unwrap()
+            .timestamp_millis();
+        assert!(notification_db_cursor(expanded).is_err());
     }
 
     #[test]
