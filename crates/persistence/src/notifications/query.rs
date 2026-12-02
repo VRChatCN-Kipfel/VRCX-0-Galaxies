@@ -3,11 +3,10 @@ use std::collections::HashMap;
 use chrono::{DateTime, Utc};
 use serde_json::{json, Value};
 use vrcx_0_core::notification_group::{notification_group_key, NotificationGroupFacts};
-use vrcx_0_core::text::contains_lowercase_query_case_insensitive;
 
 use crate::common::{
     add_list_params, normalize_text, now_iso, parse_json_value, strict_row_i64, strict_row_string,
-    value_as_string, DbParams, ParamsBuilder,
+    DbParams, ParamsBuilder,
 };
 use crate::database::DatabaseService;
 use crate::realtime::{ensure_realtime_tables, normalize_user_table_prefix};
@@ -64,12 +63,19 @@ fn notification_filter_params(
 
     let search = normalize_text(search).to_lowercase();
     if !search.is_empty() {
+        // LIKE 的通配符和转义符按字面匹配；保留既有 SQLite LOWER 大小写规则。
+        let search = search
+            .replace('\\', "\\\\")
+            .replace('%', "\\%")
+            .replace('_', "\\_");
         params.insert("@search_like".into(), Value::String(format!("%{search}%")));
         clauses.push(format!(
             "({})",
             search_columns
                 .iter()
-                .map(|column| format!("LOWER(COALESCE({column}, '')) LIKE @search_like"))
+                .map(|column| format!(
+                    "LOWER(COALESCE({column}, '')) LIKE @search_like ESCAPE '\\'"
+                ))
                 .collect::<Vec<_>>()
                 .join(" OR ")
         ));
@@ -119,37 +125,10 @@ fn notification_expires_at_expired(value: &str, now: DateTime<Utc>) -> bool {
         .unwrap_or(false)
 }
 
-fn notification_value_text(value: &Value, key: &str) -> String {
-    value
-        .as_object()
-        .and_then(|object| object.get(key))
-        .map(value_as_string)
-        .unwrap_or_default()
-}
-
-fn notification_matches_search(notification: &NotificationListItemOutput, search: &str) -> bool {
-    let search = normalize_text(search).to_lowercase();
-    if search.is_empty() {
-        return true;
-    }
-
-    [
-        notification.r#type.clone(),
-        notification.sender_username.clone(),
-        notification.sender_user_id.clone(),
-        notification.title.clone(),
-        notification.message.clone(),
-        notification.link_text.clone(),
-        notification.link.clone(),
-        notification_value_text(&notification.details, "worldName"),
-        notification_value_text(&notification.details, "worldId"),
-        notification_value_text(&notification.details, "inviteMessage"),
-        notification_value_text(&notification.details, "requestMessage"),
-        notification_value_text(&notification.details, "responseMessage"),
-        notification_value_text(&notification.data, "groupName"),
-    ]
-    .iter()
-    .any(|value| contains_lowercase_query_case_insensitive(value, &search))
+// 固定 JSON 字段只搜索解码后的值，不搜索键、图片 URL 或未知载荷。
+// 历史数据可能不是合法 JSON；先替换为对象，避免 json_extract 报错。
+fn notification_json_search_field(column: &str, key: &str) -> String {
+    format!("json_extract(CASE WHEN json_valid({column}) THEN {column} ELSE '{{}}' END, '$.{key}')")
 }
 
 fn notification_matches_filters(
@@ -462,10 +441,20 @@ fn query_notification_list(
         "title",
         "message",
         "link_text",
-        "link",
-        "data",
-        "details",
     ];
+    let json_search_fields = [
+        ("details", "worldName"),
+        ("details", "worldId"),
+        ("details", "inviteMessage"),
+        ("details", "requestMessage"),
+        ("details", "responseMessage"),
+        ("data", "groupName"),
+    ]
+    .map(|(column, key)| notification_json_search_field(column, key));
+    let v2_search_columns = v2_search_columns
+        .into_iter()
+        .chain(json_search_fields.iter().map(String::as_str))
+        .collect::<Vec<_>>();
     // 三张表都在 SQL 限页前应用游标；after 必须 ASC 取紧邻页，不能从最新扫描。
     let cursor = if after {
         Some((
@@ -523,9 +512,26 @@ fn query_notification_list(
         .map(|row| notification_v2_from_row(&row))
         .collect::<Result<Vec<_>, _>>()?;
     let unseen_v2_rows = if query.include_unseen {
+        // 未读扩展没有历史游标/每表限页，但必须使用与主查询相同的搜索合同。
+        let (where_sql, mut params) =
+            notification_filter_params(&query.filters, &search, &v2_search_columns, None);
+        let join = if where_sql.is_empty() {
+            " WHERE "
+        } else {
+            " AND "
+        };
+        let where_sql = format!(
+            "{where_sql}{join}seen = 0 AND (expires_at IS NULL OR expires_at = '' OR expires_at > @now)"
+        );
+        params.insert("@now".into(), Value::String(now_iso()));
         db.execute(
-            &notification_unseen_v2_select_sql(&format!("{user_prefix}_notifications_v2")),
-            &ParamsBuilder::new().set("now", now_iso()).build(),
+            &notification_select_sql(
+                &format!("{user_prefix}_notifications_v2"),
+                NOTIFICATION_V2_COLUMNS,
+                &where_sql,
+                false,
+            ),
+            &params,
         )?
         .into_iter()
         .map(|row| notification_v2_from_row(&row))
@@ -566,7 +572,6 @@ fn query_notification_list(
     let mut notifications = deduped
         .into_values()
         .filter(|notification| notification_matches_filters(notification, &query.filters))
-        .filter(|notification| notification_matches_search(notification, &search))
         .collect::<Vec<_>>();
     notifications.sort_by(|left, right| {
         notification_date_millis(&right.created_at)
@@ -798,15 +803,8 @@ mod tests {
     }
 
     #[test]
-    fn matches_notification_search_and_filters_across_projected_fields() {
+    fn matches_notification_filters_across_projected_fields() {
         let item = notification_v2_list_item(v2_row(), Utc::now());
-
-        assert!(notification_matches_search(&item, ""));
-        assert!(notification_matches_search(&item, "sender two"));
-        assert!(notification_matches_search(&item, "wrld_2"));
-        assert!(notification_matches_search(&item, "second world"));
-        assert!(notification_matches_search(&item, "group alpha"));
-        assert!(!notification_matches_search(&item, "missing text"));
 
         assert!(notification_matches_filters(&item, &[]));
         assert!(notification_matches_filters(
@@ -817,24 +815,5 @@ mod tests {
             &item,
             &["friendRequest".into()]
         ));
-    }
-
-    #[test]
-    fn extracts_text_from_json_values_for_known_keys() {
-        let value = json!({
-            "worldName": "World",
-            "count": 7,
-            "enabled": true,
-            "missing": null
-        });
-
-        assert_eq!(notification_value_text(&value, "worldName"), "World");
-        assert_eq!(notification_value_text(&value, "count"), "7");
-        assert_eq!(notification_value_text(&value, "enabled"), "true");
-        assert_eq!(notification_value_text(&value, "missing"), "");
-        assert_eq!(
-            notification_value_text(&json!("not-object"), "worldName"),
-            ""
-        );
     }
 }

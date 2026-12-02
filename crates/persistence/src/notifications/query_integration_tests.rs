@@ -756,6 +756,262 @@ fn vrcc_type_filtered_substring_search_reaches_old_history_and_isolates_accounts
     Ok(())
 }
 
+fn search_query_input(owner: &str, search: &str, page_size: i64) -> NotificationListQueryInput {
+    NotificationListQueryInput {
+        user_id: owner.into(),
+        search: search.into(),
+        per_table_limit: page_size,
+        limit: page_size,
+        filters: Vec::new(),
+        include_unseen: false,
+        before_created_at: String::new(),
+        before_id: String::new(),
+        after_created_at: String::new(),
+        after_id: String::new(),
+    }
+}
+
+#[test]
+fn search_json_noise_cannot_fill_pages_before_readable_matches() -> Result<(), Error> {
+    let (_dir, db) = test_db("search-json-noise")?;
+    let owner = "usr_owner";
+    for index in 0..600 {
+        notification_add_v2(
+            &db,
+            owner.into(),
+            json!({
+                "id": format!("noise_{index:04}"),
+                "createdAt": "2026-09-01T00:00:00Z", "type": "vrcc.notice",
+                "message": "unrelated", "seen": true,
+                "details": { "imageUrl": "https://example.test/needle.png" },
+                "data": { "imageUrl": "https://example.test/needle.png" }
+            }),
+        )?;
+    }
+    for index in 0..40 {
+        notification_add_v2(
+            &db,
+            owner.into(),
+            json!({
+                "id": format!("match_{index:04}"),
+                "createdAt": "2026-01-01T00:00:00Z", "type": "vrcc.notice",
+                "message": "before NeEdLe after", "seen": true
+            }),
+        )?;
+    }
+    let default_page = notification_list_query(&db, search_query_input(owner, "needle", 0))?;
+    assert_eq!(
+        default_page.len(),
+        40,
+        "600 JSON-only hits must not hide 40 body hits"
+    );
+    for after in [false, true] {
+        let mut input = search_query_input(owner, "needle", 20);
+        if after {
+            input.after_created_at = "2025-01-01T00:00:00Z".into();
+        }
+        let mut collected = Vec::new();
+        let mut page_lengths = Vec::new();
+        for _ in 0..4 {
+            let page = notification_list_query(
+                &db,
+                NotificationListQueryInput {
+                    before_created_at: input.before_created_at.clone(),
+                    before_id: input.before_id.clone(),
+                    after_created_at: input.after_created_at.clone(),
+                    after_id: input.after_id.clone(),
+                    ..search_query_input(owner, "needle", 20)
+                },
+            )?;
+            page_lengths.push(page.len());
+            if let Some(cursor) = if after { page.first() } else { page.last() } {
+                if after {
+                    input.after_created_at = cursor.created_at.clone();
+                    input.after_id = cursor.id.clone();
+                } else {
+                    input.before_created_at = cursor.created_at.clone();
+                    input.before_id = cursor.id.clone();
+                }
+            }
+            collected.extend(page.iter().map(|row| row.id.clone()));
+            // 前端遇到短页即结束，回归必须证明不会提早结束。
+            if page.len() < 20 {
+                break;
+            }
+        }
+        assert_eq!(page_lengths, vec![20, 20, 0], "after={after}");
+        collected.sort();
+        assert_eq!(
+            collected,
+            (0..40).map(|i| format!("match_{i:04}")).collect::<Vec<_>>()
+        );
+    }
+    Ok(())
+}
+
+#[test]
+fn search_like_metacharacters_are_literal_before_limit_for_all_sources() -> Result<(), Error> {
+    let (_dir, db) = test_db("search-literal")?;
+    for (index, needle) in ["a%b", "a_b", "a\\b"].iter().enumerate() {
+        let owner = format!("usr_literal_{index}");
+        for i in 0..30 {
+            add_v1(
+                &db,
+                &owner,
+                &format!("noise_v1_{i}"),
+                "2026-09-01T00:00:00Z",
+                "ordinary aXb body",
+            )?;
+            notification_add_v2(
+                &db,
+                owner.clone(),
+                json!({
+                    "id": format!("noise_v2_{i}"), "createdAt": "2026-09-01T00:00:00Z",
+                    "type": "invite", "message": "ordinary aXb body", "seen": true
+                }),
+            )?;
+            add_app(
+                &db,
+                &owner,
+                &format!("noise_app_{i}"),
+                "2026-09-01T00:00:00Z",
+            )?;
+        }
+        add_v1(
+            &db,
+            &owner,
+            "match_v1",
+            "2026-01-01T00:00:00Z",
+            &format!("body {needle} text"),
+        )?;
+        notification_add_v2(
+            &db,
+            owner.clone(),
+            json!({
+                "id": "match_v2", "createdAt": "2026-01-01T00:00:00Z", "type": "invite",
+                "details": { "worldName": format!("world {needle} text") }, "seen": true
+            }),
+        )?;
+        crate::realtime::write_realtime_batch(
+            &db,
+            &crate::ownership::OwnerId::new(&owner),
+            &crate::realtime::RealtimePersistenceBatch {
+                app_notification_upserts: vec![AppNotification {
+                    id: "match_app".into(),
+                    created_at: "2026-01-01T00:00:00Z".into(),
+                    r#type: "groupChange".into(),
+                    subject_id: "grp_literal".into(),
+                    subject_name: format!("club {needle} text"),
+                    image_url: String::new(),
+                    message_key: "notifications.group_left".into(),
+                    message_params: Default::default(),
+                }],
+                ..Default::default()
+            },
+        )?;
+        let rows = notification_list_query(&db, search_query_input(&owner, needle, 3))?;
+        assert_eq!(
+            rows.iter().map(|row| row.id.as_str()).collect::<Vec<_>>(),
+            vec!["match_v2", "match_v1", "match_app"],
+            "needle={needle}"
+        );
+    }
+    Ok(())
+}
+
+#[test]
+fn search_only_fixed_fields_and_unseen_expansion_share_the_same_contract() -> Result<(), Error> {
+    let (_dir, db) = test_db("search-fixed-fields")?;
+    let owner = "usr_owner";
+    for (index, field) in [
+        "worldName",
+        "worldId",
+        "inviteMessage",
+        "requestMessage",
+        "responseMessage",
+    ]
+    .iter()
+    .enumerate()
+    {
+        let mut details = json!({});
+        details[*field] = json!("readable needle text");
+        notification_add_v2(
+            &db,
+            owner.into(),
+            json!({
+                "id": format!("details_{index}"), "createdAt": "2026-01-01T00:00:00Z",
+                "type": "invite", "details": details, "seen": false
+            }),
+        )?;
+    }
+    for (id, value) in [
+        (
+            "group",
+            json!({"data": {"groupName": "readable needle text"}}),
+        ),
+        ("title", json!({"title": "readable needle text"})),
+        ("sender", json!({"senderUsername": "readable needle text"})),
+        ("sender_id", json!({"senderUserId": "usr_needle"})),
+        ("type", json!({"type": "needle.type"})),
+        ("link_text", json!({"linkText": "readable needle text"})),
+        ("link_url", json!({"link": "https://example.test/needle"})),
+        (
+            "image_url",
+            json!({"imageUrl": "https://example.test/needle"}),
+        ),
+        ("json_key", json!({"details": {"needle": "unrelated"}})),
+        ("unknown_value", json!({"data": {"unknown": "needle"}})),
+    ] {
+        let mut payload =
+            json!({"id": id, "createdAt": "2026-01-01T00:00:00Z", "type": "invite", "seen": false});
+        payload
+            .as_object_mut()
+            .unwrap()
+            .extend(value.as_object().unwrap().clone());
+        notification_add_v2(&db, owner.into(), payload)?;
+    }
+    // 历史脏 JSON 不应使 json_extract 整个查询失败。
+    add_v2(&db, owner, "dirty", "2026-01-01T00:00:00Z", false, "")?;
+    db.execute_non_query(
+        "UPDATE usrowner_notifications_v2 SET details = 'not-json', data = '[]' WHERE id = 'dirty'",
+        &Default::default(),
+    )?;
+    let normal = notification_list_query(&db, search_query_input(owner, "needle", 50))?;
+    let mut expected = (0..5).map(|i| format!("details_{i}")).collect::<Vec<_>>();
+    expected
+        .extend(["group", "title", "sender", "sender_id", "type", "link_text"].map(String::from));
+    expected.sort_by(|a, b| b.cmp(a));
+    assert_eq!(
+        normal.iter().map(|row| row.id.clone()).collect::<Vec<_>>(),
+        expected
+    );
+    let expanded = notification_list_query(
+        &db,
+        NotificationListQueryInput {
+            include_unseen: true,
+            ..search_query_input(owner, "needle", 1)
+        },
+    )?;
+    // 扩展仍由最终limit截断；扩大最终limit，保持每表窗口为1。
+    let expanded_all = notification_list_query(
+        &db,
+        NotificationListQueryInput {
+            include_unseen: true,
+            limit: 50,
+            ..search_query_input(owner, "needle", 1)
+        },
+    )?;
+    assert_eq!(expanded.len(), 1);
+    assert_eq!(
+        expanded_all
+            .iter()
+            .map(|row| row.id.clone())
+            .collect::<Vec<_>>(),
+        expected
+    );
+    Ok(())
+}
+
 #[test]
 fn unseen_indicator_matches_frontend_action_required_rules() -> Result<(), Error> {
     let (_dir, db) = test_db("unseen-indicator")?;
