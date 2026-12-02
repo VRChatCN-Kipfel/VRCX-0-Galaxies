@@ -1353,6 +1353,9 @@
             "loading_older": "Cargando notificaciones anteriores…",
             "no_more_history": "No hay notificaciones anteriores",
             "source_filter": "Origen de las notificaciones",
+            "storage_anomaly_warning": "El historial del origen actual contiene {count} filas almacenadas anómalas que se han excluido; el recuento no depende de los criterios de búsqueda",
+            "storage_diagnostics_not_refreshed": "Diagnóstico sin actualizar",
+            "storage_diagnostics_retry": "Reintentar diagnóstico",
             "vrcc_filter": {
                 "label": "Tipo de notificación",
                 "all": "Todas",

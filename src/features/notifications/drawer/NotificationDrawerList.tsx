@@ -22,6 +22,7 @@ import {
 import { Spinner } from '@/ui/shadcn/spinner';
 
 import type { NotificationRowActionHandlers } from '../notificationRowActions';
+import { NotificationDiagnosticsWarning } from './NotificationDiagnosticsWarning';
 import {
     groupDrawerEntries,
     NOTIFICATION_LIFECYCLE_ORDER,
@@ -30,6 +31,7 @@ import {
 } from './notificationDrawerBuckets';
 import { NotificationDrawerRow } from './NotificationDrawerRow';
 import { NotificationSourceCapsule } from './NotificationSourceCapsule';
+import { useNotificationDiagnostics } from './useNotificationDiagnostics';
 import { usePendingNotifications } from './usePendingNotifications';
 import { useVrccNotificationHistory } from './useVrccNotificationHistory';
 import { useVrchatNotificationHistory } from './useVrchatNotificationHistory';
@@ -122,6 +124,14 @@ export function NotificationDrawerList({
     }
     const unseenCount = useVrcNotificationStore((state) => state.unseenCount);
     const rows = useVrcNotificationStore((state) => state.rows);
+    const isCenterOpen = useVrcNotificationStore((state) => state.isCenterOpen);
+    // One account-wide read supplies both source counts; stop during close animation.
+    // Toolbar/page changes are not inputs.
+    const diagnostics = useNotificationDiagnostics(
+        currentUserId,
+        Boolean(currentUserId) && isCenterOpen,
+        rows
+    );
     const vrccUnseenCount = useVrcNotificationStore(
         (state) => state.vrccUnseenCount
     );
@@ -472,6 +482,27 @@ export function NotificationDrawerList({
                         query={vrccQuery}
                         onQueryChange={changeVrccQuery}
                     />
+                ) : null}
+                {currentUserId && isCenterOpen ? (
+                    <div className="mx-4 my-2" data-notification-diagnostics>
+                        <NotificationDiagnosticsWarning
+                            source={source}
+                            diagnostics={diagnostics}
+                            labels={{
+                                anomalyWarning: (count) =>
+                                    t(
+                                        'side_panel.notification_center.storage_anomaly_warning',
+                                        { count }
+                                    ),
+                                notRefreshed: t(
+                                    'side_panel.notification_center.storage_diagnostics_not_refreshed'
+                                ),
+                                retry: t(
+                                    'side_panel.notification_center.storage_diagnostics_retry'
+                                )
+                            }}
+                        />
+                    </div>
                 ) : null}
                 {source === 'vrcc' &&
                 currentUserId &&

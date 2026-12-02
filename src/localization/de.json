@@ -1353,6 +1353,9 @@
             "loading_older": "Ältere Benachrichtigungen werden geladen…",
             "no_more_history": "Keine älteren Benachrichtigungen",
             "source_filter": "Benachrichtigungsquelle",
+            "storage_anomaly_warning": "Der Verlauf der aktuellen Quelle enthält {count} fehlerhafte gespeicherte Zeilen, die ausgeschlossen wurden; diese Anzahl ist unabhängig von den Suchkriterien",
+            "storage_diagnostics_not_refreshed": "Diagnose nicht aktualisiert",
+            "storage_diagnostics_retry": "Diagnose erneut versuchen",
             "vrcc_filter": {
                 "label": "Benachrichtigungstyp",
                 "all": "Alle",

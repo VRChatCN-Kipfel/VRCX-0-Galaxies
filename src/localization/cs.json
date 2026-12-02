@@ -1367,6 +1367,9 @@
             "loading_older": "Načítání starších oznámení…",
             "no_more_history": "Žádná starší oznámení",
             "source_filter": "Zdroj oznámení",
+            "storage_anomaly_warning": "Historie aktuálního zdroje obsahuje {count} neplatných uložených řádků, které byly vyloučeny; počet nezávisí na podmínkách vyhledávání",
+            "storage_diagnostics_not_refreshed": "Diagnostika nebyla obnovena",
+            "storage_diagnostics_retry": "Zkusit diagnostiku znovu",
             "vrcc_filter": {
                 "label": "Typ oznámení",
                 "all": "Vše",

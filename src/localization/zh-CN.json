@@ -1671,6 +1671,9 @@
             "loading_older": "正在加载更早的通知…",
             "no_more_history": "没有更早的通知了",
             "source_filter": "通知来源",
+            "storage_anomaly_warning": "当前来源历史中有{count}条异常存储行，已排除；数量不按搜索条件统计",
+            "storage_diagnostics_not_refreshed": "诊断未刷新",
+            "storage_diagnostics_retry": "重试诊断",
             "vrcc_filter": {
                 "label": "通知类型",
                 "all": "全部",

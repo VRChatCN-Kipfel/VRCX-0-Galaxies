@@ -1179,6 +1179,9 @@
             "loading_older": "Chargement des notifications plus anciennes…",
             "no_more_history": "Aucune notification plus ancienne",
             "source_filter": "Source des notifications",
+            "storage_anomaly_warning": "L’historique de la source actuelle contient {count} lignes stockées anormales qui ont été exclues ; ce nombre ne dépend pas des critères de recherche",
+            "storage_diagnostics_not_refreshed": "Diagnostic non actualisé",
+            "storage_diagnostics_retry": "Réessayer le diagnostic",
             "vrcc_filter": {
                 "label": "Type de notification",
                 "all": "Toutes",

@@ -1349,6 +1349,9 @@
             "loading_older": "以前の通知を読み込み中…",
             "no_more_history": "これより古い通知はありません",
             "source_filter": "通知のソース",
+            "storage_anomaly_warning": "現在のソースの履歴に異常な保存行が{count}件あり、除外されています。この件数は検索条件に基づくものではありません",
+            "storage_diagnostics_not_refreshed": "診断は更新されていません",
+            "storage_diagnostics_retry": "診断を再試行",
             "vrcc_filter": {
                 "label": "通知の種類",
                 "all": "すべて",

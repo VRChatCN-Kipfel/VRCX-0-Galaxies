@@ -1290,6 +1290,9 @@
             "loading_older": "이전 알림을 불러오는 중…",
             "no_more_history": "더 오래된 알림이 없습니다",
             "source_filter": "알림 출처",
+            "storage_anomaly_warning": "현재 출처의 기록에 비정상 저장 행 {count}개가 있어 제외되었습니다. 이 개수는 검색 조건에 따라 집계되지 않습니다",
+            "storage_diagnostics_not_refreshed": "진단이 갱신되지 않았습니다",
+            "storage_diagnostics_retry": "진단 재시도",
             "vrcc_filter": {
                 "label": "알림 유형",
                 "all": "전체",

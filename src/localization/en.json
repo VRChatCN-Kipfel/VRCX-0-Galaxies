@@ -1675,6 +1675,9 @@
             "loading_older": "Loading older notifications…",
             "no_more_history": "No older notifications",
             "source_filter": "Notification source",
+            "storage_anomaly_warning": "The current source history contains {count} anomalous stored rows, which have been excluded; this count is not based on search criteria",
+            "storage_diagnostics_not_refreshed": "Diagnostics not refreshed",
+            "storage_diagnostics_retry": "Retry diagnostics",
             "vrcc_filter": {
                 "label": "Notification type",
                 "all": "All",
