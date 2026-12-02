@@ -1236,29 +1236,23 @@ fn persist_recent_notices(
     sender: &str,
 ) -> Result<usize, VrccFailure> {
     let now = vrcx_0_core::time::now_iso();
-    for item in &recent.items {
-        vrcx_0_outbound_adapters::upsert_vrcc_notice_row(
-            db,
-            owner.as_str(),
-            recent_notice_row(item, recent.read, &now, sender),
-        )
-        .map_err(|error| {
-            tracing::warn!(notice_id = item.id, %error, "vrcc: recent notice persistence failed");
-            local_notice_failure(error.to_string())
-        })?;
-    }
-    if let Some(read) = recent.read {
-        vrcx_0_outbound_adapters::mark_vrcc_notice_rows_seen_up_to(
-            db,
-            owner.as_str(),
-            DesktopVrccRuntime::NOTICE_ROW_ID_PREFIX,
-            read,
-        )
-        .map_err(|error| {
-            tracing::warn!(%error, "vrcc: notification read cursor persistence failed");
-            local_notice_failure(error.to_string())
-        })?;
-    }
+    let rows = recent
+        .items
+        .iter()
+        .map(|item| recent_notice_row(item, recent.read, &now, sender))
+        .collect();
+    vrcx_0_outbound_adapters::write_vrcc_notice_batch(
+        db,
+        owner.as_str(),
+        rows,
+        recent
+            .read
+            .map(|read| (DesktopVrccRuntime::NOTICE_ROW_ID_PREFIX, read)),
+    )
+    .map_err(|error| {
+        tracing::warn!(%error, "vrcc: recent notice batch persistence failed");
+        local_notice_failure(error.to_string())
+    })?;
     Ok(recent.items.len())
 }
 
@@ -1462,23 +1456,17 @@ fn persist_notes(
         return Ok(0);
     }
     let now = vrcx_0_core::time::now_iso();
-    let mut written = 0usize;
-    for note in notes {
-        let row = note_row(note, &now, sender);
-        match vrcx_0_outbound_adapters::upsert_vrcc_notice_row(db, owner.as_str(), row) {
-            Ok(()) => written += 1,
-            Err(error) => {
-                // 只记编号，不记正文：提醒内容属于玩家数据。
-                tracing::warn!(
-                    note_id = note.id,
-                    %error,
-                    "vrcc: note could not be written to the notification centre"
-                );
-                return Err(local_notice_failure(error.to_string()));
-            }
-        }
-    }
-    Ok(written)
+    let rows = notes
+        .iter()
+        .map(|note| note_row(note, &now, sender))
+        .collect();
+    vrcx_0_outbound_adapters::write_vrcc_notice_batch(db, owner.as_str(), rows, None).map_err(
+        |error| {
+            tracing::warn!(%error, "vrcc: note batch persistence failed");
+            local_notice_failure(error.to_string())
+        },
+    )?;
+    Ok(notes.len())
 }
 
 /// 处理一批刚拉到的新提醒：挑出要弹的、交给通知分发器。
@@ -2072,6 +2060,186 @@ mod tests {
         let _ = std::fs::remove_file(path);
     }
 
+    fn atomic_notice_test_path(label: &str) -> std::path::PathBuf {
+        std::env::temp_dir().join(format!(
+            "vrcc-atomic-{label}-{}-{}.sqlite3",
+            std::process::id(),
+            std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .unwrap()
+                .as_nanos()
+        ))
+    }
+
+    #[tokio::test]
+    async fn sync_db_failure_rolls_back_only_its_source_batch() {
+        for failing_id in ["vrcc_42", "vrcc_n_7"] {
+            let path = atomic_notice_test_path(failing_id);
+            {
+                let db = DatabaseService::new(&path).unwrap();
+                let owner = vrcx_0_core::OwnerId::new("usr_self");
+                assert_eq!(
+                    persist_notices(&db, &owner, &[item(1, None, Some("old"))], "sender"),
+                    1
+                );
+                let connection = rusqlite::Connection::open(&path).unwrap();
+                connection.execute_batch(&format!(
+                    "CREATE TRIGGER fail_source_row BEFORE INSERT ON usrself_notifications_v2 \
+                     WHEN NEW.id = '{failing_id}' BEGIN SELECT RAISE(ABORT, 'injected row failure'); END;"
+                )).unwrap();
+                let recent = serde_json::from_value(json!({"read":1,"items":[
+                    {"id":41,"body":"first"},{"id":42,"body":"second"}
+                ]}))
+                .unwrap();
+                let notes = Some(
+                    serde_json::from_value(json!({"notes":[
+                        {"id":6,"text":"first"},{"id":7,"text":"second"}
+                    ]}))
+                    .unwrap(),
+                );
+                let get_owner = || Some(owner.clone());
+                let notes_called = std::sync::atomic::AtomicBool::new(false);
+                let failure = sync_notice_sources(
+                    NoticeSyncContext {
+                        db: &db,
+                        owner: &owner,
+                        current_owner: &get_owner,
+                        sender: "sender",
+                    },
+                    || async { Ok(recent) },
+                    || {
+                        notes_called.store(true, std::sync::atomic::Ordering::Relaxed);
+                        async { Ok(notes) }
+                    },
+                )
+                .await
+                .unwrap_err();
+                assert_eq!(failure.kind, VrccErrorKind::Other);
+                assert_eq!(failure.layer, vrcx_0_vrcc_client::ErrorLayer::Client);
+                assert_eq!(failure.need, None);
+                assert!(failure.message.contains("injected row failure"));
+                assert!(notes_called.load(std::sync::atomic::Ordering::Relaxed));
+                let ids: Vec<String> = connection
+                    .prepare("SELECT id FROM usrself_notifications_v2 ORDER BY id")
+                    .unwrap()
+                    .query_map([], |row| row.get(0))
+                    .unwrap()
+                    .collect::<Result<_, _>>()
+                    .unwrap();
+                let expected = if failing_id == "vrcc_42" {
+                    vec!["vrcc_1", "vrcc_n_6", "vrcc_n_7"]
+                } else {
+                    vec!["vrcc_1", "vrcc_41", "vrcc_42"]
+                };
+                assert_eq!(ids, expected);
+                let seen: i64 = connection
+                    .query_row(
+                        "SELECT seen FROM usrself_notifications_v2 WHERE id='vrcc_1'",
+                        [],
+                        |row| row.get(0),
+                    )
+                    .unwrap();
+                assert_eq!(seen, i64::from(failing_id != "vrcc_42"));
+            }
+            let _ = std::fs::remove_file(path);
+        }
+    }
+
+    #[test]
+    fn poll_persistence_remains_best_effort_after_one_row_fails() {
+        let path = atomic_notice_test_path("poll");
+        {
+            let db = DatabaseService::new(&path).unwrap();
+            let owner = vrcx_0_core::OwnerId::new("usr_self");
+            assert_eq!(
+                persist_notices(&db, &owner, &[item(1, None, None)], "sender"),
+                1
+            );
+            let connection = rusqlite::Connection::open(&path).unwrap();
+            connection.execute_batch("CREATE TRIGGER fail_poll BEFORE INSERT ON usrself_notifications_v2 WHEN NEW.id='vrcc_3' BEGIN SELECT RAISE(ABORT, 'injected poll failure'); END;").unwrap();
+            assert_eq!(
+                persist_notices(
+                    &db,
+                    &owner,
+                    &[
+                        item(2, None, None),
+                        item(3, None, None),
+                        item(4, None, None)
+                    ],
+                    "sender"
+                ),
+                2
+            );
+            let ids: Vec<String> = connection
+                .prepare("SELECT id FROM usrself_notifications_v2 ORDER BY id")
+                .unwrap()
+                .query_map([], |row| row.get(0))
+                .unwrap()
+                .collect::<Result<_, _>>()
+                .unwrap();
+            assert_eq!(ids, ["vrcc_1", "vrcc_2", "vrcc_4"]);
+        }
+        let _ = std::fs::remove_file(path);
+    }
+
+    #[test]
+    fn recent_cursor_failure_rolls_back_rows_and_cursor_only_keeps_numeric_namespace() {
+        let path = atomic_notice_test_path("cursor");
+        {
+            let db = DatabaseService::new(&path).unwrap();
+            let owner = vrcx_0_core::OwnerId::new("usr_self");
+            assert_eq!(
+                persist_notices(
+                    &db,
+                    &owner,
+                    &[item(1, None, None), item(2, None, None)],
+                    "sender"
+                ),
+                2
+            );
+            persist_notes(
+                &db,
+                &owner,
+                &[note_at(1, None, None, None, Some(false))],
+                "sender",
+            )
+            .unwrap();
+            vrcx_0_outbound_adapters::upsert_vrcc_notice_row(&db, owner.as_str(), json!({
+                "id":"vrcc_1bad", "createdAt":"2023-11-14T22:13:20.001Z", "type":"vrcc.notice", "seen":false
+            })).unwrap();
+            let connection = rusqlite::Connection::open(&path).unwrap();
+            connection.execute_batch("CREATE TRIGGER fail_cursor BEFORE UPDATE OF seen ON usrself_notifications_v2 WHEN NEW.id='vrcc_1' AND NEW.seen=1 BEGIN SELECT RAISE(ABORT, 'injected cursor failure'); END;").unwrap();
+            let recent =
+                serde_json::from_value(json!({"read":2,"items":[{"id":42,"body":"new"}]})).unwrap();
+            assert!(persist_recent_notices(&db, &owner, &recent, "sender").is_err());
+            let (count, seen): (i64, i64) = connection
+                .query_row(
+                    "SELECT COUNT(*), SUM(seen) FROM usrself_notifications_v2",
+                    [],
+                    |row| Ok((row.get(0)?, row.get(1)?)),
+                )
+                .unwrap();
+            assert_eq!((count, seen), (4, 0));
+            connection
+                .execute_batch("DROP TRIGGER fail_cursor;")
+                .unwrap();
+            let cursor_only = serde_json::from_value(json!({"read":1,"items":[]})).unwrap();
+            assert_eq!(
+                persist_recent_notices(&db, &owner, &cursor_only, "sender").unwrap(),
+                0
+            );
+            let seen_ids: Vec<String> = connection
+                .prepare("SELECT id FROM usrself_notifications_v2 WHERE seen=1 ORDER BY id")
+                .unwrap()
+                .query_map([], |row| row.get(0))
+                .unwrap()
+                .collect::<Result<_, _>>()
+                .unwrap();
+            assert_eq!(seen_ids, ["vrcc_1"]);
+        }
+        let _ = std::fs::remove_file(path);
+    }
+
     #[test]
     fn recent_real_shape_keeps_body_timestamp_title_and_server_read() {
         let recent: VrccRecentNotifications = serde_json::from_value(json!({
@@ -2177,9 +2345,24 @@ mod tests {
                 persist_notices(&db, &owner, &[item(42, None, Some("正文"))], "sender"),
                 1
             );
+            // Re-syncing an unread server row must not clear a previously seen note.
+            persist_notes(
+                &db,
+                &owner,
+                &[note_at(42, Some("link"), Some("note"), None, Some(true))],
+                "sender",
+            )
+            .unwrap();
+            persist_notes(
+                &db,
+                &owner,
+                &[note_at(42, Some("link"), Some("note"), None, Some(false))],
+                "sender",
+            )
+            .unwrap();
             let connection = rusqlite::Connection::open(&path).unwrap();
             let mut statement = connection
-                .prepare("SELECT id, seen, details FROM usrself_notifications_v2 ORDER BY id")
+                .prepare("SELECT id, seen, details, created_at_ms FROM usrself_notifications_v2 ORDER BY id")
                 .unwrap();
             let rows: Vec<Vec<serde_json::Value>> = statement
                 .query_map([], |row| {
@@ -2187,6 +2370,7 @@ mod tests {
                         json!(row.get::<_, String>(0)?),
                         json!(row.get::<_, i64>(1)?),
                         json!(row.get::<_, String>(2)?),
+                        json!(row.get::<_, i64>(3)?),
                     ])
                 })
                 .unwrap()
@@ -2199,7 +2383,8 @@ mod tests {
                 serde_json::from_str(rows[0][2].as_str().unwrap()).unwrap();
             assert_eq!(details["vrcc"]["url"], "https://vrcc.cc/match/inbox");
             assert_eq!(rows[1][0], "vrcc_n_42");
-            assert_eq!(rows[1][1], 0);
+            assert_eq!(rows[1][1], 1);
+            assert_eq!(rows[0][3], 1_700_000_000_000_i64);
             assert!(persist_recent_notices(
                 &db,
                 &vrcx_0_core::OwnerId::new("invalid!"),

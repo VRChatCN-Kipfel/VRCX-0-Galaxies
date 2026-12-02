@@ -115,7 +115,9 @@ pub use telemetry::{HttpTelemetryTransport, LocalTelemetryEnvironment};
 pub use translation::LocalTranslationAdapter;
 pub use user_dialog_tab_counts::LocalUserDialogTabCountsSource;
 pub use vrc_status::VrcStatusRemoteAdapter;
-pub use vrcc_notices::{mark_vrcc_notice_rows_seen_up_to, upsert_vrcc_notice_row};
+pub use vrcc_notices::{
+    mark_vrcc_notice_rows_seen_up_to, upsert_vrcc_notice_row, write_vrcc_notice_batch,
+};
 pub use vrcc_remote::VrccRemoteAdapter;
 pub use vrcc_token::{LocalVrccTokenStore, StoredVrccCredential};
 pub use vrchat_api_remote::VrchatApiRemote;

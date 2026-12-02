@@ -382,6 +382,19 @@ pub fn notification_mark_seen_up_to(
     }
     let user_prefix = normalize_user_table_prefix(&user_id)?;
     ensure_realtime_tables(db, &user_prefix)?;
+    mark_notification_seen_up_to(db, &user_prefix, &id_prefix, read).map(|_| ())
+}
+
+pub(crate) fn mark_notification_seen_up_to(
+    target: &impl DbWriteTarget,
+    user_prefix: &str,
+    id_prefix: &str,
+    read: i64,
+) -> Result<u64, Error> {
+    let id_prefix = normalize_text(id_prefix);
+    if id_prefix.is_empty() {
+        return Ok(0);
+    }
     let table = format!("{user_prefix}_notifications_v2");
     // `prefix_len` 在 SQL 里出现两次（取前缀、取后缀），所以从长度算偏移，
     // 不在语句里写死前缀的字符数。
@@ -393,15 +406,16 @@ pub fn notification_mark_seen_up_to(
            AND substr(id, @prefix_len + 1) NOT GLOB '*[^0-9]*' \
            AND CAST(substr(id, @prefix_len + 1) AS INTEGER) <= @read"
     );
-    db.execute_non_query(
-        &sql,
-        &ParamsBuilder::new()
-            .set("prefix_len", id_prefix.chars().count() as i64)
-            .set("prefix", id_prefix)
-            .set("read", read)
-            .build(),
-    )?;
-    Ok(())
+    target
+        .execute_non_query(
+            &sql,
+            &ParamsBuilder::new()
+                .set("prefix_len", id_prefix.chars().count() as i64)
+                .set("prefix", id_prefix)
+                .set("read", read)
+                .build(),
+        )
+        .map(affected_count)
 }
 
 pub fn notification_update_expired(

@@ -16,8 +16,9 @@ pub use types::{
     NotificationRowsQueryInput, NotificationV1RowOutput, NotificationV2RowOutput,
 };
 pub(crate) use write::{
-    expire_notification, insert_app_notification, mark_notification_seen, update_notification_v2,
-    upsert_notification_v1, upsert_notification_v2,
+    expire_notification, insert_app_notification, mark_notification_seen,
+    mark_notification_seen_up_to, update_notification_v2, upsert_notification_v1,
+    upsert_notification_v2,
 };
 pub use write::{
     notification_add_v1, notification_add_v2, notification_delete, notification_expire,
