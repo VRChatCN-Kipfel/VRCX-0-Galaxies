@@ -1091,7 +1091,10 @@ struct NoticeSyncContext<'a> {
     sender: &'a str,
 }
 
-/// 延迟构造第二个读取，避免 recent await 期间换号后仍请求新账号的 notes。
+/// 两个来源独立尝试；成功数据保留，任一失败仍返回错误。
+///
+/// 不扩展跨层错误合同：按 recent、notes 顺序保留首个完整 `VrccFailure`
+/// （包括 UI 分类与权限），每个失败另记来源日志。换号优先终止，不再构造第二读。
 async fn sync_notice_sources<R, N>(
     ctx: NoticeSyncContext<'_>,
     recent: impl FnOnce() -> R,
@@ -1101,19 +1104,47 @@ where
     R: std::future::Future<Output = Result<VrccRecentNotifications, VrccError>>,
     N: std::future::Future<Output = Result<Option<VrccNotes>, VrccError>>,
 {
-    let recent = recent().await.map_err(|error| {
-        tracing::warn!(%error, "vrcc: recent notification sync failed");
-        VrccFailure::from_error(&error)
-    })?;
-    ensure_notice_owner(&Some(ctx.owner.clone()), &(ctx.current_owner)())?;
-    let written = persist_recent_notices(ctx.db, ctx.owner, &recent, ctx.sender)?;
-    let notes = notes().await.map_err(|error| {
-        tracing::warn!(%error, "vrcc: notes sync failed after recent notification sync");
-        VrccFailure::from_error(&error)
-    })?;
-    ensure_notice_owner(&Some(ctx.owner.clone()), &(ctx.current_owner)())?;
+    let expected_owner = Some(ctx.owner.clone());
+    ensure_notice_owner(&expected_owner, &(ctx.current_owner)())?;
+    let recent = recent()
+        .await
+        .map_err(|error| VrccFailure::from_error(&error));
+    // 失败响应也必须检查换号：不能因为 recent 失败而继续请求新账号。
+    ensure_notice_owner(&expected_owner, &(ctx.current_owner)())?;
+    let recent =
+        recent.and_then(|recent| persist_recent_notices(ctx.db, ctx.owner, &recent, ctx.sender));
+    let mut written = 0;
+    let mut failure = match recent {
+        Ok(count) => {
+            written += count;
+            None
+        }
+        Err(error) => {
+            tracing::warn!(%error, "vrcc: recent notification sync failed");
+            Some(error)
+        }
+    };
+
+    ensure_notice_owner(&expected_owner, &(ctx.current_owner)())?;
+    let notes = notes()
+        .await
+        .map_err(|error| VrccFailure::from_error(&error));
+    ensure_notice_owner(&expected_owner, &(ctx.current_owner)())?;
+    let notes = notes.and_then(|notes| match notes {
+        Some(notes) => persist_notes(ctx.db, ctx.owner, &notes.notes, ctx.sender),
+        None => Ok(0),
+    });
     match notes {
-        Some(notes) => Ok(written + persist_notes(ctx.db, ctx.owner, &notes.notes, ctx.sender)?),
+        Ok(count) => written += count,
+        Err(error) => {
+            tracing::warn!(%error, "vrcc: notes sync failed");
+            if failure.is_none() {
+                failure = Some(error);
+            }
+        }
+    }
+    match failure {
+        Some(error) => Err(error),
         None => Ok(written),
     }
 }
@@ -1861,6 +1892,182 @@ mod tests {
             .await
             .is_err());
             assert!(!notes_called.load(std::sync::atomic::Ordering::Relaxed));
+        }
+        let _ = std::fs::remove_file(path);
+    }
+
+    fn sync_scope_error(scope: &str, op: &'static str) -> VrccError {
+        VrccError::new(
+            vrcx_0_vrcc_client::ErrorLayer::Server,
+            vrcx_0_vrcc_client::ErrorDetail::Http(vrcx_0_vrcc_client::HttpDetail {
+                status: 403,
+                error: "scope".into(),
+                need: Some(scope.into()),
+                op: Some(op),
+                ..Default::default()
+            }),
+        )
+    }
+
+    fn sync_recent_fixture() -> VrccRecentNotifications {
+        serde_json::from_value(json!({"items":[{"id":42,"body":"recent"}]})).unwrap()
+    }
+
+    fn sync_notes_fixture() -> Option<VrccNotes> {
+        Some(serde_json::from_value(json!({"notes":[{"id":7,"text":"notes"}]})).unwrap())
+    }
+
+    async fn run_sync_sources_fixture(
+        recent: Result<VrccRecentNotifications, VrccError>,
+        notes: Result<Option<VrccNotes>, VrccError>,
+    ) -> (Result<usize, VrccFailure>, Vec<String>, bool) {
+        let path = std::env::temp_dir().join(format!(
+            "vrcc-sync-sources-{}-{}.sqlite3",
+            std::process::id(),
+            std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .unwrap()
+                .as_nanos()
+        ));
+        let result = {
+            let db = DatabaseService::new(&path).unwrap();
+            let owner = vrcx_0_core::OwnerId::new("usr_self");
+            let get_owner = || Some(owner.clone());
+            let notes_called = std::sync::atomic::AtomicBool::new(false);
+            let result = sync_notice_sources(
+                NoticeSyncContext {
+                    db: &db,
+                    owner: &owner,
+                    current_owner: &get_owner,
+                    sender: "sender",
+                },
+                || async { recent },
+                || {
+                    notes_called.store(true, std::sync::atomic::Ordering::Relaxed);
+                    async { notes }
+                },
+            )
+            .await;
+            let connection = rusqlite::Connection::open(&path).unwrap();
+            let has_table: bool = connection
+                .query_row(
+                    "SELECT EXISTS(SELECT 1 FROM sqlite_master WHERE name='usrself_notifications_v2')",
+                    [],
+                    |row| row.get(0),
+                )
+                .unwrap();
+            let ids = if has_table {
+                connection
+                    .prepare("SELECT id FROM usrself_notifications_v2 ORDER BY id")
+                    .unwrap()
+                    .query_map([], |row| row.get::<_, String>(0))
+                    .unwrap()
+                    .collect::<Result<Vec<_>, _>>()
+                    .unwrap()
+            } else {
+                Vec::new()
+            };
+            (
+                result,
+                ids,
+                notes_called.load(std::sync::atomic::Ordering::Relaxed),
+            )
+        };
+        let _ = std::fs::remove_file(path);
+        result
+    }
+
+    #[tokio::test]
+    async fn sync_recent_failure_still_persists_notes_and_preserves_ui_failure() {
+        let error = sync_scope_error("notifications", "me/notifications/recent");
+        let expected = VrccFailure::from_error(&error);
+        let (result, ids, notes_called) =
+            run_sync_sources_fixture(Err(error), Ok(sync_notes_fixture())).await;
+        assert_eq!(result.unwrap_err(), expected);
+        assert_eq!(ids, ["vrcc_n_7"]);
+        assert!(notes_called);
+    }
+
+    #[tokio::test]
+    async fn sync_notes_failure_keeps_recent_and_preserves_ui_failure() {
+        let error = sync_scope_error("notes", "me/notes");
+        let expected = VrccFailure::from_error(&error);
+        let (result, ids, notes_called) =
+            run_sync_sources_fixture(Ok(sync_recent_fixture()), Err(error)).await;
+        assert_eq!(result.unwrap_err(), expected);
+        assert_eq!(ids, ["vrcc_42"]);
+        assert!(notes_called);
+    }
+
+    #[tokio::test]
+    async fn sync_both_sources_fail_returns_complete_first_failure_after_both_attempts() {
+        let error = sync_scope_error("notifications", "me/notifications/recent");
+        let expected = VrccFailure::from_error(&error);
+        let (result, ids, notes_called) =
+            run_sync_sources_fixture(Err(error), Err(sync_scope_error("notes", "me/notes"))).await;
+        assert_eq!(result.unwrap_err(), expected);
+        assert!(ids.is_empty());
+        assert!(notes_called);
+    }
+
+    #[tokio::test]
+    async fn sync_account_change_is_terminal_even_when_recent_fails() {
+        let path = std::env::temp_dir().join(format!(
+            "vrcc-sync-switch-{}-{}.sqlite3",
+            std::process::id(),
+            std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .unwrap()
+                .as_nanos()
+        ));
+        {
+            let db = DatabaseService::new(&path).unwrap();
+            let owner = vrcx_0_core::OwnerId::new("usr_self");
+            // 覆盖成功/失败响应，以及换号/退出登录；第二读连构造都不允许。
+            for recent_fails in [false, true] {
+                for next_owner in [None, Some(vrcx_0_core::OwnerId::new("usr_other"))] {
+                    let current = std::sync::Mutex::new(Some(owner.clone()));
+                    let get_owner = || current.lock().unwrap().clone();
+                    let notes_called = std::sync::atomic::AtomicBool::new(false);
+                    let failure = sync_notice_sources(
+                        NoticeSyncContext {
+                            db: &db,
+                            owner: &owner,
+                            current_owner: &get_owner,
+                            sender: "sender",
+                        },
+                        || async {
+                            *current.lock().unwrap() = next_owner;
+                            tokio::task::yield_now().await;
+                            if recent_fails {
+                                Err(sync_scope_error("notifications", "me/notifications/recent"))
+                            } else {
+                                Ok(sync_recent_fixture())
+                            }
+                        },
+                        || {
+                            notes_called.store(true, std::sync::atomic::Ordering::Relaxed);
+                            async { Ok(sync_notes_fixture()) }
+                        },
+                    )
+                    .await
+                    .unwrap_err();
+                    assert_eq!(
+                        failure,
+                        local_notice_failure("notification sync account changed")
+                    );
+                    assert!(!notes_called.load(std::sync::atomic::Ordering::Relaxed));
+                }
+            }
+            let connection = rusqlite::Connection::open(&path).unwrap();
+            let has_table: bool = connection
+                .query_row(
+                    "SELECT EXISTS(SELECT 1 FROM sqlite_master WHERE name='usrself_notifications_v2')",
+                    [],
+                    |row| row.get(0),
+                )
+                .unwrap();
+            assert!(!has_table, "换号后的 recent 不得落库");
         }
         let _ = std::fs::remove_file(path);
     }
