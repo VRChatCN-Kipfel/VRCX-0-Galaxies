@@ -6,6 +6,8 @@ license.workspace = true
 description = "External service clients"
 
 [dependencies]
+brotli = "9"
+flate2 = "1"
 futures-util = "0.3"
 percent-encoding = { workspace = true }
 reqwest = { workspace = true, features = ["json", "socks", "stream"] }
@@ -18,6 +20,7 @@ url = { workspace = true }
 vrcx-0-core = { path = "../core" }
 vrcx-0-contracts = { path = "../contracts" }
 vrcx-0-logger-protocol = { path = "../logger-protocol" }
+zstd = { workspace = true }
 
 [dev-dependencies]
 tokio = { workspace = true, features = ["io-util", "macros", "net", "rt"] }

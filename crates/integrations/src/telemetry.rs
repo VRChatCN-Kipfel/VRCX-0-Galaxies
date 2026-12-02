@@ -6,6 +6,10 @@ use reqwest::{Client, Response};
 use serde::{ser::Error as _, Serialize, Serializer};
 use serde_json::Value;
 
+mod compression;
+
+use compression::UploadCompression;
+
 // This fork brands only telemetry wire versions. An explicitly empty build-time
 // value restores upstream wire versions; runtime environment changes have no effect.
 const TELEMETRY_VERSION_SUFFIX: &str = match option_env!("VRCX_0_TELEMETRY_VERSION_SUFFIX") {
@@ -67,6 +71,7 @@ pub struct TelemetryClient {
     http: Client,
     endpoint: String,
     extra_endpoints: Vec<String>,
+    upload_compression: UploadCompression,
 }
 
 impl TelemetryClient {
@@ -79,6 +84,7 @@ impl TelemetryClient {
             http,
             endpoint: normalize_endpoint(&endpoint),
             extra_endpoints: resolve_extra_endpoints(),
+            upload_compression: UploadCompression::default(),
         }
     }
 
@@ -121,29 +127,32 @@ impl TelemetryClient {
                 }
             })
             .collect::<Vec<_>>();
-        let (status, mirror_result) = match self.http.execute(request).await {
-            Ok(response) => (Ok(response.status()), Ok(response)),
-            Err(error) => {
-                let kind = if error.is_timeout() {
-                    "Transport: timeout"
-                } else if error.is_connect() {
-                    "Transport: connect"
-                } else {
-                    "Transport: other"
-                };
-                (Err(error), Err(kind))
-            }
-        };
+        let (status, mirror_result) =
+            match self.upload_compression.execute(&self.http, request).await {
+                Ok(response) => (Ok(response.status()), Ok(response)),
+                Err(error) => {
+                    let kind = if error.is_timeout() {
+                        "Transport: timeout"
+                    } else if error.is_connect() {
+                        "Transport: connect"
+                    } else {
+                        "Transport: other"
+                    };
+                    (Err(error), Err(kind))
+                }
+            };
         if !mirrors.is_empty() {
             let http = self.http.clone();
+            let upload_compression = self.upload_compression.clone();
             // Reading the main response body only delays the mirrors.
             tokio::spawn(async move {
                 let headers = mirror_result_headers(mirror_result).await;
                 futures_util::future::join_all(mirrors.into_iter().map(|mut request| {
                     request.headers_mut().extend(headers.clone());
                     let http = http.clone();
+                    let upload_compression = upload_compression.clone();
                     async move {
-                        match http.execute(request).await {
+                        match upload_compression.execute(&http, request).await {
                             Ok(response) if response.status().is_success() => {}
                             Ok(response) => tracing::debug!(
                                 status = response.status().as_u16(),
@@ -322,6 +331,7 @@ mod tests {
                 .unwrap(),
             endpoint: format!("http://{address}"),
             extra_endpoints: Vec::new(),
+            upload_compression: UploadCompression::default(),
         };
         client
             .post("/api/v1/telemetry/session/start", &original)
@@ -350,6 +360,7 @@ mod tests {
             http: Client::builder().no_proxy().build().unwrap(),
             endpoint: "http://127.0.0.1:1".into(),
             extra_endpoints: Vec::new(),
+            upload_compression: UploadCompression::default(),
         };
         let error = client
             .post("/api/v1/telemetry/session/start", &Fails)
@@ -387,7 +398,7 @@ mod tests {
         );
     }
 
-    async fn read_test_request(socket: &mut tokio::net::TcpStream) -> (String, Vec<u8>) {
+    pub(super) async fn read_test_request(socket: &mut tokio::net::TcpStream) -> (String, Vec<u8>) {
         let mut request = Vec::new();
         let (header_end, content_length) = loop {
             let mut chunk = [0; 4096];
@@ -419,7 +430,7 @@ mod tests {
         )
     }
 
-    fn test_request_header<'a>(headers: &'a str, name: &str) -> Option<&'a str> {
+    pub(super) fn test_request_header<'a>(headers: &'a str, name: &str) -> Option<&'a str> {
         headers.lines().skip(1).find_map(|line| {
             let (key, value) = line.split_once(':')?;
             key.eq_ignore_ascii_case(name).then(|| value.trim())
@@ -456,6 +467,7 @@ mod tests {
                     "http://mirror-a.example/prefix".into(),
                     "http://mirror-b.example".into(),
                 ],
+                upload_compression: UploadCompression::default(),
             };
             let posting = tokio::spawn(async move {
                 client
@@ -570,12 +582,92 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn upload_coding_is_learned_by_url_without_replaying_a_rejected_post() {
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let base = format!("http://{}", listener.local_addr().unwrap());
+        let client = TelemetryClient {
+            http: Client::builder()
+                .no_proxy()
+                .timeout(Duration::from_secs(2))
+                .build()
+                .unwrap(),
+            endpoint: format!("{base}/main"),
+            extra_endpoints: vec![format!("{base}/mirror")],
+            upload_compression: UploadCompression::default(),
+        };
+        let mut original = None;
+        for (status, advertisement, expected_coding) in [
+            (200, "Accept-Encoding: gzip, br, zstd\r\n", None),
+            (415, "Accept-Encoding: gzip\r\n", Some("zstd")),
+            (415, "", Some("gzip")),
+            (200, "", None),
+        ] {
+            let client = client.clone();
+            let post = tokio::spawn(async move {
+                client
+                    .post(
+                        "/telemetry",
+                        &json!({"appVersion": "2.35.0", "content": "中文"}),
+                    )
+                    .await
+            });
+            let (mut main, _) = tokio::time::timeout(Duration::from_secs(2), listener.accept())
+                .await
+                .unwrap()
+                .unwrap();
+            let (headers, body) = read_test_request(&mut main).await;
+            assert!(headers.starts_with("POST /main/telemetry HTTP/1.1"));
+            let coding = test_request_header(&headers, "content-encoding");
+            assert_eq!(coding, expected_coding);
+            let decoded = match coding {
+                Some("zstd") => zstd::stream::decode_all(body.as_slice()).unwrap(),
+                Some("gzip") => {
+                    let mut decoded = Vec::new();
+                    std::io::Read::read_to_end(
+                        &mut flate2::read::GzDecoder::new(body.as_slice()),
+                        &mut decoded,
+                    )
+                    .unwrap();
+                    decoded
+                }
+                None => body,
+                Some(other) => panic!("unexpected coding: {other}"),
+            };
+            assert_eq!(&decoded, original.get_or_insert_with(|| decoded.clone()));
+            main.write_all(format!("HTTP/1.1 {status} Test\r\n{advertisement}Content-Length: 0\r\nConnection: close\r\n\r\n").as_bytes()).await.unwrap();
+            let result = post.await.unwrap();
+            if status == 200 {
+                result.unwrap();
+            } else {
+                assert!(matches!(
+                    result,
+                    Err(TelemetryError::Rejected { status: 415 })
+                ));
+            }
+
+            let (mut mirror, _) = tokio::time::timeout(Duration::from_secs(2), listener.accept())
+                .await
+                .unwrap()
+                .unwrap();
+            let (headers, body) = read_test_request(&mut mirror).await;
+            assert!(headers.starts_with("POST /mirror/telemetry HTTP/1.1"));
+            assert!(test_request_header(&headers, "content-encoding").is_none());
+            assert_eq!(body, decoded);
+            mirror
+                .write_all(b"HTTP/1.1 200 OK\r\nContent-Length: 0\r\nConnection: close\r\n\r\n")
+                .await
+                .unwrap();
+        }
+    }
+
+    #[tokio::test]
     async fn disabled_main_suppresses_mirrors() {
         let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
         let client = TelemetryClient {
             http: Client::builder().no_proxy().build().unwrap(),
             endpoint: String::new(),
             extra_endpoints: vec![format!("http://{}", listener.local_addr().unwrap())],
+            upload_compression: UploadCompression::default(),
         };
         assert!(!client.is_enabled());
         client
@@ -608,6 +700,7 @@ mod tests {
                 "not a valid url".into(),
                 format!("http://{}", listener.local_addr().unwrap()),
             ],
+            upload_compression: UploadCompression::default(),
         };
         assert!(matches!(
             client
