@@ -64,6 +64,7 @@ pub enum TelemetryError {
 pub struct TelemetryClient {
     http: Client,
     endpoint: String,
+    extra_endpoints: Vec<String>,
 }
 
 impl TelemetryClient {
@@ -75,6 +76,7 @@ impl TelemetryClient {
         Self {
             http,
             endpoint: normalize_endpoint(&endpoint),
+            extra_endpoints: resolve_extra_endpoints(),
         }
     }
 
@@ -89,12 +91,57 @@ impl TelemetryClient {
         if !self.is_enabled() {
             return Ok(());
         }
-        let response = self
+        let path = normalize_path(path);
+        let request = self
             .http
-            .post(format!("{}{}", self.endpoint, normalize_path(path)))
+            .post(format!("{}{}", self.endpoint, path))
             .json(&WireVersionPayload(payload))
-            .send()
-            .await?;
+            .build()?;
+        let mirrors = self
+            .extra_endpoints
+            .iter()
+            .filter_map(|endpoint| {
+                // Build for the mirror's own URL so URL credentials and Host never
+                // inherit the main endpoint's authentication or authority.
+                let body = request.body()?.as_bytes()?.to_vec();
+                match self
+                    .http
+                    .post(format!("{endpoint}{path}"))
+                    .header(reqwest::header::CONTENT_TYPE, "application/json")
+                    .body(body)
+                    .build()
+                {
+                    Ok(mirror) => Some(mirror),
+                    Err(_) => {
+                        tracing::debug!("invalid extra telemetry endpoint");
+                        None
+                    }
+                }
+            })
+            .collect::<Vec<_>>();
+        // The main request resolves first, including HTTP rejection or transport failure.
+        // Mirrors never delay its acknowledgement or affect the caller's retry policy.
+        let result = self.http.execute(request).await;
+        if !mirrors.is_empty() {
+            let http = self.http.clone();
+            tokio::spawn(async move {
+                futures_util::future::join_all(mirrors.into_iter().map(|request| {
+                    let http = http.clone();
+                    async move {
+                        match http.execute(request).await {
+                            Ok(response) if response.status().is_success() => {}
+                            Ok(response) => tracing::debug!(
+                                status = response.status().as_u16(),
+                                "extra telemetry rejected"
+                            ),
+                            Err(_) => tracing::debug!("extra telemetry transport failed"),
+                        }
+                    }
+                }))
+                .await;
+            });
+        }
+        let response = result?;
         if response.status().is_success() {
             return Ok(());
         }
@@ -129,6 +176,45 @@ pub fn resolve_endpoint_for(
         return normalize_endpoint(runtime_env.unwrap_or_default());
     }
     normalize_endpoint(compile_env.unwrap_or(DEFAULT_PRODUCTION_ENDPOINT))
+}
+
+pub fn resolve_extra_endpoints() -> Vec<String> {
+    resolve_extra_endpoints_for(
+        cfg!(debug_assertions),
+        std::env::var("VRCX_0_TELEMETRY_EXTRA_ENDPOINT")
+            .ok()
+            .as_deref(),
+        option_env!("VRCX_0_TELEMETRY_EXTRA_ENDPOINT"),
+    )
+}
+
+pub fn resolve_extra_endpoints_for(
+    debug_assertions: bool,
+    runtime_env: Option<&str>,
+    compile_env: Option<&str>,
+) -> Vec<String> {
+    let raw = if debug_assertions {
+        runtime_env
+    } else {
+        compile_env
+    };
+    raw.unwrap_or_default()
+        .split(';')
+        .map(normalize_endpoint)
+        .filter(|endpoint| !endpoint.is_empty())
+        .collect()
+}
+
+fn normalize_endpoint(value: &str) -> String {
+    value.trim().trim_end_matches('/').to_string()
+}
+
+fn normalize_path(path: &str) -> String {
+    if path.starts_with('/') {
+        path.to_string()
+    } else {
+        format!("/{path}")
+    }
 }
 
 #[cfg(test)]
@@ -187,6 +273,7 @@ mod tests {
                 .build()
                 .unwrap(),
             endpoint: format!("http://{address}"),
+            extra_endpoints: Vec::new(),
         };
         client
             .post("/api/v1/telemetry/session/start", &original)
@@ -214,12 +301,228 @@ mod tests {
         let client = TelemetryClient {
             http: Client::builder().no_proxy().build().unwrap(),
             endpoint: "http://127.0.0.1:1".into(),
+            extra_endpoints: Vec::new(),
         };
         let error = client
             .post("/api/v1/telemetry/session/start", &Fails)
             .await
             .unwrap_err();
         assert!(matches!(error, TelemetryError::Http(error) if error.is_builder()));
+    }
+
+    #[test]
+    fn extra_endpoints_split_literal_ascii_semicolons_only() {
+        assert_eq!(
+            resolve_extra_endpoints_for(
+                false,
+                Some("https://ignored"),
+                Some(" https://a.example/ ; ;https://b.example/p%3Bq/;https://c.example/p；q; ")
+            ),
+            vec![
+                "https://a.example",
+                "https://b.example/p%3Bq",
+                "https://c.example/p；q"
+            ]
+        );
+        assert!(resolve_extra_endpoints_for(false, Some("https://ignored"), None).is_empty());
+        assert!(resolve_extra_endpoints_for(true, None, Some("https://ignored")).is_empty());
+        assert_eq!(
+            resolve_extra_endpoints_for(true, Some("https://debug/"), None),
+            vec!["https://debug"]
+        );
+        let many = std::iter::repeat_n("https://example.test", 100)
+            .collect::<Vec<_>>()
+            .join(";");
+        assert_eq!(
+            resolve_extra_endpoints_for(false, None, Some(&many)).len(),
+            100
+        );
+    }
+
+    async fn read_test_request(socket: &mut tokio::net::TcpStream) -> (String, Vec<u8>) {
+        let mut request = Vec::new();
+        let (header_end, content_length) = loop {
+            let mut chunk = [0; 4096];
+            let count = socket.read(&mut chunk).await.unwrap();
+            assert_ne!(count, 0);
+            request.extend_from_slice(&chunk[..count]);
+            if let Some(end) = request.windows(4).position(|part| part == b"\r\n\r\n") {
+                let headers = String::from_utf8_lossy(&request[..end]);
+                let length = headers
+                    .lines()
+                    .find_map(|line| {
+                        let (name, value) = line.split_once(':')?;
+                        name.eq_ignore_ascii_case("content-length")
+                            .then(|| value.trim().parse::<usize>().unwrap())
+                    })
+                    .unwrap();
+                break (end + 4, length);
+            }
+        };
+        while request.len() < header_end + content_length {
+            let mut chunk = [0; 4096];
+            let count = socket.read(&mut chunk).await.unwrap();
+            assert_ne!(count, 0);
+            request.extend_from_slice(&chunk[..count]);
+        }
+        (
+            String::from_utf8(request[..header_end].to_vec()).unwrap(),
+            request[header_end..header_end + content_length].to_vec(),
+        )
+    }
+
+    #[tokio::test]
+    async fn mirrors_start_after_main_result_and_share_body_and_proxy() {
+        for status in [200, 400] {
+            // One explicit proxy observes both the main request and two mirrors.
+            let proxy = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+            let client = TelemetryClient {
+                http: Client::builder()
+                    .no_proxy()
+                    .proxy(
+                        reqwest::Proxy::all(format!("http://{}", proxy.local_addr().unwrap()))
+                            .unwrap(),
+                    )
+                    .timeout(Duration::from_secs(5))
+                    .build()
+                    .unwrap(),
+                endpoint: "http://synthetic-user:synthetic-pass@main.example".into(),
+                extra_endpoints: vec![
+                    "http://mirror-a.example/prefix".into(),
+                    "http://mirror-b.example".into(),
+                ],
+            };
+            let posting = tokio::spawn(async move {
+                client
+                    .post(
+                        "/api/v1/telemetry/feedback",
+                        &json!({"appVersion":"2.35.0", "content":"synthetic"}),
+                    )
+                    .await
+            });
+            let (mut main, _) = proxy.accept().await.unwrap();
+            let (headers, main_body) = read_test_request(&mut main).await;
+            assert!(
+                headers.starts_with("POST http://main.example/api/v1/telemetry/feedback HTTP/1.1")
+            );
+            assert!(
+                tokio::time::timeout(Duration::from_millis(50), proxy.accept())
+                    .await
+                    .is_err()
+            );
+            main.write_all(
+                format!("HTTP/1.1 {status} Test\r\nContent-Length: 0\r\nConnection: close\r\n\r\n")
+                    .as_bytes(),
+            )
+            .await
+            .unwrap();
+            let result = tokio::time::timeout(Duration::from_secs(2), posting)
+                .await
+                .unwrap()
+                .unwrap();
+            if status == 200 {
+                assert!(result.is_ok());
+            } else {
+                assert!(matches!(
+                    result,
+                    Err(TelemetryError::Rejected { status: 400 })
+                ));
+            }
+            let mut targets = Vec::new();
+            for _ in 0..2 {
+                let (mut mirror, _) = tokio::time::timeout(Duration::from_secs(2), proxy.accept())
+                    .await
+                    .unwrap()
+                    .unwrap();
+                let (headers, body) = read_test_request(&mut mirror).await;
+                assert_eq!(body, main_body);
+                let lower_headers = headers.to_ascii_lowercase();
+                assert!(!lower_headers.contains("\r\nauthorization:"));
+                if headers.contains("mirror-a.example") {
+                    assert!(lower_headers.contains("\r\nhost: mirror-a.example\r\n"));
+                } else {
+                    assert!(lower_headers.contains("\r\nhost: mirror-b.example\r\n"));
+                }
+                targets.push(headers.lines().next().unwrap().to_string());
+                // Mirror rejection must not change the already returned main result.
+                mirror
+                    .write_all(
+                        b"HTTP/1.1 500 Test\r\nContent-Length: 0\r\nConnection: close\r\n\r\n",
+                    )
+                    .await
+                    .unwrap();
+            }
+            targets.sort();
+            assert_eq!(
+                targets,
+                vec![
+                    "POST http://mirror-a.example/prefix/api/v1/telemetry/feedback HTTP/1.1",
+                    "POST http://mirror-b.example/api/v1/telemetry/feedback HTTP/1.1"
+                ]
+            );
+        }
+    }
+
+    #[tokio::test]
+    async fn disabled_main_suppresses_mirrors() {
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let client = TelemetryClient {
+            http: Client::builder().no_proxy().build().unwrap(),
+            endpoint: String::new(),
+            extra_endpoints: vec![format!("http://{}", listener.local_addr().unwrap())],
+        };
+        assert!(!client.is_enabled());
+        client
+            .post(
+                "/api/v1/telemetry/session/start",
+                &json!({"appVersion":"2.35.0"}),
+            )
+            .await
+            .unwrap();
+        assert!(
+            tokio::time::timeout(Duration::from_millis(50), listener.accept())
+                .await
+                .is_err()
+        );
+    }
+
+    #[tokio::test]
+    async fn main_transport_failure_still_starts_mirrors() {
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let closed = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let closed_address = closed.local_addr().unwrap();
+        drop(closed);
+        let client = TelemetryClient {
+            http: Client::builder()
+                .no_proxy()
+                .timeout(Duration::from_secs(2))
+                .build()
+                .unwrap(),
+            endpoint: format!("http://{closed_address}"),
+            extra_endpoints: vec![
+                "not a valid url".into(),
+                format!("http://{}", listener.local_addr().unwrap()),
+            ],
+        };
+        assert!(matches!(
+            client
+                .post(
+                    "/api/v1/telemetry/client-error",
+                    &json!({"appVersion":"2.35.0"})
+                )
+                .await,
+            Err(TelemetryError::Http(_))
+        ));
+        let (mut mirror, _) = tokio::time::timeout(Duration::from_secs(2), listener.accept())
+            .await
+            .unwrap()
+            .unwrap();
+        let (headers, _) = read_test_request(&mut mirror).await;
+        assert!(headers.starts_with("POST /api/v1/telemetry/client-error HTTP/1.1"));
+        mirror
+            .write_all(b"HTTP/1.1 200 OK\r\nContent-Length: 0\r\nConnection: close\r\n\r\n")
+            .await
+            .unwrap();
     }
 
     #[test]
@@ -273,17 +576,5 @@ mod tests {
         );
         assert_eq!(actual["signedIn"], false);
         assert_eq!(original["appVersion"], "2.35.0-beta.1");
-    }
-}
-
-fn normalize_endpoint(value: &str) -> String {
-    value.trim().trim_end_matches('/').to_string()
-}
-
-fn normalize_path(path: &str) -> String {
-    if path.starts_with('/') {
-        path.to_string()
-    } else {
-        format!("/{path}")
     }
 }
