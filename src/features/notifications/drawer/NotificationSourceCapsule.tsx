@@ -51,19 +51,40 @@ export function NotificationSourceCapsule({
         options.findIndex((option) => option.key === value)
     );
 
+    // 同一来源的翻译标签或未读数字变化，也可能改变两段的宽度和位置。
+    const geometryKey = JSON.stringify(options);
+
     useLayoutEffect(() => {
         const container = containerRef.current;
         if (!container) {
             return;
         }
         const buttons = container.querySelectorAll<HTMLElement>('[role="tab"]');
-        const button = buttons[activeIndex];
-        if (!button) {
-            setIndicator(null);
+        const measure = () => {
+            const button = buttons[activeIndex];
+            if (!button) {
+                setIndicator(null);
+                return;
+            }
+            const left = button.offsetLeft;
+            const width = button.offsetWidth;
+            setIndicator((previous) =>
+                previous?.left === left && previous.width === width
+                    ? previous
+                    : { left, width }
+            );
+        };
+        measure();
+
+        if (typeof ResizeObserver !== 'function') {
             return;
         }
-        setIndicator({ left: button.offsetLeft, width: button.offsetWidth });
-    }, [activeIndex, options.length]);
+        const observer = new ResizeObserver(measure);
+        observer.observe(container);
+        // 未选中按钮变宽也会移动选中按钮，因此观察所有按钮。
+        buttons.forEach((button) => observer.observe(button));
+        return () => observer.disconnect();
+    }, [activeIndex, geometryKey]);
 
     return (
         <div
@@ -82,7 +103,7 @@ export function NotificationSourceCapsule({
                     style={{ left: indicator.left, width: indicator.width }}
                 />
             ) : null}
-            {options.map((option) => {
+            {options.map((option, index) => {
                 const selected = option.key === value;
                 return (
                     <button
@@ -90,6 +111,38 @@ export function NotificationSourceCapsule({
                         type="button"
                         role="tab"
                         aria-selected={selected}
+                        tabIndex={index === activeIndex ? 0 : -1}
+                        onKeyDown={(event) => {
+                            let nextIndex: number;
+                            switch (event.key) {
+                                case 'ArrowLeft':
+                                    nextIndex =
+                                        (index - 1 + options.length) %
+                                        options.length;
+                                    break;
+                                case 'ArrowRight':
+                                    nextIndex = (index + 1) % options.length;
+                                    break;
+                                case 'Home':
+                                    nextIndex = 0;
+                                    break;
+                                case 'End':
+                                    nextIndex = options.length - 1;
+                                    break;
+                                default:
+                                    return;
+                            }
+                            event.preventDefault();
+                            containerRef.current
+                                ?.querySelectorAll<HTMLButtonElement>(
+                                    '[role="tab"]'
+                                )
+                                [nextIndex]?.focus();
+                            const nextOption = options[nextIndex];
+                            if (nextOption && nextOption.key !== value) {
+                                onChange(nextOption.key);
+                            }
+                        }}
                         onClick={() => {
                             if (!selected) {
                                 onChange(option.key);
