@@ -173,6 +173,86 @@ it('continues matching search pages with before and clears the window immediatel
     expect(screen.getByText('beta only')).toBeTruthy();
     expect(screen.queryByText('alpha 1')).toBeNull();
 });
+it('stops observer initial callbacks after five older raw pages with one category match per page', async () => {
+    setup();
+    await waitFor(() => expect(screen.queryByRole('status')).toBeNull());
+    const db = Array.from({ length: 650 }, (_, i) => ({
+        id: `sparse_${String(650 - i).padStart(4, '0')}`,
+        type: i % 50 === 0 ? 'vrcc.note.map' : 'vrcc.note.mutual',
+        createdAt: at,
+        message: `sparse ${i}`
+    }));
+    vi.mocked(queryVrccNotifications).mockClear();
+    vi.mocked(queryVrccNotifications).mockImplementation(
+        async ({ before, limit = 50 }) =>
+            db.filter((row) => !before || row.id < before.id).slice(0, limit)
+    );
+    vi.stubGlobal(
+        'IntersectionObserver',
+        class {
+            connected = true;
+            callback: IntersectionObserverCallback;
+            constructor(callback: IntersectionObserverCallback) {
+                this.callback = callback;
+            }
+            observe() {
+                // Real observers issue an initial visible callback on each
+                // ready-page reattachment, even without a new scroll gesture.
+                queueMicrotask(() => {
+                    if (this.connected)
+                        this.callback(
+                            [
+                                {
+                                    isIntersecting: true
+                                } as IntersectionObserverEntry
+                            ],
+                            this as unknown as IntersectionObserver
+                        );
+                });
+            }
+            disconnect() {
+                this.connected = false;
+            }
+        }
+    );
+    search('sparse');
+    fireEvent.click(
+        screen.getByRole('button', {
+            name: 'side_panel.notification_center.vrcc_filter.maps'
+        })
+    );
+    await waitFor(() => {
+        expect(vi.mocked(queryVrccNotifications)).toHaveBeenCalledTimes(6);
+        expect(screen.queryByRole('status')).toBeNull();
+    });
+    expect(
+        vi
+            .mocked(queryVrccNotifications)
+            .mock.calls.filter(([query]) => query.before)
+    ).toHaveLength(5);
+    // A full raw page remains not-done despite only one displayed category hit.
+    expect(
+        screen.queryByText('side_panel.notification_center.no_more_history')
+    ).toBeNull();
+    expect(
+        screen.queryByText(
+            'side_panel.notification_center.vrcc_filter.search_empty'
+        )
+    ).toBeNull();
+    expect(
+        screen.getByRole('button', {
+            name: 'side_panel.notification_center.loading_older'
+        })
+    ).toBeTruthy();
+    expect(
+        screen.getByRole('button', {
+            name: 'table.pagination.previous'
+        })
+    ).toBeTruthy();
+    await act(async () => {});
+    expect(vi.mocked(queryVrccNotifications)).toHaveBeenCalledTimes(6);
+});
+
 it('distinguishes search failure from empty, retries the keyword, and clears search back to history', async () => {
     setup();
     await waitFor(() => expect(screen.queryByRole('status')).toBeNull());

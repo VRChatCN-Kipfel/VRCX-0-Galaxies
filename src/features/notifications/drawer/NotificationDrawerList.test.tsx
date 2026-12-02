@@ -1,6 +1,12 @@
 // @vitest-environment jsdom
 
-import { cleanup, fireEvent, render, screen } from '@testing-library/react';
+import {
+    act,
+    cleanup,
+    fireEvent,
+    render,
+    screen
+} from '@testing-library/react';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 
 import type { NotificationRow } from '@/repositories/notificationPersistenceRepository';
@@ -474,6 +480,155 @@ it('uses only the owned history window and exposes previous/latest recovery', ()
     expect(history.reloadLatest).toHaveBeenCalledTimes(1);
     expect(viewport.scrollTop).toBe(0);
 });
+
+function ownedDrawerProps() {
+    return {
+        categories: {
+            friend: { unseen: [], recent: [] },
+            group: { unseen: [], recent: [] },
+            other: { unseen: [], recent: [] }
+        },
+        currentUserId: 'usr_test',
+        canInviteFromCurrentLocation: false,
+        handlers: handlers(),
+        onNavigateToTable: vi.fn()
+    };
+}
+
+it('bounds sparse-filter observer initial callbacks across raw history window changes', () => {
+    let callback!: IntersectionObserverCallback;
+    const observe = vi.fn();
+    vi.stubGlobal(
+        'IntersectionObserver',
+        class {
+            constructor(cb: IntersectionObserverCallback) {
+                callback = cb;
+            }
+            observe = observe;
+            disconnect() {}
+        }
+    );
+    const initialCallback = () =>
+        act(() => {
+            callback(
+                [{ isIntersecting: true } as IntersectionObserverEntry],
+                {} as IntersectionObserver
+            );
+        });
+    useVrcNotificationStore.getState().setCenterSource('vrcc');
+    const props = ownedDrawerProps();
+    const sparsePage = (page: number) => [
+        ...Array.from({ length: 49 }, (_, i) => ({
+            id: `other_${page}_${i}`,
+            type: 'vrcc.note.mutual',
+            message: 'other'
+        })),
+        { id: `match_${page}`, type: 'vrcc.note.map', message: 'one match' }
+    ];
+    history.rows = sparsePage(0);
+    const { rerender } = render(<NotificationDrawerList {...props} />);
+    fireEvent.click(
+        screen.getByRole('button', {
+            name: 'side_panel.notification_center.vrcc_filter.maps'
+        })
+    );
+    // Simulate the IO initial callback after each replacement raw page. The
+    // client category result stays at one row; it must never renew the budget.
+    for (let page = 1; page <= 12; page += 1) {
+        initialCallback();
+        history.rows = sparsePage(page);
+        rerender(<NotificationDrawerList {...props} />);
+    }
+    expect(observe.mock.calls.length).toBeGreaterThan(12);
+    expect(history.loadOlder).toHaveBeenCalledTimes(5);
+    expect(screen.getByText('one match')).toBeTruthy();
+    const viewport = document.querySelector(
+        '[data-notification-scroll-viewport]'
+    )!;
+    // Browser/virtualizer layout adjustments are not user reactivation.
+    viewport.scrollTop = 100;
+    fireEvent.scroll(viewport);
+    initialCallback();
+    expect(history.loadOlder).toHaveBeenCalledTimes(5);
+    fireEvent.wheel(viewport);
+    fireEvent.scroll(viewport);
+    initialCallback();
+    expect(history.loadOlder).toHaveBeenCalledTimes(5);
+    viewport.scrollTop = 200;
+    fireEvent.scroll(viewport);
+    for (let i = 0; i < 12; i += 1) initialCallback();
+    expect(history.loadOlder).toHaveBeenCalledTimes(10);
+    // Explicit continuation exists even when the current filter has a match.
+    fireEvent.click(
+        screen.getByRole('button', {
+            name: 'side_panel.notification_center.loading_older'
+        })
+    );
+    for (let i = 0; i < 12; i += 1) initialCallback();
+    expect(history.loadOlder).toHaveBeenCalledTimes(15);
+    fireEvent.click(
+        screen.getByRole('button', {
+            name: 'side_panel.notification_center.vrcc_filter.feed'
+        })
+    );
+    for (let i = 0; i < 12; i += 1) initialCallback();
+    expect(history.loadOlder).toHaveBeenCalledTimes(20);
+});
+
+it.each(['ready', 'loading', 'error'])(
+    'does not claim an empty category/search is exhausted while history is %s and not done',
+    (status) => {
+        useVrcNotificationStore.getState().setCenterSource('vrcc');
+        history.status = status;
+        const props = ownedDrawerProps();
+        const { rerender } = render(<NotificationDrawerList {...props} />);
+        expect(screen.queryByText('vrcc.notifications.empty')).toBeNull();
+        fireEvent.click(
+            screen.getByRole('button', {
+                name: 'side_panel.notification_center.vrcc_filter.maps'
+            })
+        );
+        expect(
+            screen.queryByText(
+                'side_panel.notification_center.vrcc_filter.empty'
+            )
+        ).toBeNull();
+        const searchInput = screen.getByRole('textbox', {
+            name: 'side_panel.notification_center.vrcc_filter.search'
+        });
+        fireEvent.change(searchInput, { target: { value: 'missing' } });
+        fireEvent.keyDown(searchInput, { key: 'Enter' });
+        expect(
+            screen.queryByText(
+                'side_panel.notification_center.vrcc_filter.search_empty'
+            )
+        ).toBeNull();
+        expect(
+            screen.queryByText('side_panel.notification_center.no_more_history')
+        ).toBeNull();
+        if (status === 'ready')
+            expect(
+                screen.getByRole('button', {
+                    name: 'side_panel.notification_center.loading_older'
+                })
+            ).toBeTruthy();
+        if (status === 'loading')
+            expect(screen.getByRole('status')).toBeTruthy();
+        history.status = 'ready';
+        history.done = true;
+        rerender(<NotificationDrawerList {...props} />);
+        expect(
+            screen.getByText(
+                'side_panel.notification_center.vrcc_filter.search_empty'
+            )
+        ).toBeTruthy();
+        expect(
+            screen.queryByRole('button', {
+                name: 'side_panel.notification_center.loading_older'
+            })
+        ).toBeNull();
+    }
+);
 
 it('bounds empty-filter automatic page probes, supports manual continuation and disables recovery while loading', () => {
     let callback!: IntersectionObserverCallback;
