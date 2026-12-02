@@ -58,6 +58,8 @@ vi.mock('@/services/shellIntegrationService', () => ({
 import { useRuntimeStore } from './runtimeStore';
 import { useShellStore } from './shellStore';
 import {
+    subscribeNotificationRowMutations,
+    captureNotificationScope,
     selectCanMarkAllSeen,
     selectMarkAllSeenRowState,
     useVrcNotificationStore
@@ -107,6 +109,55 @@ describe('vrcNotificationStore', () => {
             currentUserEndpoint: 'https://api.example.test/api/1'
         });
         useVrcNotificationStore.getState().resetVrcNotificationState();
+    });
+
+    it('publishes seen delta only after batch success, never optimistic or failed results', async () => {
+        const listener = vi.fn();
+        const unsubscribe = subscribeNotificationRowMutations(listener);
+        try {
+            const row: NotificationRow = {
+                id: 'outside_window_store',
+                type: 'message',
+                version: 2,
+                seen: false
+            };
+            const deferred = createDeferred<unknown>();
+            commandMocks.markSeenBatch.mockReturnValueOnce(deferred.promise);
+            const pending = useVrcNotificationStore
+                .getState()
+                .markNotificationSeen(row);
+            expect(listener).not.toHaveBeenCalled();
+            deferred.resolve({
+                failed: 0,
+                lastError: '',
+                items: [{ id: row.id, state: 'succeeded', effect: 'seen' }]
+            });
+            await pending;
+            expect(listener).toHaveBeenCalledWith(
+                expect.objectContaining({ kind: 'seen', ids: [row.id] })
+            );
+            listener.mockClear();
+            notificationRepositoryMock.queryNotifications.mockResolvedValue([]);
+            commandMocks.markSeenBatch.mockResolvedValueOnce({
+                failed: 1,
+                lastError: 'failure',
+                items: [{ id: row.id, state: 'failed', effect: 'none' }]
+            });
+            await expect(
+                useVrcNotificationStore.getState().markNotificationSeen(row)
+            ).rejects.toThrow('failure');
+            expect(listener).not.toHaveBeenCalled();
+            const scope = captureNotificationScope()!;
+            useRuntimeStore
+                .getState()
+                .setAuthBootstrap({ currentUserId: 'usr_other' });
+            useVrcNotificationStore
+                .getState()
+                .removeNotification('old_id', scope);
+            expect(listener).not.toHaveBeenCalled();
+        } finally {
+            unsubscribe();
+        }
     });
 
     it('controls center source, preserves it for generic opening, and resets with session state', () => {
@@ -1162,6 +1213,23 @@ describe('vrcNotificationStore', () => {
      * 「加载更早」的接线：游标取当前最旧那一行的 `(created_at, id)`，
      * 读回来的一页接到尾巴上，短页即到底。
      */
+    it('bounds the legacy history entry and preserves the 24h buckets', async () => {
+        await loadRowsAtCap();
+        const calls =
+            notificationRepositoryMock.queryNotifications.mock.calls.length;
+        await expect(
+            useVrcNotificationStore.getState().loadOlderForCurrentUser()
+        ).resolves.toBe(0);
+        expect(
+            notificationRepositoryMock.queryNotifications
+        ).toHaveBeenCalledTimes(calls);
+        expect(useVrcNotificationStore.getState().rows).toHaveLength(2000);
+        expect(
+            useVrcNotificationStore.getState().categories.friend.recent
+        ).toEqual([]);
+        expect(useVrcNotificationStore.getState().historyStatus).toBe('done');
+    });
+
     it('pages older notifications from the oldest row and stops at a short page', async () => {
         const row = (id: string, createdAt: string): NotificationRow => ({
             id,

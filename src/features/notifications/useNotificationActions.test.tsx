@@ -16,6 +16,7 @@ const mocks = vi.hoisted(() => ({
     markSeen: vi.fn(),
     openImagePreview: vi.fn(),
     reload: vi.fn(),
+    removeNotification: vi.fn(),
     sendButtonResponse: vi.fn(),
     sendInviteResponse: vi.fn(),
     signalFriendLogChanged: vi.fn(),
@@ -55,14 +56,22 @@ vi.mock('@/state/modalStore', () => ({
 }));
 
 vi.mock('@/state/vrcNotificationStore', () => ({
-    useVrcNotificationStore: (
-        selector: (state: {
-            markNotificationSeen: typeof mocks.markSeen;
-        }) => unknown
-    ) =>
-        selector({
-            markNotificationSeen: mocks.markSeen
-        })
+    captureNotificationScope: () => ({
+        currentUserId: 'usr_self',
+        currentUserEndpoint: 'endpoint',
+        generation: 0
+    }),
+    useVrcNotificationStore: Object.assign(
+        (
+            selector: (state: {
+                markNotificationSeen: typeof mocks.markSeen;
+            }) => unknown
+        ) =>
+            selector({
+                markNotificationSeen: mocks.markSeen
+            }),
+        { getState: () => ({ removeNotification: mocks.removeNotification }) }
+    )
 }));
 
 vi.mock('@/repositories/notificationPersistenceRepository', () => ({
@@ -132,6 +141,7 @@ describe('useNotificationActions', () => {
         await act(async () => result.current.deleteNotification(notification));
 
         expect(mocks.deleteNotification).not.toHaveBeenCalled();
+        expect(mocks.removeNotification).not.toHaveBeenCalled();
         expect(mocks.reload).not.toHaveBeenCalled();
         expect(mocks.toastSuccess).not.toHaveBeenCalled();
     });
@@ -147,6 +157,11 @@ describe('useNotificationActions', () => {
             id: 'not_1',
             userId: 'usr_self'
         });
+        expect(mocks.removeNotification).toHaveBeenCalledWith('not_1', {
+            currentUserId: 'usr_self',
+            currentUserEndpoint: 'endpoint',
+            generation: 0
+        });
         expect(
             mocks.deleteNotification.mock.invocationCallOrder[0]
         ).toBeLessThan(mocks.reload.mock.invocationCallOrder[0]);
@@ -156,6 +171,17 @@ describe('useNotificationActions', () => {
                 title: 'view.notification.success.notification_log_entry_deleted'
             })
         );
+    });
+
+    it('does not publish deletion when the DB operation fails', async () => {
+        mocks.confirm.mockResolvedValue({ ok: true });
+        mocks.deleteNotification.mockRejectedValueOnce(
+            new Error('database unavailable')
+        );
+        const { result } = renderActions();
+        await act(async () => result.current.deleteNotification(notification));
+        expect(mocks.removeNotification).not.toHaveBeenCalled();
+        expect(mocks.reload).not.toHaveBeenCalled();
     });
 
     it('ignores an invite locally without touching VRChat', async () => {

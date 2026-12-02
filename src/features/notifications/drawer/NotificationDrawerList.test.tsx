@@ -356,16 +356,16 @@ describe('NotificationDrawerList', () => {
         ).toBeNull();
     });
 
-    it('shows a spinner line while an older page is loading', () => {
+    it('does not consume the legacy store paging status in the local fallback', () => {
         useVrcNotificationStore.setState({ historyStatus: 'loading' });
         renderDrawer([activity('not_reply_1', 3)]);
 
         expect(
-            screen.getByText('side_panel.notification_center.loading_older')
-        ).toBeTruthy();
-        expect(
-            screen.queryByText('side_panel.notification_center.no_more_history')
+            screen.queryByText('side_panel.notification_center.loading_older')
         ).toBeNull();
+        expect(
+            screen.getByText('side_panel.notification_center.no_more_history')
+        ).toBeTruthy();
     });
 
     it('folds adjacent grouped rows into one expandable summary without changing bucket counts', () => {

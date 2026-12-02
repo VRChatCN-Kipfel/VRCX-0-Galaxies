@@ -42,7 +42,8 @@ export function useVrccNotificationHistory(
     userId: string | undefined,
     enabled: boolean,
     revision: readonly NotificationRow[],
-    query = ''
+    query = '',
+    queryRows: typeof queryVrccNotifications = queryVrccNotifications
 ) {
     const [history, setHistory] = useState<History | null>(null);
     const state = useRef<History | null>(null);
@@ -81,7 +82,7 @@ export function useVrccNotificationHistory(
             return;
         const current = generation.current;
         const ticket = ++probe.current;
-        void queryVrccNotifications({
+        void queryRows({
             userId,
             ...(query ? { search: query } : {}),
             limit: 1
@@ -107,7 +108,7 @@ export function useVrccNotificationHistory(
                 /* 探测失败保留当前提示，下一revision再次探测。 */
             }
         );
-    }, [enabled, userId, query, epoch, publish]);
+    }, [enabled, userId, query, epoch, publish, queryRows]);
     const run = useCallback(
         async (operation: Operation) => {
             const initialRevision = revisionRef.current;
@@ -160,7 +161,7 @@ export function useVrccNotificationHistory(
                 if (operation === 'newer') {
                     const anchor = rowCursor(value!.pages[0].rows[0]);
                     if (!anchor) throw new Error('Invalid history anchor');
-                    rows = await queryVrccNotifications({
+                    rows = await queryRows({
                         userId,
                         ...(query ? { search: query } : {}),
                         after: anchor,
@@ -178,7 +179,7 @@ export function useVrccNotificationHistory(
                             : undefined;
                     if (operation === 'older' && !before)
                         throw new Error('Invalid history cursor');
-                    rows = await queryVrccNotifications({
+                    rows = await queryRows({
                         userId,
                         ...(query ? { search: query } : {}),
                         before,
@@ -247,7 +248,7 @@ export function useVrccNotificationHistory(
                 if (valid()) pending.current = false;
             }
         },
-        [enabled, userId, query, epoch, publish, checkLatest]
+        [enabled, userId, query, epoch, publish, checkLatest, queryRows]
     );
     const reloadLatest = useCallback(() => run('latest'), [run]);
     const loadOlder = useCallback(() => run('older'), [run]);
