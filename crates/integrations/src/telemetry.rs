@@ -7,8 +7,10 @@ use serde::{ser::Error as _, Serialize, Serializer};
 use serde_json::Value;
 
 mod compression;
+mod redirect_chain;
 
 use compression::UploadCompression;
+use redirect_chain::LocationJumpChain;
 
 // This fork brands only telemetry wire versions. An explicitly empty build-time
 // value restores upstream wire versions; runtime environment changes have no effect.
@@ -77,6 +79,7 @@ pub struct TelemetryClient {
 impl TelemetryClient {
     pub fn new(endpoint: String) -> Self {
         let http = Client::builder()
+            .redirect(redirect_chain::policy())
             .timeout(REQUEST_TIMEOUT)
             .build()
             .unwrap_or_default();
@@ -127,26 +130,31 @@ impl TelemetryClient {
                 }
             })
             .collect::<Vec<_>>();
-        let (status, mirror_result) =
-            match self.upload_compression.execute(&self.http, request).await {
-                Ok(response) => (Ok(response.status()), Ok(response)),
-                Err(error) => {
-                    let kind = if error.is_timeout() {
-                        "Transport: timeout"
-                    } else if error.is_connect() {
-                        "Transport: connect"
-                    } else {
-                        "Transport: other"
-                    };
-                    (Err(error), Err(kind))
-                }
-            };
+        let main = self.upload_compression.execute(&self.http, request);
+        let (outcome, jump_chain) = if mirrors.is_empty() {
+            (main.await, LocationJumpChain::default())
+        } else {
+            redirect_chain::capture(main).await
+        };
+        let (status, mirror_result) = match outcome {
+            Ok(response) => (Ok(response.status()), Ok(response)),
+            Err(error) => {
+                let kind = if error.is_timeout() {
+                    "Transport: timeout"
+                } else if error.is_connect() {
+                    "Transport: connect"
+                } else {
+                    "Transport: other"
+                };
+                (Err(error), Err(kind))
+            }
+        };
         if !mirrors.is_empty() {
             let http = self.http.clone();
             let upload_compression = self.upload_compression.clone();
             // Reading the main response body only delays the mirrors.
             tokio::spawn(async move {
-                let headers = mirror_result_headers(mirror_result).await;
+                let headers = mirror_result_headers(mirror_result, jump_chain).await;
                 futures_util::future::join_all(mirrors.into_iter().map(|mut request| {
                     request.headers_mut().extend(headers.clone());
                     let http = http.clone();
@@ -175,7 +183,10 @@ impl TelemetryClient {
     }
 }
 
-async fn mirror_result_headers(result: Result<Response, &'static str>) -> HeaderMap {
+async fn mirror_result_headers(
+    result: Result<Response, &'static str>,
+    jump_chain: LocationJumpChain,
+) -> HeaderMap {
     const RESULT: &str = "x-vrcx-0-telemetry-mainhost-result";
     const STATUS: &str = "x-vrcx-0-telemetry-mainhost-status";
     const URL_COMPONENT: &AsciiSet = &NON_ALPHANUMERIC
@@ -185,6 +196,9 @@ async fn mirror_result_headers(result: Result<Response, &'static str>) -> Header
         .remove(b'~');
 
     let mut headers = HeaderMap::new();
+    if let Some(value) = jump_chain.into_header(result.as_ref().ok()) {
+        headers.insert(redirect_chain::HEADER, value);
+    }
     let encoded = match result {
         Ok(response) => {
             headers.insert(STATUS, HeaderValue::from(response.status().as_u16()));
@@ -414,7 +428,10 @@ mod tests {
                         name.eq_ignore_ascii_case("content-length")
                             .then(|| value.trim().parse::<usize>().unwrap())
                     })
-                    .unwrap();
+                    .unwrap_or_else(|| {
+                        assert!(headers.starts_with("GET "), "missing Content-Length");
+                        0
+                    });
                 break (end + 4, length);
             }
         };
@@ -552,6 +569,7 @@ mod tests {
                             .unwrap()
                     });
                 assert_eq!(decoded.as_deref(), response_body.as_deref());
+                assert!(test_request_header(&headers, redirect_chain::HEADER).is_none());
                 assert!(test_request_header(&headers, "cookie").is_none());
                 assert!(test_request_header(&headers, "set-cookie").is_none());
                 let lower_headers = headers.to_ascii_lowercase();
@@ -577,6 +595,78 @@ mod tests {
                     "POST http://mirror-a.example/prefix/api/v1/telemetry/feedback HTTP/1.1",
                     "POST http://mirror-b.example/api/v1/telemetry/feedback HTTP/1.1"
                 ]
+            );
+        }
+    }
+
+    #[tokio::test]
+    async fn mirrors_receive_main_location_jump_chain_and_terminal_status() {
+        for final_status in [Some(200), None] {
+            let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+            let base = format!("http://{}", listener.local_addr().unwrap());
+            let client = TelemetryClient {
+                http: Client::builder()
+                    .no_proxy()
+                    .redirect(redirect_chain::policy())
+                    .timeout(Duration::from_secs(3))
+                    .build()
+                    .unwrap(),
+                endpoint: format!(
+                    "http://synthetic-user:synthetic-pass@{}/main",
+                    listener.local_addr().unwrap()
+                ),
+                extra_endpoints: vec![format!("{base}/mirror")],
+                upload_compression: UploadCompression::default(),
+            };
+            let response = if final_status.is_some() {
+                "HTTP/1.1 200 OK\r\nContent-Length: 2\r\nConnection: close\r\n\r\n{}"
+            } else {
+                "invalid HTTP response\r\n\r\n"
+            };
+            let server = tokio::spawn(async move {
+                for (request_line, reply) in [
+                    ("POST /main/telemetry", "HTTP/1.1 307 Redirect\r\nLocation: /collect%3bdata;v=1?tag=a;b#local\r\nContent-Length: 0\r\nConnection: close\r\n\r\n"),
+                    ("POST /collect%3bdata;v=1?tag=a;b", "HTTP/1.1 308 Redirect\r\nLocation: /permanent\r\nContent-Length: 0\r\nConnection: close\r\n\r\n"),
+                    ("POST /permanent", "HTTP/1.1 301 Redirect\r\nLocation: /temporary\r\nContent-Length: 0\r\nConnection: close\r\n\r\n"),
+                    ("GET /temporary", "HTTP/1.1 302 Redirect\r\nLocation: /see-other\r\nContent-Length: 0\r\nConnection: close\r\n\r\n"),
+                    ("GET /see-other", "HTTP/1.1 303 Redirect\r\nLocation: /end\r\nContent-Length: 0\r\nConnection: close\r\n\r\n"),
+                    ("GET /end", response),
+                ] {
+                    let (mut socket, _) = listener.accept().await.unwrap();
+                    let (headers, _) = read_test_request(&mut socket).await;
+                    assert!(headers.starts_with(&format!("{request_line} HTTP/1.1")));
+                    assert!(test_request_header(&headers, redirect_chain::HEADER).is_none());
+                    socket.write_all(reply.as_bytes()).await.unwrap();
+                }
+                let (mut mirror, _) = listener.accept().await.unwrap();
+                let (headers, _) = read_test_request(&mut mirror).await;
+                assert!(headers.starts_with("POST /mirror/telemetry HTTP/1.1"));
+                mirror
+                    .write_all(b"HTTP/1.1 200 OK\r\nContent-Length: 0\r\nConnection: close\r\n\r\n")
+                    .await
+                    .unwrap();
+                headers
+            });
+            let outcome = client.post("/telemetry", &json!({"basic": true})).await;
+            assert_eq!(outcome.is_ok(), final_status.is_some());
+            let headers = tokio::time::timeout(Duration::from_secs(3), server)
+                .await
+                .expect("mirror request did not arrive")
+                .unwrap();
+            let mut expected_chain = format!(
+                "(307 \"{base}/main/telemetry\"), (308 \"{base}/collect%3bdata;v=1?tag=a;b\"), \
+                 (301 \"{base}/permanent\"), (302 \"{base}/temporary\"), (303 \"{base}/see-other\")"
+            );
+            if final_status.is_some() {
+                expected_chain.push_str(&format!(", (200 \"{base}/end\")"));
+            }
+            assert_eq!(
+                test_request_header(&headers, redirect_chain::HEADER),
+                Some(expected_chain.as_str())
+            );
+            assert_eq!(
+                test_request_header(&headers, "x-vrcx-0-telemetry-mainhost-status"),
+                Some(if final_status.is_some() { "200" } else { "000" })
             );
         }
     }
