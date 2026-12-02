@@ -127,11 +127,37 @@ type RuntimeAuthSnapshot = {
     currentUserId?: string | null;
     currentUserEndpoint?: string;
 };
-type NotificationOperationScope = {
+export type NotificationOperationScope = {
     currentUserId: string;
     currentUserEndpoint: string;
     generation: number;
 };
+export type NotificationRowMutation = {
+    scope: NotificationOperationScope;
+    ids: string[];
+    kind: 'seen' | 'expired' | 'deleted';
+};
+const notificationRowMutationListeners = new Set<
+    (mutation: NotificationRowMutation) => void
+>();
+export function subscribeNotificationRowMutations(
+    listener: (mutation: NotificationRowMutation) => void
+) {
+    notificationRowMutationListeners.add(listener);
+    return () => {
+        notificationRowMutationListeners.delete(listener);
+    };
+}
+function publishNotificationRowMutation(
+    kind: NotificationRowMutation['kind'],
+    ids: string[],
+    scope = captureNotificationScope()
+) {
+    if (!scope || !isCurrentNotificationScope(scope) || !ids.length) return;
+    for (const listener of notificationRowMutationListeners)
+        listener({ kind, ids, scope });
+}
+
 export type MarkAllSeenProgress = {
     total: number;
     done: number;
@@ -168,6 +194,7 @@ type VrcNotificationStore = {
     loadForCurrentUser(): Promise<NotificationRow[]>;
     refreshForCurrentUser(): Promise<NotificationRow[]>;
     /**
+     * @deprecated 抽屉使用独立有界history；此兼容入口只补到store容量上限。
      * 往前读一页更早的通知，接到 `rows` 尾巴上。
      *
      * 返回**新增**的条数（0 表示到底了或这一页全是重复的）。游标取当前最旧
@@ -181,7 +208,8 @@ type VrcNotificationStore = {
     upsertNotification(notification: NotificationRow): void;
     patchNotification(id: string, fields: NotificationPatch): void;
     expireNotifications(ids: string | string[]): void;
-    markNotificationsSeen(ids: string | string[]): void;
+    markNotificationsSeen(ids: string | string[], publish?: boolean): void;
+    removeNotification(id: string, scope: NotificationOperationScope): void;
     markNotificationSeen(notification?: NotificationRow | null): Promise<void>;
     markAllSeen(): Promise<MarkAllSeenResult>;
     resetVrcNotificationState(): void;
@@ -305,7 +333,7 @@ function getCurrentAuth(): RuntimeAuthSnapshot {
     return useRuntimeStore.getState().auth;
 }
 
-function captureNotificationScope(): NotificationOperationScope | null {
+export function captureNotificationScope(): NotificationOperationScope | null {
     const auth = getCurrentAuth();
     const currentUserId = String(auth.currentUserId || '');
     if (!currentUserId) {
@@ -554,6 +582,11 @@ export const useVrcNotificationStore = create<VrcNotificationStore>(
             ) {
                 return 0;
             }
+            // 兼容入口不能因不可见的24h历史而无限扩容；抽屉已不消费此路径。
+            if (state.rows.length >= NOTIFICATION_ROWS_MAX_ENTRIES) {
+                set({ historyStatus: 'done' });
+                return 0;
+            }
             // 行已经是倒序的，尾巴就是最旧那条。首屏把全部未读都读进来了，
             // 所以「比它更早的未读」不存在，从这个点往前翻不会漏。
             const oldest = state.rows[state.rows.length - 1];
@@ -584,10 +617,17 @@ export const useVrcNotificationStore = create<VrcNotificationStore>(
                 }
                 const currentRows = get().rows;
                 const merged = mergeLoadedNotificationRows(page, currentRows);
-                const added = merged.length - currentRows.length;
+                const next = createNotificationState(
+                    merged,
+                    get().detail,
+                    notificationRowsCapacity(currentRows.length)
+                );
+                const added = next.rows.length - currentRows.length;
                 set({
-                    ...createNotificationState(merged),
+                    ...next,
                     historyStatus:
+                        added === 0 ||
+                        next.rows.length >= NOTIFICATION_ROWS_MAX_ENTRIES ||
                         page.length < NOTIFICATION_HISTORY_PAGE_SIZE
                             ? 'done'
                             : 'idle'
@@ -738,8 +778,27 @@ export const useVrcNotificationStore = create<VrcNotificationStore>(
             });
             notificationRowsRevision += 1;
             syncShellUnseenCount();
+            publishNotificationRowMutation('expired', [...idSet]);
         },
-        markNotificationsSeen(ids) {
+        removeNotification(id, scope) {
+            if (!isCurrentNotificationScope(scope)) return;
+            const ids = normalizeNotificationIds(id);
+            const idSet = new Set(ids);
+            set((state) => ({
+                ...createNotificationStateFromSortedRows(
+                    state.rows.filter((row) => !row.id || !idSet.has(row.id)),
+                    state.detail
+                ),
+                markAllSeenFailedIds: withoutFailedIds(
+                    state.markAllSeenFailedIds,
+                    idSet
+                )
+            }));
+            notificationRowsRevision += 1;
+            syncShellUnseenCount();
+            publishNotificationRowMutation('deleted', ids, scope);
+        },
+        markNotificationsSeen(ids, publish = true) {
             const idSet = new Set(normalizeNotificationIds(ids));
             if (!idSet.size) {
                 return;
@@ -766,8 +825,10 @@ export const useVrcNotificationStore = create<VrcNotificationStore>(
             });
             notificationRowsRevision += 1;
             syncShellUnseenCount();
+            if (publish) publishNotificationRowMutation('seen', [...idSet]);
         },
         async markNotificationSeen(notification?: NotificationRow | null) {
+            const scope = captureNotificationScope();
             const auth = getCurrentAuth();
             const item = notification
                 ? notificationMarkSeenBatchItem(notification)
@@ -780,13 +841,23 @@ export const useVrcNotificationStore = create<VrcNotificationStore>(
                 return;
             }
             pendingSeenIds.add(item.id);
-            get().markNotificationsSeen(item.id);
+            get().markNotificationsSeen(item.id, false);
             let failedCount = 0;
             let failureMessage = '';
             try {
                 const result = await commands.appNotificationMarkSeenBatch({
                     items: [item]
                 });
+                if (!scope || !isCurrentNotificationScope(scope)) return;
+                publishNotificationRowMutation(
+                    'seen',
+                    result.items.flatMap((entry) =>
+                        entry.state === 'succeeded' && entry.effect === 'seen'
+                            ? [entry.id]
+                            : []
+                    ),
+                    scope
+                );
                 failedCount = result.failed;
                 failureMessage = result.lastError || '';
                 for (const resultItem of result.items) {
@@ -918,12 +989,24 @@ export const useVrcNotificationStore = create<VrcNotificationStore>(
                     for (const id of ids) {
                         pendingSeenIds.add(id);
                     }
-                    get().markNotificationsSeen(ids);
+                    get().markNotificationsSeen(ids, false);
                     try {
                         const result =
                             await commands.appNotificationMarkSeenBatch({
                                 items
                             });
+                        if (!isCurrentNotificationScope(scope))
+                            return { failedCount };
+                        publishNotificationRowMutation(
+                            'seen',
+                            result.items.flatMap((entry) =>
+                                entry.state === 'succeeded' &&
+                                entry.effect === 'seen'
+                                    ? [entry.id]
+                                    : []
+                            ),
+                            scope
+                        );
                         failedCount += result.failed;
                         const failedSeenIds = new Set<string>();
                         for (const item of result.items) {

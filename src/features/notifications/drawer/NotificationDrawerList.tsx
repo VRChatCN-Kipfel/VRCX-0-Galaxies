@@ -21,12 +21,6 @@ import {
 } from '@/state/vrcNotificationStore';
 import { Spinner } from '@/ui/shadcn/spinner';
 
-import { NotificationGroupBranch } from '../components/NotificationGroupBranch';
-import { NotificationGroupSummary } from '../components/NotificationGroupSummary';
-import {
-    foldNotifications,
-    useExpandedNotificationGroups
-} from '../notificationGroups';
 import type { NotificationRowActionHandlers } from '../notificationRowActions';
 import {
     groupDrawerEntries,
@@ -37,10 +31,15 @@ import {
 import { NotificationDrawerRow } from './NotificationDrawerRow';
 import { NotificationSourceCapsule } from './NotificationSourceCapsule';
 import { useVrccNotificationHistory } from './useVrccNotificationHistory';
+import { useVrchatNotificationHistory } from './useVrchatNotificationHistory';
 import {
     VirtualVrccNotificationList,
     useVirtualVrccNotificationRows
 } from './VirtualVrccNotificationList';
+import {
+    VirtualVrchatNotificationList,
+    useVirtualVrchatNotificationRows
+} from './VirtualVrchatNotificationList';
 import { sectionVrccNotifications } from './vrccNotificationDates';
 import { VrccNotificationFilterCapsule } from './VrccNotificationFilterCapsule';
 import {
@@ -90,28 +89,6 @@ export function NotificationDrawerList({
     onNavigateToTable
 }: NotificationDrawerListProps) {
     const { t } = useTranslation();
-    const groups = useMemo(() => {
-        const entries: NotificationDrawerEntry[] = [];
-        for (const bucket of notificationBuckets(categories)) {
-            for (const notification of bucket.unseen) {
-                entries.push({ notification, isUnseen: true });
-            }
-            for (const notification of bucket.recent) {
-                entries.push({ notification, isUnseen: false });
-            }
-        }
-        return groupDrawerEntries(entries);
-    }, [categories]);
-    const { expanded, toggle } = useExpandedNotificationGroups();
-    const hasAny = NOTIFICATION_LIFECYCLE_ORDER.some(
-        (bucket: NotificationLifecycleBucket) => groups[bucket].length > 0
-    );
-    const historyStatus = useVrcNotificationStore(
-        (state) => state.historyStatus
-    );
-    const loadOlderForCurrentUser = useVrcNotificationStore(
-        (state) => state.loadOlderForCurrentUser
-    );
     const scrollRef = useRef<HTMLDivElement>(null);
     const sentinelRef = useRef<HTMLDivElement>(null);
     const [scrollbarGutter, setScrollbarGutter] = useState(0);
@@ -146,6 +123,56 @@ export function NotificationDrawerList({
     const rows = useVrcNotificationStore((state) => state.rows);
     const vrccUnseenCount = useVrcNotificationStore(
         (state) => state.vrccUnseenCount
+    );
+    const vrchatHistory = useVrchatNotificationHistory(
+        currentUserId,
+        source === 'vrchat',
+        rows
+    );
+    const groups = useMemo(() => {
+        const entries: NotificationDrawerEntry[] = currentUserId
+            ? [
+                  ...new Map(
+                      [...vrchatHistory.pendingRows, ...vrchatHistory.rows].map(
+                          (row) => [row.id, row]
+                      )
+                  ).values()
+              ]
+                  .filter((row) => !isVrccNotification(row))
+                  .map((notification) => ({
+                      notification,
+                      isUnseen: isUnseenNotification(notification)
+                  }))
+            : notificationBuckets(categories).flatMap((bucket) => [
+                  ...bucket.unseen.map((notification) => ({
+                      notification,
+                      isUnseen: true
+                  })),
+                  ...bucket.recent.map((notification) => ({
+                      notification,
+                      isUnseen: false
+                  }))
+              ]);
+        return groupDrawerEntries(entries);
+    }, [
+        categories,
+        currentUserId,
+        vrchatHistory.rows,
+        vrchatHistory.pendingRows
+    ]);
+    const hasAny = NOTIFICATION_LIFECYCLE_ORDER.some(
+        (bucket) => groups[bucket].length > 0
+    );
+    const historyStatus = currentUserId
+        ? vrchatHistory.status === 'ready'
+            ? vrchatHistory.done
+                ? 'done'
+                : 'idle'
+            : vrchatHistory.status
+        : 'done';
+    const virtualVrchat = useVirtualVrchatNotificationRows(
+        source === 'vrchat' ? groups : { action: [], activity: [], system: [] },
+        JSON.stringify([source, currentUserId])
     );
     // 有账号时只渲染独立历史窗口，不能把 store 全量数据合回有界页缓存。
     // 无账号时保留本地展示 fallback。
@@ -187,12 +214,14 @@ export function NotificationDrawerList({
         JSON.stringify([source, currentUserId, vrccFilter, vrccQuery])
     );
     const { viewportRef } = virtualVrcc;
+    const { viewportRef: vrchatViewportRef } = virtualVrchat;
     const mergedScrollRef = useCallback(
         (node: HTMLDivElement | null) => {
             scrollRef.current = node;
             viewportRef(node);
+            vrchatViewportRef(node);
         },
-        [viewportRef]
+        [viewportRef, vrchatViewportRef]
     );
     // 两个数字各算各的：总数里含站外提醒，VRChat 那一段要把它减掉。
     const sourceOptions = useMemo(
@@ -211,43 +240,54 @@ export function NotificationDrawerList({
         [t, unseenCount, vrccUnseenCount]
     );
 
-    /**
-     * 触底续页：哨兵进入「滚动容器 + 160px」时读下一页。
-     *
-     * 根节点是**这个**滚动容器而不是视口——抽屉本身不滚动，用视口当根时
-     * 哨兵永远「可见」，一打开抽屉就会把历史全读进来。
-     *
-     * jsdom 没有 `IntersectionObserver`，测试与降级环境直接跳过：翻页是增强，
-     * 不是能挡住通知中心的东西。
-     */
+    // IO initial callbacks can remain visible after folded/empty pages: cap
+    // automatic requests per deliberate scroll gesture, retain manual recovery.
+    const automaticVrchatPages = useRef(0);
+    useEffect(() => {
+        automaticVrchatPages.current = 0;
+        const root = scrollRef.current;
+        if (!root) return;
+        const resume = () => {
+            automaticVrchatPages.current = 0;
+        };
+        root.addEventListener('wheel', resume, { passive: true });
+        root.addEventListener('touchmove', resume, { passive: true });
+        root.addEventListener('keydown', resume);
+        return () => {
+            root.removeEventListener('wheel', resume);
+            root.removeEventListener('touchmove', resume);
+            root.removeEventListener('keydown', resume);
+        };
+    }, [source, currentUserId]);
+    const loadVrchatOlder = vrchatHistory.loadOlder;
+    const vrchatOldestId = vrchatHistory.rawOldestId;
     useEffect(() => {
         const sentinel = sentinelRef.current;
         const root = scrollRef.current;
         if (
             source !== 'vrchat' ||
-            !hasAny ||
+            !currentUserId ||
+            historyStatus !== 'idle' ||
             !sentinel ||
             !root ||
             typeof IntersectionObserver === 'undefined'
-        ) {
-            return undefined;
-        }
+        )
+            return;
         const observer = new IntersectionObserver(
             (entries) => {
-                if (!entries.some((entry) => entry.isIntersecting)) {
+                if (
+                    !entries.some((entry) => entry.isIntersecting) ||
+                    automaticVrchatPages.current >= 5
+                )
                     return;
-                }
-                if (historyStatus !== 'idle') {
-                    return;
-                }
-                // 失败不写状态：留在 `idle`，下次滚到这里再试一次。
-                void loadOlderForCurrentUser().catch(() => undefined);
+                automaticVrchatPages.current += 1;
+                void loadVrchatOlder();
             },
             { root, rootMargin: HISTORY_ROOT_MARGIN }
         );
         observer.observe(sentinel);
         return () => observer.disconnect();
-    }, [hasAny, historyStatus, loadOlderForCurrentUser, source]);
+    }, [currentUserId, historyStatus, loadVrchatOlder, source, vrchatOldestId]);
 
     const vrccSentinelRef = useRef<HTMLDivElement>(null);
     // An empty filter keeps the sentinel visible: bound automatic probing so
@@ -484,104 +524,77 @@ export function NotificationDrawerList({
                 ) : (
                     <>
                         {hasAny ? (
-                            NOTIFICATION_LIFECYCLE_ORDER.map(
-                                (bucket: NotificationLifecycleBucket) => {
-                                    const items = groups[bucket];
-                                    if (!items.length) {
-                                        return null;
-                                    }
-                                    return (
-                                        <div key={bucket} className="mb-2">
-                                            <div className="text-muted-foreground flex items-center gap-1.5 px-4 py-1.5 text-xs font-medium">
-                                                <span>
-                                                    {t(
-                                                        GROUP_LABEL_KEYS[bucket]
-                                                    )}
-                                                </span>
-                                                <span>({items.length})</span>
-                                            </div>
-                                            {foldNotifications(
-                                                items,
-                                                (entry) => entry.notification,
-                                                (entry) => entry.isUnseen
-                                            ).map((fold) => {
-                                                if (fold.kind === 'single') {
-                                                    return renderRow(
-                                                        bucket,
-                                                        fold.item
-                                                    );
-                                                }
-                                                const isExpanded = expanded.has(
-                                                    fold.runKey
-                                                );
-                                                return (
-                                                    <div
-                                                        key={`${bucket}:group:${fold.runKey}`}
-                                                        className={
-                                                            isExpanded
-                                                                ? 'border-border/50 border-b'
-                                                                : undefined
-                                                        }
-                                                    >
-                                                        <NotificationGroupSummary
-                                                            variant="drawer"
-                                                            rows={fold.items.map(
-                                                                (entry) =>
-                                                                    entry.notification
-                                                            )}
-                                                            unseen={fold.items.some(
-                                                                (entry) =>
-                                                                    entry.isUnseen
-                                                            )}
-                                                            expanded={
-                                                                isExpanded
-                                                            }
-                                                            onToggle={() =>
-                                                                toggle(
-                                                                    fold.runKey
-                                                                )
-                                                            }
-                                                        />
-                                                        {isExpanded ? (
-                                                            <NotificationGroupBranch
-                                                                variant="drawer"
-                                                                items={
-                                                                    fold.items
-                                                                }
-                                                                getKey={(
-                                                                    entry
-                                                                ) =>
-                                                                    String(
-                                                                        entry
-                                                                            .notification
-                                                                            .id
-                                                                    )
-                                                                }
-                                                                renderItem={(
-                                                                    entry
-                                                                ) =>
-                                                                    renderRow(
-                                                                        bucket,
-                                                                        entry,
-                                                                        true
-                                                                    )
-                                                                }
-                                                            />
-                                                        ) : null}
-                                                    </div>
-                                                );
-                                            })}
-                                        </div>
-                                    );
-                                }
-                            )
-                        ) : (
+                            <VirtualVrchatNotificationList
+                                virtual={virtualVrchat}
+                                renderRow={renderRow}
+                                renderHeader={(bucket, count) => (
+                                    <div className="text-muted-foreground flex items-center gap-1.5 px-4 py-1.5 text-xs font-medium">
+                                        <span>
+                                            {t(GROUP_LABEL_KEYS[bucket])}
+                                        </span>
+                                        <span>({count})</span>
+                                    </div>
+                                )}
+                            />
+                        ) : historyStatus !== 'loading' ? (
                             <div className="text-muted-foreground flex items-center justify-center p-8 text-sm">
                                 {t(
                                     'side_panel.notification_center.no_new_notifications'
                                 )}
                             </div>
-                        )}
+                        ) : null}
+                        {currentUserId &&
+                        (vrchatHistory.hasNewer ||
+                            vrchatHistory.hasNewLatest) ? (
+                            <div className="flex items-center justify-center gap-3 px-4 py-2 text-xs">
+                                {vrchatHistory.hasNewer ? (
+                                    <button
+                                        type="button"
+                                        disabled={historyStatus === 'loading'}
+                                        onClick={() =>
+                                            void vrchatHistory.loadNewer()
+                                        }
+                                    >
+                                        {t('table.pagination.previous')}
+                                    </button>
+                                ) : null}
+                                <button
+                                    type="button"
+                                    disabled={historyStatus === 'loading'}
+                                    onClick={() => {
+                                        virtualVrchat.scrollToStart();
+                                        automaticVrchatPages.current = 0;
+                                        void vrchatHistory.reloadLatest();
+                                    }}
+                                >
+                                    {t('view.friend_log.latest')}
+                                </button>
+                            </div>
+                        ) : null}
+                        {currentUserId && historyStatus === 'idle' ? (
+                            <button
+                                type="button"
+                                className="text-muted-foreground w-full p-3 text-xs"
+                                onClick={() => {
+                                    automaticVrchatPages.current = 0;
+                                    void loadVrchatOlder();
+                                }}
+                            >
+                                {t(
+                                    'side_panel.notification_center.loading_older'
+                                )}
+                            </button>
+                        ) : null}
+                        {historyStatus === 'error' ? (
+                            <button
+                                type="button"
+                                className="text-muted-foreground w-full p-3 text-xs"
+                                onClick={vrchatHistory.retry}
+                            >
+                                {t('view.friend_log.load_older_failed')} ·{' '}
+                                {t('common.actions.refresh')}
+                            </button>
+                        ) : null}
                         <div ref={sentinelRef} aria-hidden="true" />
                         {historyStatus === 'loading' ? (
                             <div className="text-muted-foreground flex items-center justify-center gap-2 px-4 py-3 text-xs">
