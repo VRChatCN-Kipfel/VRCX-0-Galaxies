@@ -141,10 +141,20 @@ export function NotificationDrawerList({
     );
     const pendingSection = useMemo(
         () =>
-            currentUserId && source === 'vrchat'
+            currentUserId &&
+            source === 'vrchat' &&
+            (pending.status !== 'ready' ||
+                pending.totalCount > 0 ||
+                pendingEntries.length > 0)
                 ? { rows: pendingEntries, totalCount: pending.totalCount }
                 : undefined,
-        [currentUserId, source, pendingEntries, pending.totalCount]
+        [
+            currentUserId,
+            source,
+            pendingEntries,
+            pending.totalCount,
+            pending.status
+        ]
     );
     const groups = useMemo(() => {
         const entries: NotificationDrawerEntry[] = currentUserId
@@ -638,7 +648,10 @@ export function NotificationDrawerList({
                                                     void pending.retry()
                                                 }
                                             >
-                                                {t('common.actions.refresh')}
+                                                {t(
+                                                    'view.friend_log.load_older_failed'
+                                                )}{' '}
+                                                · {t('common.actions.refresh')}
                                             </button>
                                         ) : pending.hasMore ? (
                                             <button
@@ -674,7 +687,10 @@ export function NotificationDrawerList({
                                     </div>
                                 )}
                             />
-                        ) : historyStatus !== 'loading' ? (
+                        ) : !currentUserId ||
+                          (vrchatHistory.status === 'ready' &&
+                              vrchatHistory.done &&
+                              pending.status === 'ready') ? (
                             <div className="text-muted-foreground flex items-center justify-center p-8 text-sm">
                                 {t(
                                     'side_panel.notification_center.no_new_notifications'

@@ -30,11 +30,31 @@ vi.mock('./useVrccNotificationHistory', () => ({
     useVrccNotificationHistory: () => history
 }));
 
+const pending = vi.hoisted(() => ({
+    rows: [] as NotificationRow[],
+    totalCount: 0,
+    status: 'ready',
+    hasMore: false,
+    hasNewer: false,
+    loadOlder: vi.fn(),
+    loadNewer: vi.fn(),
+    reloadLatest: vi.fn(),
+    retry: vi.fn()
+}));
+vi.mock('./usePendingNotifications', () => ({
+    usePendingNotifications: () => pending
+}));
+
 vi.mock('../useNotificationActorImage', () => ({
     useNotificationActorImage: () => ''
 }));
 
 afterEach(() => {
+    pending.rows = [];
+    pending.totalCount = 0;
+    pending.status = 'ready';
+    pending.hasMore = false;
+    pending.hasNewer = false;
     history.rows = [];
     history.status = 'ready';
     history.done = false;
@@ -494,6 +514,89 @@ function ownedDrawerProps() {
         onNavigateToTable: vi.fn()
     };
 }
+
+describe('logged-in VRChat empty state', () => {
+    const emptyKey = 'side_panel.notification_center.no_new_notifications';
+
+    it('shows no new notifications only after both empty queries are ready and history is exhausted', () => {
+        history.done = true;
+        const props = ownedDrawerProps();
+        const { rerender } = render(<NotificationDrawerList {...props} />);
+        expect(screen.getByText(emptyKey)).toBeTruthy();
+        expect(document.querySelector('[data-pending-total]')).toBeNull();
+        expect(document.querySelector('[data-pending-controls]')).toBeNull();
+        expect(document.querySelector('[data-virtual-vrchat-list]')).toBeNull();
+        for (const status of ['loading', 'error']) {
+            pending.status = status;
+            rerender(<NotificationDrawerList {...props} />);
+            expect(screen.queryByText(emptyKey)).toBeNull();
+            pending.status = 'ready';
+            history.status = status;
+            rerender(<NotificationDrawerList {...props} />);
+            expect(screen.queryByText(emptyKey)).toBeNull();
+            history.status = 'ready';
+        }
+        history.done = false;
+        rerender(<NotificationDrawerList {...props} />);
+        expect(screen.queryByText(emptyKey)).toBeNull();
+    });
+
+    it.each(['loading', 'error'])(
+        'retains pending %s recovery without claiming an empty drawer',
+        (status) => {
+            history.done = true;
+            pending.status = status;
+            render(<NotificationDrawerList {...ownedDrawerProps()} />);
+            expect(screen.queryByText(emptyKey)).toBeNull();
+            expect(
+                document.querySelector('[data-pending-controls]')
+            ).toBeTruthy();
+            expect(
+                screen.queryByText(
+                    'side_panel.notification_center.no_more_history'
+                )
+            ).toBeNull();
+            if (status === 'loading') {
+                expect(screen.getByRole('status').textContent).toBe(
+                    'side_panel.notification_center.loading_older'
+                );
+            } else {
+                const retry = screen.getByRole('button', {
+                    name: /view.friend_log.load_older_failed.*common.actions.refresh/
+                });
+                fireEvent.click(retry);
+                expect(pending.retry).toHaveBeenCalledTimes(1);
+                expect(history.retry).not.toHaveBeenCalled();
+            }
+        }
+    );
+
+    it('omits the ready zero pending section while rendering history rows', () => {
+        history.rows = [activity('history_only', 3, 'message', '')];
+        history.done = true;
+        render(<NotificationDrawerList {...ownedDrawerProps()} />);
+        expect(screen.getByText('reply history_only')).toBeTruthy();
+        expect(document.querySelector('[data-pending-total]')).toBeNull();
+        expect(document.querySelector('[data-pending-controls]')).toBeNull();
+        expect(screen.queryByText(emptyKey)).toBeNull();
+    });
+
+    it.each([
+        { totalCount: 1, rows: [] },
+        { totalCount: 0, rows: [activity('pending_visible', 3, 'message', '')] }
+    ])(
+        'retains pending when count or visible rows are nonzero: %j',
+        (state) => {
+            Object.assign(pending, state);
+            history.done = true;
+            render(<NotificationDrawerList {...ownedDrawerProps()} />);
+            expect(document.querySelector('[data-pending-total]')).toBeTruthy();
+            expect(screen.queryByText(emptyKey)).toBeNull();
+            if (state.rows.length)
+                expect(screen.getByText('reply pending_visible')).toBeTruthy();
+        }
+    );
+});
 
 it('bounds sparse-filter observer initial callbacks across raw history window changes', () => {
     let callback!: IntersectionObserverCallback;
