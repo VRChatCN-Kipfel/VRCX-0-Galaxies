@@ -766,6 +766,183 @@ fn vrcc_details_merge_preserves_poll_url_but_accepts_later_updates() -> Result<(
 }
 
 #[test]
+fn notification_add_v2_details_sql_guards_merge_by_incoming_identity_and_json_shape(
+) -> Result<(), Error> {
+    let (_dir, db) = test_db("v2-details-sql-guards")?;
+    for (id, old_type, new_type, stored, incoming, expected) in [
+        (
+            "vrcc_object",
+            "invite",
+            "vrcc.notice",
+            r#"{"keep":1,"drop":2,"nested":{"old":3}}"#,
+            json!({"drop":null,"nested":{"new":4}}),
+            json!({"keep":1,"nested":{"old":3,"new":4}}),
+        ),
+        (
+            "vrcc_type_change",
+            "vrcc.notice",
+            "invite",
+            r#"{"keep":1}"#,
+            json!({"new":2}),
+            json!({"new":2}),
+        ),
+        (
+            "ordinary_id",
+            "vrcc.notice",
+            "vrcc.notice",
+            r#"{"keep":1}"#,
+            json!({"new":2}),
+            json!({"new":2}),
+        ),
+        (
+            "vrcc_invalid",
+            "vrcc.notice",
+            "vrcc.notice",
+            "not json",
+            json!({"new":2}),
+            json!({"new":2}),
+        ),
+        (
+            "vrcc_array_old",
+            "vrcc.notice",
+            "vrcc.notice",
+            "[1,2]",
+            json!({"new":2}),
+            json!({"new":2}),
+        ),
+        (
+            "vrcc_array_new",
+            "vrcc.notice",
+            "vrcc.notice",
+            r#"{"keep":1}"#,
+            json!([3, 4]),
+            json!([3, 4]),
+        ),
+        (
+            "vrcc_scalar_new",
+            "vrcc.notice",
+            "vrcc.notice",
+            r#"{"keep":1}"#,
+            json!("text"),
+            json!("text"),
+        ),
+        (
+            "vrcc_null_old",
+            "vrcc.notice",
+            "vrcc.notice",
+            "null",
+            json!({"new":2}),
+            json!({"new":2}),
+        ),
+    ] {
+        notification_add_v2(
+            &db,
+            "usr_self".into(),
+            json!({"id":id, "type":old_type, "details":{}}),
+        )?;
+        // 直接模拟旧数据库中保存的非对象/损坏 JSON，验证 json_valid 短路保护。
+        db.execute_non_query(
+            "UPDATE usrself_notifications_v2 SET details = @details WHERE id = @id",
+            &ParamsBuilder::new()
+                .set("id", id)
+                .set("details", stored)
+                .build(),
+        )?;
+        notification_add_v2(
+            &db,
+            "usr_self".into(),
+            json!({"id":id, "type":new_type, "details":incoming}),
+        )?;
+        let rows = rows_by_id(
+            &db,
+            "SELECT details FROM usrself_notifications_v2 WHERE id = @id",
+            id,
+        )?;
+        assert_eq!(
+            serde_json::from_str::<Value>(rows[0][0].as_str().unwrap())?,
+            expected,
+            "{id}"
+        );
+    }
+    Ok(())
+}
+
+#[test]
+fn notification_add_v2_conflict_updates_every_non_key_column_and_preserves_row_identity(
+) -> Result<(), Error> {
+    let (_dir, db) = test_db("v2-conflict-all-columns")?;
+    notification_add_v2(
+        &db,
+        "usr_self".into(),
+        json!({
+            "id":"vrcc_all", "createdAt":"2026-04-04T00:00:00Z",
+            "updatedAt":"old", "expiresAt":"old", "type":"vrcc.notice",
+            "link":"old", "linkText":"old", "message":"old", "title":"old",
+            "imageUrl":"old", "seen":true, "senderUserId":"old", "senderUsername":"old",
+            "data":{"old":1}, "responses":["old"], "details":{"keep":1,"change":"old"}
+        }),
+    )?;
+    let rowid = rows_by_id(
+        &db,
+        "SELECT rowid FROM usrself_notifications_v2 WHERE id = @id",
+        "vrcc_all",
+    )?[0][0]
+        .clone();
+    notification_add_v2(
+        &db,
+        "usr_self".into(),
+        json!({
+            "id":"vrcc_all", "createdAt":"2026-04-04T00:00:00.9999Z",
+            "updatedAt":"new-updated", "expiresAt":"new-expires", "type":"vrcc.note",
+            "link":"new-link", "linkText":"new-link-text", "message":"new-message", "title":"new-title",
+            "imageUrl":"new-image", "seen":false, "senderUserId":"new-sender", "senderUsername":"new-name",
+            "data":{"new":2}, "responses":["new"], "details":{"change":"new"}
+        }),
+    )?;
+    let rows = rows_by_id(
+        &db,
+        concat!(
+            "SELECT rowid, id, created_at, updated_at, expires_at, type, link, link_text, ",
+            "message, title, image_url, seen, sender_user_id, sender_username, data, responses, ",
+            "details, created_at_ms FROM usrself_notifications_v2 WHERE id = @id"
+        ),
+        "vrcc_all",
+    )?;
+    assert_eq!(rows.len(), 1);
+    assert_eq!(
+        rows[0][..14],
+        [
+            rowid,
+            json!("vrcc_all"),
+            json!("2026-04-04T00:00:00.9999Z"),
+            json!("new-updated"),
+            json!("new-expires"),
+            json!("vrcc.note"),
+            json!("new-link"),
+            json!("new-link-text"),
+            json!("new-message"),
+            json!("new-title"),
+            json!("new-image"),
+            json!(1),
+            json!("new-sender"),
+            json!("new-name"),
+        ]
+    );
+    for (column, expected) in [
+        (14, json!({"new":2})),
+        (15, json!(["new"])),
+        (16, json!({"keep":1,"change":"new"})),
+    ] {
+        assert_eq!(
+            serde_json::from_str::<Value>(rows[0][column].as_str().unwrap())?,
+            expected
+        );
+    }
+    assert_eq!(rows[0][17], json!(1_775_260_800_999_i64));
+    Ok(())
+}
+
+#[test]
 fn read_cursor_excludes_notes_and_invalid_suffixes() -> Result<(), Error> {
     let (_dir, db) = test_db("read-cursor-id-spaces")?;
     for id in [
