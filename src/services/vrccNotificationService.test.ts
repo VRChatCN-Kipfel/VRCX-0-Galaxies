@@ -19,6 +19,11 @@ vi.mock('@/state/runtimeStore', () => ({
     }
 }));
 vi.mock('@/state/vrcNotificationStore', () => ({
+    captureNotificationScope: () => ({
+        currentUserId: mocks.owner,
+        currentUserEndpoint: '',
+        generation: 0
+    }),
     useVrcNotificationStore: {
         getState: () => ({ loadForCurrentUser: mocks.load })
     }

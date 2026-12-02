@@ -2,9 +2,13 @@
 
 import { commands } from '@/platform/tauri/bindings';
 import { tauriClient } from '@/platform/tauri/client';
+import { reconcileVrccNotificationHistory } from '@/services/notificationHistoryReconcileService';
 import { openVrccTab, type VrccTabTarget } from '@/shared/utils/vrccNavigation';
 import { useRuntimeStore } from '@/state/runtimeStore';
-import { useVrcNotificationStore } from '@/state/vrcNotificationStore';
+import {
+    captureNotificationScope,
+    useVrcNotificationStore
+} from '@/state/vrcNotificationStore';
 
 /**
  * 后端把提醒写进通知中心后发出的信号。
@@ -110,8 +114,10 @@ export async function markVrccRecentRead(): Promise<void> {
     if (!owner) return;
     const pending = remoteReadTasks.get(owner);
     if (pending) return pending;
+    const scope = captureNotificationScope();
     const task = (async () => {
         await commands.appVrccRecentNotifications(true);
+        if (scope) reconcileVrccNotificationHistory(scope);
         if (currentOwner() !== owner) return;
         await commands.appVrccUnread(true);
         if (currentOwner() === owner)

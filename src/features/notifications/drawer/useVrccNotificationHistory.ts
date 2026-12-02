@@ -5,10 +5,16 @@ import {
     type NotificationCursor,
     type NotificationRow
 } from '@/repositories/notificationPersistenceRepository';
+import { subscribeNotificationHistoryReconcile } from '@/services/notificationHistoryReconcileService';
+import { useRuntimeStore } from '@/state/runtimeStore';
+import { captureNotificationScope } from '@/state/vrcNotificationStore';
+
+import { useNotificationHistoryOverlay } from './useNotificationHistoryOverlay';
 
 export const VRCC_HISTORY_PAGE_SIZE = 50;
 export const VRCC_HISTORY_MAX_PAGES = 5;
-type Page = { rows: NotificationRow[]; done: boolean };
+type PageQuery = Parameters<typeof queryVrccNotifications>[0];
+type Page = { rows: NotificationRow[]; done: boolean; request: PageQuery };
 type History = {
     owner: string;
     query: string;
@@ -45,17 +51,20 @@ export function useVrccNotificationHistory(
     queryRows: typeof queryVrccNotifications = queryVrccNotifications
 ) {
     const [history, setHistory] = useState<History | null>(null);
+    const endpoint = useRuntimeStore((value) => value.auth.currentUserEndpoint);
     const state = useRef<History | null>(null);
-    const active = useRef({ userId, enabled, query, epoch: 0 });
+    const active = useRef({ userId, enabled, query, endpoint, epoch: 0 });
     if (
         active.current.userId !== userId ||
         active.current.enabled !== enabled ||
-        active.current.query !== query
+        active.current.query !== query ||
+        active.current.endpoint !== endpoint
     )
         active.current = {
             userId,
             enabled,
             query,
+            endpoint,
             epoch: active.current.epoch + 1
         };
     const epoch = active.current.epoch;
@@ -156,16 +165,18 @@ export function useVrccNotificationHistory(
                 active.current.enabled;
             try {
                 let rows: NotificationRow[];
+                let request: PageQuery;
                 let hasNewer = value?.hasNewer ?? false;
                 if (operation === 'newer') {
                     const anchor = rowCursor(value!.pages[0].rows[0]);
                     if (!anchor) throw new Error('Invalid history anchor');
-                    rows = await queryRows({
+                    request = {
                         userId,
                         ...(query ? { search: query } : {}),
                         after: anchor,
                         limit: VRCC_HISTORY_PAGE_SIZE
-                    });
+                    };
+                    rows = await queryRows(request);
                     if (!valid()) return;
                     if (rows.length && sameCursor(rowCursor(rows[0]), anchor))
                         throw new Error('History cursor did not advance');
@@ -178,12 +189,13 @@ export function useVrccNotificationHistory(
                             : undefined;
                     if (operation === 'older' && !before)
                         throw new Error('Invalid history cursor');
-                    rows = await queryRows({
+                    request = {
                         userId,
                         ...(query ? { search: query } : {}),
                         before,
                         limit: VRCC_HISTORY_PAGE_SIZE
-                    });
+                    };
+                    rows = await queryRows(request);
                     if (!valid()) return;
                     if (
                         operation === 'older' &&
@@ -196,6 +208,7 @@ export function useVrccNotificationHistory(
                 if (rows.length > VRCC_HISTORY_PAGE_SIZE)
                     throw new Error('History query exceeded page size');
                 const page = {
+                    request,
                     rows,
                     done: rows.length < VRCC_HISTORY_PAGE_SIZE
                 };
@@ -219,10 +232,10 @@ export function useVrccNotificationHistory(
                 } else {
                     // 新页在窗口上方，不代表数据库历史的末尾。
                     pages = rows.length
-                        ? [{ rows, done: false }, ...value!.pages].slice(
-                              0,
-                              VRCC_HISTORY_MAX_PAGES
-                          )
+                        ? [
+                              { rows, request, done: false },
+                              ...value!.pages
+                          ].slice(0, VRCC_HISTORY_MAX_PAGES)
                         : value!.pages;
                 }
                 publish({
@@ -249,6 +262,75 @@ export function useVrccNotificationHistory(
         },
         [enabled, userId, query, epoch, publish, checkLatest, queryRows]
     );
+    const reconciliation = useRef(0);
+    useEffect(
+        () =>
+            subscribeNotificationHistoryReconcile((event) => {
+                const snapshot = state.current;
+                const scope = captureNotificationScope();
+                if (
+                    !enabled ||
+                    queryRows !== queryVrccNotifications ||
+                    !scope ||
+                    event.scope.currentUserId !== userId ||
+                    event.scope.currentUserEndpoint !==
+                        String(endpoint ?? '') ||
+                    event.scope.generation !== scope.generation ||
+                    !snapshot?.pages.length
+                )
+                    return;
+                const ticket = ++reconciliation.current;
+                const currentGeneration = generation.current;
+                const currentEpoch = active.current.epoch;
+                void Promise.all(
+                    snapshot.pages.map((page) => queryRows(page.request))
+                ).then(
+                    (responses) => {
+                        const currentScope = captureNotificationScope();
+                        if (
+                            ticket !== reconciliation.current ||
+                            currentGeneration !== generation.current ||
+                            currentEpoch !== active.current.epoch ||
+                            !active.current.enabled ||
+                            currentScope?.generation !==
+                                event.scope.generation ||
+                            currentScope.currentUserId !==
+                                event.scope.currentUserId ||
+                            currentScope.currentUserEndpoint !==
+                                event.scope.currentUserEndpoint
+                        )
+                            return;
+                        const persisted = new Map(
+                            responses.flat().map((row) => [row.id, row])
+                        );
+                        const value = state.current;
+                        if (!value) return;
+                        publish({
+                            ...value,
+                            pages: value.pages.map((page) => ({
+                                ...page,
+                                rows: page.rows.map((row) => {
+                                    const updated = persisted.get(row.id);
+                                    return updated
+                                        ? {
+                                              ...row,
+                                              seen: updated.seen,
+                                              expired: updated.expired,
+                                              expiresAt: updated.expiresAt
+                                          }
+                                        : row;
+                                })
+                            }))
+                        });
+                    },
+                    () => {
+                        /* Preserve browsed rows when the bounded reconcile read fails. */
+                    }
+                );
+            }),
+        [enabled, endpoint, userId, queryRows, publish]
+    );
+
     const reloadLatest = useCallback(() => run('latest'), [run]);
     const loadOlder = useCallback(() => run('older'), [run]);
     const loadNewer = useCallback(() => run('newer'), [run]);
@@ -291,8 +373,16 @@ export function useVrccNotificationHistory(
                 : [],
         [visiblePages]
     );
+    const overlay = useNotificationHistoryOverlay(
+        userId,
+        enabled,
+        visibleRows,
+        revision,
+        query
+    );
     return {
-        rows: visibleRows,
+        ...overlay,
+        rawOldestId: visibleRows.at(-1)?.id,
         status: visible?.status ?? 'loading',
         done: visible?.pages.at(-1)?.done ?? false,
         hasNewer: visible?.hasNewer ?? false,
