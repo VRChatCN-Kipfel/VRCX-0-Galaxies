@@ -621,6 +621,62 @@ describe('vrcNotificationStore', () => {
         });
     });
 
+    describe.each([
+        'vrcc.notice',
+        'vrcc.note.link',
+        'vrcc.note.mutual',
+        'vrcc.note.gift',
+        'vrcc.note.invite',
+        'vrcc.note.yq',
+        'vrcc.note.map',
+        'vrcc.note.about',
+        'vrcc.future.source'
+    ])('%s local read routing', (type) => {
+        it.each(['single', 'all'])(
+            'marks read through the %s path without remote routing',
+            async (path) => {
+                const notification = {
+                    id: 'notif_vrcc_local',
+                    type,
+                    version: 2,
+                    seen: false,
+                    created_at: '2020-01-01T00:00:00.000Z'
+                };
+                useVrcNotificationStore
+                    .getState()
+                    .upsertNotification(notification);
+
+                if (path === 'single') {
+                    await useVrcNotificationStore
+                        .getState()
+                        .markNotificationSeen(notification);
+                } else {
+                    await useVrcNotificationStore.getState().markAllSeen();
+                }
+
+                expect(commandMocks.markSeenBatch).toHaveBeenCalledTimes(1);
+                expect(commandMocks.markSeenBatch).toHaveBeenCalledWith({
+                    items: [
+                        { id: notification.id, version: 2, location: 'local' }
+                    ]
+                });
+                expect(
+                    useVrcNotificationStore.getState().rows[0]
+                ).toMatchObject({
+                    id: notification.id,
+                    seen: true
+                });
+                expect(useVrcNotificationStore.getState().unseenCount).toBe(0);
+                expect(
+                    notificationActionMocks.sendNotificationButtonResponse
+                ).not.toHaveBeenCalled();
+                expect(
+                    notificationActionMocks.expireNotificationLocally
+                ).not.toHaveBeenCalled();
+            }
+        );
+    });
+
     it('marks system v2 notifications read after mark-all-seen', async () => {
         const systemNotification = {
             id: 'notif_system',

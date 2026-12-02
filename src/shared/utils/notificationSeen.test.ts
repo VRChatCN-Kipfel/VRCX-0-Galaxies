@@ -90,6 +90,24 @@ describe('shouldMarkSeenRemotely', () => {
         expect(shouldMarkSeenRemotely({ type: 'inviteResponse' })).toBe(true);
     });
 
+    it.each([
+        'vrcc.notice',
+        'vrcc.note.link',
+        'vrcc.note.mutual',
+        'vrcc.note.gift',
+        'vrcc.note.invite',
+        'vrcc.note.yq',
+        'vrcc.note.map',
+        'vrcc.note.about',
+        'vrcc.future.source'
+    ])('keeps %s read state local-only', (type) => {
+        expect(shouldMarkSeenRemotely({ type })).toBe(false);
+    });
+
+    it('preserves the existing unknown-system rule for a non-VRCC lookalike', () => {
+        expect(shouldMarkSeenRemotely({ type: 'vrccX.notice' })).toBe(false);
+    });
+
     it('keeps system notifications local-only, since the server has no seen-state to sync for them', () => {
         expect(shouldMarkSeenRemotely({ type: 'votekick' })).toBe(false);
         expect(shouldMarkSeenRemotely(undefined)).toBe(false);
