@@ -177,6 +177,7 @@ export type MarkAllSeenResult = {
  */
 export type NotificationHistoryStatus = 'idle' | 'loading' | 'done';
 export type NotificationCenterSource = 'vrchat' | 'vrcc';
+export type NotificationMarkAllSource = NotificationCenterSource | 'all';
 type VrcNotificationStore = {
     rows: NotificationRow[];
     categories: NotificationCategories;
@@ -211,7 +212,7 @@ type VrcNotificationStore = {
     markNotificationsSeen(ids: string | string[], publish?: boolean): void;
     removeNotification(id: string, scope: NotificationOperationScope): void;
     markNotificationSeen(notification?: NotificationRow | null): Promise<void>;
-    markAllSeen(): Promise<MarkAllSeenResult>;
+    markAllSeen(source?: NotificationMarkAllSource): Promise<MarkAllSeenResult>;
     resetVrcNotificationState(): void;
 };
 
@@ -467,6 +468,24 @@ export function selectCanMarkAllSeen(
         state.markAllSeenProgress === null &&
         (state.unseenCount > 0 || state.pendingInviteCount > 0)
     );
+}
+
+export function selectCanMarkAllSeenForSource(
+    state: Pick<
+        VrcNotificationStore,
+        | 'unseenCount'
+        | 'vrccUnseenCount'
+        | 'pendingInviteCount'
+        | 'markAllSeenProgress'
+    >,
+    source: NotificationMarkAllSource = 'all'
+): boolean {
+    if (source === 'all') return selectCanMarkAllSeen(state);
+    if (state.markAllSeenProgress !== null) return false;
+    return source === 'vrcc'
+        ? state.vrccUnseenCount > 0
+        : state.unseenCount > state.vrccUnseenCount ||
+              state.pendingInviteCount > 0;
 }
 
 export function selectMarkAllSeenRowState(
@@ -889,10 +908,18 @@ export const useVrcNotificationStore = create<VrcNotificationStore>(
                 );
             }
         },
-        async markAllSeen() {
+        async markAllSeen(source = 'all') {
             const scope = captureNotificationScope();
-            const unseenRows = getUnseenRows(get().rows);
-            const pendingInvites = get().rows.filter(isPendingInvite);
+            const rows =
+                source === 'all'
+                    ? get().rows
+                    : get().rows.filter((row) =>
+                          source === 'vrcc'
+                              ? isVrccNotification(row)
+                              : !isVrccNotification(row)
+                      );
+            const unseenRows = getUnseenRows(rows);
+            const pendingInvites = rows.filter(isPendingInvite);
             if (
                 !scope ||
                 get().markAllSeenProgress ||

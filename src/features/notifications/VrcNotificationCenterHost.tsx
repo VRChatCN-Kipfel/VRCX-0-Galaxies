@@ -16,6 +16,7 @@ import { userFacingErrorMessage } from '@/lib/errorDisplay';
 import { preserveAppTitleBarOnOpenChange } from '@/lib/overlayTitlebar';
 import { cn } from '@/lib/utils';
 import { openWorldDialog } from '@/services/dialogService';
+import { markAllNotificationsSeenWithFeedback } from '@/services/notificationMarkAllSeenService';
 import { toast } from '@/services/toastService';
 import {
     markVrccRecentRead,
@@ -23,7 +24,7 @@ import {
 } from '@/services/vrccNotificationService';
 import { useShellStore } from '@/state/shellStore';
 import {
-    selectCanMarkAllSeen,
+    selectCanMarkAllSeenForSource,
     useVrcNotificationStore
 } from '@/state/vrcNotificationStore';
 import { Badge } from '@/ui/shadcn/badge';
@@ -84,7 +85,9 @@ export function VrcNotificationCenterHost() {
     }
     const categories = useVrcNotificationStore((state) => state.categories);
     const unseenCount = useVrcNotificationStore((state) => state.unseenCount);
-    const canMarkAllSeen = useVrcNotificationStore(selectCanMarkAllSeen);
+    const canMarkAllSeen = useVrcNotificationStore((state) =>
+        selectCanMarkAllSeenForSource(state, state.centerSource)
+    );
     const markAllSeenDone = useVrcNotificationStore(
         (state) => state.markAllSeenProgress?.done ?? null
     );
@@ -93,8 +96,8 @@ export function VrcNotificationCenterHost() {
     );
     const isMarkingAllSeen = markAllSeenDone !== null;
     const markAllSeenLabel = isMarkingAllSeen
-        ? t('side_panel.notification_center.marking_all_read')
-        : t('side_panel.notification_center.mark_all_read');
+        ? t('side_panel.notification_center.marking_current_source_read')
+        : t('side_panel.notification_center.mark_current_source_read');
     const loadStatus = useVrcNotificationStore((state) => state.loadStatus);
     const detail = useVrcNotificationStore((state) => state.detail);
     const setCenterOpen = useVrcNotificationStore(
@@ -113,7 +116,6 @@ export function VrcNotificationCenterHost() {
         deleteNotification,
         hideNotification,
         ignoreNotificationLocally,
-        markAllSeen,
         markSeen,
         pendingNotificationKeys,
         sendBoopReply,
@@ -131,7 +133,12 @@ export function VrcNotificationCenterHost() {
     });
 
     function markAllRead() {
-        void markAllSeen();
+        void markAllNotificationsSeenWithFeedback(
+            t(
+                'host.vrc_notification_center.toast.failed_to_mark_notifications_as_seen'
+            ),
+            centerSource
+        );
     }
 
     /**

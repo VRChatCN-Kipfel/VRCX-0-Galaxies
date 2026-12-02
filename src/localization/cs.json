@@ -1346,6 +1346,8 @@
             "title": "Centrum oznámení",
             "view_more": "Zobrazit více",
             "mark_all_read": "Označit vše jako přečtené",
+            "mark_current_source_read": "Označit aktuální zdroj jako přečtený místně",
+            "marking_current_source_read": "Označování aktuálního zdroje…",
             "vrcc_remote_read": "Synchronizovat upozornění jako přečtená",
             "vrcc_remote_read_hint": "Synchronizuje pouze nedávná upozornění, ne historii oznámení",
             "marking_all_read": "Označování jako přečtené…",

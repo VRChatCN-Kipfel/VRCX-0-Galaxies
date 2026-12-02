@@ -61,6 +61,7 @@ import {
     subscribeNotificationRowMutations,
     captureNotificationScope,
     selectCanMarkAllSeen,
+    selectCanMarkAllSeenForSource,
     selectMarkAllSeenRowState,
     useVrcNotificationStore
 } from './vrcNotificationStore';
@@ -190,6 +191,119 @@ describe('vrcNotificationStore', () => {
         } finally {
             refresh.mockRestore();
         }
+    });
+
+    it.each(['vrcc', 'vrchat', 'all', undefined] as const)(
+        'isolates mark-all targets for source %s and keeps the default all',
+        async (source) => {
+            const store = useVrcNotificationStore.getState();
+            const rows: NotificationRow[] = [
+                { id: 'chat', type: 'friendRequest', version: 1, seen: false },
+                { id: 'notice', type: 'vrcc.notice', version: 2, seen: false },
+                { id: 'note', type: 'vrcc.note.gift', version: 2, seen: false },
+                {
+                    id: 'future',
+                    type: 'vrcc.future.kind',
+                    version: 2,
+                    seen: false
+                },
+                { id: 'invite', type: 'invite', version: 2, seen: true }
+            ];
+            rows.forEach((row) => store.upsertNotification(row));
+            notificationRepositoryMock.queryNotifications.mockImplementation(
+                async () => useVrcNotificationStore.getState().rows
+            );
+            const listener = vi.fn();
+            const unsubscribe = subscribeNotificationRowMutations(listener);
+            try {
+                await store.markAllSeen(source);
+                const includesChat = source !== 'vrcc';
+                const includesVrcc = source !== 'vrchat';
+                const expectedIds = [
+                    ...(includesChat ? ['chat'] : []),
+                    ...(includesVrcc ? ['notice', 'note', 'future'] : [])
+                ];
+                const items = commandMocks.markSeenBatch.mock.calls[0][0].items;
+                expect(
+                    items.map((item: { id: string }) => item.id).sort()
+                ).toEqual(expectedIds.sort());
+                for (const item of items) {
+                    expect(item.location).toBe(
+                        item.id === 'chat' ? 'remote' : 'local'
+                    );
+                }
+                expect(
+                    notificationActionMocks.expireNotificationLocally
+                ).toHaveBeenCalledTimes(includesChat ? 1 : 0);
+                expect(
+                    notificationActionMocks.sendNotificationButtonResponse
+                ).not.toHaveBeenCalled();
+                expect(listener).toHaveBeenCalledWith(
+                    expect.objectContaining({
+                        kind: 'seen',
+                        ids: expect.arrayContaining(expectedIds)
+                    })
+                );
+                const state = useVrcNotificationStore.getState();
+                expect(state.rows.find((row) => row.id === 'chat')?.seen).toBe(
+                    includesChat
+                );
+                expect(state.rows.find((row) => row.id === 'note')?.seen).toBe(
+                    includesVrcc
+                );
+            } finally {
+                unsubscribe();
+            }
+        }
+    );
+
+    it('enables mark-all only for work in the selected source and keeps global locking', () => {
+        const state = {
+            unseenCount: 2,
+            vrccUnseenCount: 2,
+            pendingInviteCount: 0,
+            markAllSeenProgress: null
+        };
+        expect(selectCanMarkAllSeenForSource(state, 'vrcc')).toBe(true);
+        expect(selectCanMarkAllSeenForSource(state, 'vrchat')).toBe(false);
+        expect(selectCanMarkAllSeenForSource(state)).toBe(true);
+        expect(selectCanMarkAllSeen(state)).toBe(true);
+        expect(
+            selectCanMarkAllSeenForSource(
+                {
+                    ...state,
+                    unseenCount: 0,
+                    vrccUnseenCount: 0,
+                    pendingInviteCount: 1
+                },
+                'vrchat'
+            )
+        ).toBe(true);
+        expect(
+            selectCanMarkAllSeenForSource(
+                {
+                    ...state,
+                    unseenCount: 0,
+                    vrccUnseenCount: 0,
+                    pendingInviteCount: 1
+                },
+                'vrcc'
+            )
+        ).toBe(false);
+        expect(
+            selectCanMarkAllSeenForSource(
+                {
+                    ...state,
+                    markAllSeenProgress: {
+                        total: 1,
+                        done: 0,
+                        activeId: '',
+                        queuedIds: []
+                    }
+                },
+                'vrcc'
+            )
+        ).toBe(false);
     });
 
     async function loadRowsAtCap() {

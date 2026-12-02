@@ -1332,6 +1332,8 @@
             "title": "Benachrichtigungszentrale",
             "view_more": "Mehr anzeigen",
             "mark_all_read": "Alle als gelesen markieren",
+            "mark_current_source_read": "Aktuelle Quelle lokal als gelesen markieren",
+            "marking_current_source_read": "Aktuelle Quelle wird markiert…",
             "vrcc_remote_read": "Hinweise als gelesen synchronisieren",
             "vrcc_remote_read_hint": "Synchronisiert nur aktuelle Hinweise, nicht den Benachrichtigungsverlauf",
             "marking_all_read": "Wird als gelesen markiert…",

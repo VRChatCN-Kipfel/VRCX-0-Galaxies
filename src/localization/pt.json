@@ -1332,6 +1332,8 @@
             "title": "Central de Notificações",
             "view_more": "Ver Mais",
             "mark_all_read": "Marcar tudo como lido",
+            "mark_current_source_read": "Marcar origem atual como lida localmente",
+            "marking_current_source_read": "Marcando origem atual…",
             "vrcc_remote_read": "Sincronizar alertas como lidos",
             "vrcc_remote_read_hint": "Sincroniza apenas alertas recentes, não o histórico de notificações",
             "marking_all_read": "Marcando como lidas…",

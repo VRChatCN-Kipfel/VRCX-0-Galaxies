@@ -1654,6 +1654,8 @@
             "title": "Notification Center",
             "view_more": "View More",
             "mark_all_read": "Mark all read",
+            "mark_current_source_read": "Mark current source as read locally",
+            "marking_current_source_read": "Marking current source…",
             "vrcc_remote_read": "Sync alerts as read",
             "vrcc_remote_read_hint": "Only syncs recent alerts, not notification history",
             "marking_all_read": "Marking as read…",

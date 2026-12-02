@@ -1650,6 +1650,8 @@
             "title": "通知中心",
             "view_more": "查看更多",
             "mark_all_read": "全部標記已讀",
+            "mark_current_source_read": "將目前來源標為本機已讀",
+            "marking_current_source_read": "正在標記目前來源…",
             "vrcc_remote_read": "同步提醒為已讀",
             "vrcc_remote_read_hint": "僅同步最近提醒，不包括通知記錄",
             "marking_all_read": "正在標記已讀…",

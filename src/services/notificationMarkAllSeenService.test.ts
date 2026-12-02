@@ -35,6 +35,7 @@ describe('markAllNotificationsSeenWithFeedback', () => {
         await markAllNotificationsSeenWithFeedback('Failed');
 
         expect(mocks.toastAdd).not.toHaveBeenCalled();
+        expect(mocks.markAllSeen).toHaveBeenCalledWith('all');
     });
 
     it('summarizes partial failures in one toast that can retry', async () => {
@@ -58,6 +59,20 @@ describe('markAllNotificationsSeenWithFeedback', () => {
         await vi.waitFor(() =>
             expect(mocks.markAllSeen).toHaveBeenCalledTimes(2)
         );
+    });
+
+    it('keeps the original source when retrying a partial failure', async () => {
+        mocks.markAllSeen
+            .mockResolvedValueOnce({ failedCount: 1 })
+            .mockResolvedValueOnce({ failedCount: 0 });
+        await markAllNotificationsSeenWithFeedback('Failed', 'vrcc');
+        const options: AppToastOptions = mocks.toastAdd.mock.calls[0][0];
+        const retry = options.actionProps?.onClick as () => void;
+        retry();
+        await vi.waitFor(() =>
+            expect(mocks.markAllSeen).toHaveBeenCalledTimes(2)
+        );
+        expect(mocks.markAllSeen.mock.calls).toEqual([['vrcc'], ['vrcc']]);
     });
 
     it('shows the error when mark-all-seen fails outright', async () => {
