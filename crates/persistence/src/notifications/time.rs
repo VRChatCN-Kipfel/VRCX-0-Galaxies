@@ -1,15 +1,7 @@
 //! Notification ordering contract: RFC3339 instants, truncated to epoch milliseconds.
 //! Keep the original text; malformed legacy values retain the historical zero key.
 
-pub(crate) fn parse_notification_epoch_ms(value: &str) -> Option<i64> {
-    chrono::DateTime::parse_from_rfc3339(value)
-        .ok()
-        .map(|date| date.timestamp_millis())
-}
-
-pub(crate) fn notification_epoch_ms(value: &str) -> i64 {
-    parse_notification_epoch_ms(value).unwrap_or(0)
-}
+pub(crate) use vrcx_0_core::time::{notification_epoch_ms, parse_notification_epoch_ms};
 
 #[cfg(test)]
 mod tests {

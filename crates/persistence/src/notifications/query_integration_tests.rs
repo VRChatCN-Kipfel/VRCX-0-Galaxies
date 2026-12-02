@@ -185,6 +185,51 @@ fn add_app(db: &DatabaseService, owner: &str, id: &str, at: &str) -> Result<(), 
 }
 
 #[test]
+fn independent_legal_cursor_pages_invalid_legacy_text_in_all_sources() -> Result<(), Error> {
+    let (_dir, db) = test_db("invalid-display-cursors")?;
+    let owner = "usr_owner";
+    add_v1(&db, owner, "a", "not-a-date", "legacy")?;
+    add_v2(&db, owner, "b", "another-invalid-date", true, "")?;
+    add_app(&db, owner, "c", "invalid-app-date")?;
+    let epoch = "1970-01-01T00:00:00.000Z";
+    let rows = query(&db, owner, 10, 10, false)?;
+    assert_eq!(
+        rows.iter().map(|row| row.id.as_str()).collect::<Vec<_>>(),
+        ["c", "b", "a"]
+    );
+    for row in &rows {
+        assert_eq!(row.cursor_created_at, epoch);
+        assert_eq!(row.created_at, row.created_at_legacy);
+        assert!(super::parse_notification_epoch_ms(&row.created_at).is_none());
+        assert_eq!(serde_json::to_value(row).unwrap()["cursorCreatedAt"], epoch);
+    }
+    let mut before = None;
+    let mut descending = Vec::new();
+    for _ in 0..5 {
+        let page = query_page(&db, owner, 1, before.as_ref())?;
+        if page.is_empty() {
+            break;
+        }
+        let last = page.last().unwrap();
+        before = Some((last.cursor_created_at.clone(), last.id.clone()));
+        descending.extend(page.into_iter().map(|row| row.id));
+    }
+    assert_eq!(descending, ["c", "b", "a"]);
+    let mut after = ("1969-12-31T23:59:59.999Z".to_string(), String::new());
+    let mut ascending = Vec::new();
+    for _ in 0..5 {
+        let page = notification_list_query(&db, after_query_input(owner, &after.0, &after.1, 1))?;
+        if page.is_empty() {
+            break;
+        }
+        after = (page[0].cursor_created_at.clone(), page[0].id.clone());
+        ascending.extend(page.into_iter().rev().map(|row| row.id));
+    }
+    assert_eq!(ascending, ["a", "b", "c"]);
+    Ok(())
+}
+
+#[test]
 fn mixed_rfc3339_formats_page_both_directions_by_millisecond_key() -> Result<(), Error> {
     let (_dir, db) = test_db("mixed-epoch-pages")?;
     let owner = "usr_owner";
@@ -602,7 +647,10 @@ fn after_single_table_candidates_do_not_fake_a_short_terminal_page() -> Result<(
         }
     }
     assert_eq!(lengths, vec![3, 3, 0]);
-    assert_eq!(collected, (0..6).map(|i| format!("n{i}")).collect::<Vec<_>>());
+    assert_eq!(
+        collected,
+        (0..6).map(|i| format!("n{i}")).collect::<Vec<_>>()
+    );
     Ok(())
 }
 

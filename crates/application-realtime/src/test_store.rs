@@ -778,6 +778,7 @@ fn notification_from_value(value: &Value, version: i64) -> NotificationListItemO
         id: value_string(value, &["id"]),
         version,
         created_at: created_at.clone(),
+        cursor_created_at: vrcx_0_core::time::notification_cursor_created_at(&created_at),
         created_at_legacy: created_at,
         updated_at: value_string(value, &["updatedAt", "updated_at"]),
         expires_at: value_string(value, &["expiresAt", "expires_at"]),

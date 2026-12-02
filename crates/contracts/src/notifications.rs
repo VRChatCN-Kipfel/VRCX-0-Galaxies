@@ -114,6 +114,8 @@ pub struct NotificationListItemOutput {
     pub id: String,
     pub version: i64,
     pub created_at: String,
+    /// Legal RFC3339 cursor for the millisecond ordering key; display text stays unchanged.
+    pub cursor_created_at: String,
     #[serde(rename = "created_at")]
     pub created_at_legacy: String,
     #[serde(skip_serializing_if = "String::is_empty")]
@@ -171,6 +173,7 @@ impl AppNotification {
             id: self.id.clone(),
             version: 1,
             created_at: self.created_at.clone(),
+            cursor_created_at: vrcx_0_core::time::notification_cursor_created_at(&self.created_at),
             created_at_legacy: self.created_at.clone(),
             updated_at: String::new(),
             expires_at: String::new(),

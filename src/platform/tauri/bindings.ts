@@ -6696,6 +6696,8 @@ export type NotificationListItemOutput = {
     id: string;
     version: number;
     createdAt: string;
+    /**  Legal RFC3339 cursor for the millisecond ordering key; display text stays unchanged. */
+    cursorCreatedAt: string;
     created_at: string;
     updatedAt?: string;
     expiresAt?: string;

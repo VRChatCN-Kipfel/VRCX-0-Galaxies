@@ -21,15 +21,14 @@ type Operation = 'latest' | 'older' | 'newer';
 function rowCursor(
     row: NotificationRow | undefined
 ): NotificationCursor | undefined {
-    if (
-        !row ||
-        typeof row.id !== 'string' ||
-        !row.id ||
-        typeof row.createdAt !== 'string' ||
-        !row.createdAt
-    )
-        return undefined;
-    return { createdAt: row.createdAt, id: row.id };
+    if (!row || typeof row.id !== 'string' || !row.id) return undefined;
+    // New backends provide the legal millisecond-key cursor separately from display text.
+    const createdAt =
+        typeof row.cursorCreatedAt === 'string' && row.cursorCreatedAt
+            ? row.cursorCreatedAt
+            : row.createdAt;
+    if (typeof createdAt !== 'string' || !createdAt) return undefined;
+    return { createdAt, id: row.id };
 }
 function sameCursor(
     a: NotificationCursor | undefined,

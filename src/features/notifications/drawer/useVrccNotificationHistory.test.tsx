@@ -39,6 +39,43 @@ function database(rows: NotificationRow[]) {
         }
     );
 }
+it('uses the legal cursor field for invalid display timestamps in both directions', async () => {
+    const cursorAt = '1970-01-01T00:00:00.000Z';
+    const rows = makeRows(301).map((row) => ({
+        ...row,
+        createdAt: 'not-a-date',
+        cursorCreatedAt: cursorAt
+    }));
+    database(rows);
+    const { result } = renderHook(() =>
+        useVrccNotificationHistory('usr_1', true, revision)
+    );
+    await waitFor(() => expect(result.current.status).toBe('ready'));
+    for (let page = 1; page <= 5; page++) {
+        const last = result.current.rows.at(-1)!;
+        await act(async () => {
+            await result.current.loadOlder();
+        });
+        expect(queryVrccNotifications).toHaveBeenLastCalledWith({
+            userId: 'usr_1',
+            limit: 50,
+            before: { createdAt: cursorAt, id: last.id }
+        });
+    }
+    const first = result.current.rows[0];
+    await act(async () => {
+        await result.current.loadNewer();
+    });
+    expect(queryVrccNotifications).toHaveBeenLastCalledWith({
+        userId: 'usr_1',
+        limit: 50,
+        after: { createdAt: cursorAt, id: first.id }
+    });
+    expect(
+        result.current.rows.every((row) => row.createdAt === 'not-a-date')
+    ).toBe(true);
+});
+
 it('pages only the source using the last raw row cursor and stops on a short page', async () => {
     database(makeRows(51));
     const { result } = renderHook(() =>
