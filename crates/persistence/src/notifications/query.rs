@@ -340,8 +340,8 @@ pub fn notification_has_unseen_action_required(
 /// 哪些 id 前缀。
 ///
 /// 排除按 **id 前缀** 而非 type：调用方不必知道表里有哪些业务类型，只需要
-/// 说清哪些来源不算待办。空字符串会被丢弃——`NOT LIKE '%'` 会匹配所有行，
-/// 等于把托盘永久关死。
+/// 说清哪些来源不算待办。前缀按字面匹配，不把 `_` 或 `%` 当作通配符。
+/// 空字符串会被丢弃，避免排除所有行、把托盘永久关死。
 pub fn notification_has_unseen_action_required_excluding(
     db: &DatabaseService,
     user_id: impl AsRef<str>,
@@ -363,7 +363,9 @@ pub fn notification_has_unseen_action_required_excluding(
         .enumerate()
     {
         // 每个前缀各占一个绑定参数，前缀本身永远不进 SQL 文本。
-        exclusion_clause.push_str(&format!(" AND id NOT LIKE @excluded{index} || '%'"));
+        exclusion_clause.push_str(&format!(
+            " AND substr(id, 1, length(@excluded{index})) <> @excluded{index}"
+        ));
         params = params.set(&format!("excluded{index}"), *prefix);
     }
 

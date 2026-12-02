@@ -1322,9 +1322,44 @@ fn out_of_app_notices_do_not_light_the_unseen_indicator() -> Result<(), Error> {
     Ok(())
 }
 
+#[test]
+fn excluded_id_prefixes_are_literal_not_like_patterns() -> Result<(), Error> {
+    let (_dir, db) = test_db("unseen-indicator-literal-prefix")?;
+    let user_id = "usr_owner";
+    let at = "2026-09-01T00:00:00Z";
+    add_v2(&db, user_id, "vrcc_42", at, false, "")?;
+    assert!(!notification_has_unseen_action_required(&db, user_id)?);
+
+    // '_' 是字面前缀字符，不能吞掉相同位置为 X 的真正待办。
+    add_v2(&db, user_id, "vrccX42", at, false, "")?;
+    assert!(notification_has_unseen_action_required(&db, user_id)?);
+    assert!(notification_has_unseen_action_required_excluding(
+        &db,
+        user_id,
+        &["vrcc_"]
+    )?);
+    notification_mark_seen(&db, user_id.into(), "vrccX42".into(), 2)?;
+    assert!(!notification_has_unseen_action_required(&db, user_id)?);
+
+    // 自定义 '%' 前缀同样按字面处理；前缀始终通过参数绑定。
+    add_v2(&db, user_id, "notice%42", at, false, "")?;
+    assert!(!notification_has_unseen_action_required_excluding(
+        &db,
+        user_id,
+        &["vrcc_", "notice%"]
+    )?);
+    add_v2(&db, user_id, "noticeX42", at, false, "")?;
+    assert!(notification_has_unseen_action_required_excluding(
+        &db,
+        user_id,
+        &["vrcc_", "notice%"]
+    )?);
+    Ok(())
+}
+
 /// 排除前缀由调用方给，空串必须被丢弃。
 ///
-/// `NOT LIKE '%'` 会匹配所有行，等于把托盘永久关死——这是最坏的失败方向：
+/// 空前缀会匹配所有 id，等于把托盘永久关死——这是最坏的失败方向：
 /// 玩家再也看不到任何好友请求的红点，而且不会报错。
 #[test]
 fn a_blank_excluded_prefix_does_not_disable_the_indicator() -> Result<(), Error> {
