@@ -23,7 +23,7 @@ pub fn ensure_realtime_tables(db: &DatabaseService, user_prefix: &str) -> Result
         // Existing rows are backfilled by the versioned migration, never scanned at startup.
         for suffix in ["notifications", "notifications_v2", "app_notification_log"] {
             let table = format!("{user_prefix}_{suffix}");
-            add_column_if_missing(db, &table, "created_at_ms", "INTEGER")?;
+            add_column_if_missing(db, &table, "created_at_ms", "INTEGER NOT NULL DEFAULT 0")?;
             for sql in notification_time_index_statements(&table, suffix == "notifications_v2") {
                 db.execute_non_query(&sql, &Default::default())?;
             }
@@ -115,4 +115,72 @@ pub(crate) fn notification_time_index_statements(table: &str, v2: bool) -> Vec<S
         ]);
     }
     statements
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn ensure_epoch_add_has_default_but_does_not_rebuild_nullable_columns() -> Result<(), Error> {
+        let nonce = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .unwrap()
+            .as_nanos();
+        let directory = std::env::temp_dir().join(format!("vrcx-ensure-epoch-{nonce}"));
+        std::fs::create_dir_all(&directory)?;
+        let result = (|| {
+            let db = DatabaseService::new(&directory.join("test.sqlite3"))?;
+            for (prefix, epoch_column) in
+                [("usrold", ""), ("usrnullable", ", created_at_ms INTEGER")]
+            {
+                for suffix in ["notifications", "notifications_v2", "app_notification_log"] {
+                    let table = format!("{prefix}_{suffix}");
+                    db.execute_non_query(&format!("CREATE TABLE {table} (id TEXT PRIMARY KEY, created_at TEXT, seen INTEGER, expired INTEGER, type TEXT{epoch_column})"), &Default::default())?;
+                    db.execute_non_query(&format!("INSERT INTO {table} (id, created_at) VALUES ('legacy', '2026-04-04T00:00:00Z')"), &Default::default())?;
+                }
+                ensure_realtime_tables(&db, prefix)?;
+                for suffix in ["notifications", "notifications_v2", "app_notification_log"] {
+                    let table = format!("{prefix}_{suffix}");
+                    let columns =
+                        db.execute(&format!("PRAGMA table_info({table})"), &Default::default())?;
+                    let epoch = columns
+                        .iter()
+                        .find(|row| row[1] == "created_at_ms")
+                        .unwrap();
+                    assert_eq!(epoch[2], "INTEGER");
+                    let rows = db.execute(
+                        &format!("SELECT created_at_ms FROM {table}"),
+                        &Default::default(),
+                    )?;
+                    if epoch_column.is_empty() {
+                        assert_eq!(epoch[3], 1);
+                        assert_eq!(epoch[4], "0");
+                        // Ensure adds a sentinel, not a timestamp backfill at startup.
+                        assert_eq!(rows[0][0], 0);
+                        db.execute_non_query(
+                            &format!("INSERT INTO {table} (id) VALUES ('default')"),
+                            &Default::default(),
+                        )?;
+                        assert_eq!(db.execute(&format!("SELECT created_at_ms, typeof(created_at_ms) FROM {table} WHERE id = 'default'"), &Default::default())?[0], vec![serde_json::json!(0), serde_json::json!("integer")]);
+                        assert!(db
+                            .execute_non_query(
+                                &format!(
+                                    "INSERT INTO {table} (id, created_at_ms) VALUES ('null', NULL)"
+                                ),
+                                &Default::default()
+                            )
+                            .is_err());
+                    } else {
+                        assert_eq!(epoch[3], 0);
+                        assert!(epoch[4].is_null());
+                        assert!(rows[0][0].is_null());
+                    }
+                }
+            }
+            Ok(())
+        })();
+        std::fs::remove_dir_all(directory)?;
+        result
+    }
 }

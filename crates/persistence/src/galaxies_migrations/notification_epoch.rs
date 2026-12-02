@@ -16,7 +16,7 @@ pub(super) fn migration() -> Migration {
                     .any(|row| row.get(1).and_then(|value| value.as_str()) == Some("created_at_ms"))
                 {
                     tx.execute_non_query(&format!(
-                        "ALTER TABLE {table} ADD COLUMN created_at_ms INTEGER"
+                        "ALTER TABLE {table} ADD COLUMN created_at_ms INTEGER NOT NULL DEFAULT 0"
                     ))?;
                 }
                 visit_notification_rows(tx, &table, "created_at", |rowid, row| {
@@ -244,6 +244,101 @@ mod tests {
     }
 
     #[test]
+    fn nullable_experiment_is_backfilled_without_rebuilding_its_constraint() -> Result<()> {
+        let nonce = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .unwrap()
+            .as_nanos();
+        let directory = std::env::temp_dir().join(format!("vrcx-notification-nullable-{nonce}"));
+        std::fs::create_dir_all(&directory)?;
+        let result = (|| {
+            let db = crate::DatabaseService::new(&directory.join("test.sqlite3"))?;
+            for suffix in SUFFIXES {
+                let table = format!("usrold_{suffix}");
+                db.execute_non_query(&format!("CREATE TABLE {table} (id TEXT PRIMARY KEY, created_at TEXT, created_at_ms INTEGER, seen INTEGER, type TEXT)"), &Default::default())?;
+                db.execute_non_query(&format!("INSERT INTO {table} (id, created_at, created_at_ms) VALUES ('valid', '2026-04-04T00:00:00.1239Z', NULL), ('invalid', 'not-a-date', NULL)"), &Default::default())?;
+            }
+            run(&db, &[migration()], &NoopProgress)?;
+            assert_eq!(crate::galaxies_migrations::data_version(&db)?, 1);
+            for suffix in SUFFIXES {
+                let table = format!("usrold_{suffix}");
+                let columns =
+                    db.execute(&format!("PRAGMA table_info({table})"), &Default::default())?;
+                let epoch = columns
+                    .iter()
+                    .find(|row| row[1] == "created_at_ms")
+                    .unwrap();
+                assert_eq!(epoch[3], 0);
+                assert!(epoch[4].is_null());
+                let rows = db.execute(
+                    &format!(
+                        "SELECT created_at_ms, typeof(created_at_ms) FROM {table} ORDER BY id"
+                    ),
+                    &Default::default(),
+                )?;
+                assert_eq!(
+                    rows[0],
+                    vec![serde_json::json!(0), serde_json::json!("integer")]
+                );
+                assert_eq!(
+                    rows[1],
+                    vec![
+                        serde_json::json!(1775260800123_i64),
+                        serde_json::json!("integer")
+                    ]
+                );
+            }
+            Ok(())
+        })();
+        std::fs::remove_dir_all(directory)?;
+        result
+    }
+
+    #[test]
+    fn null_in_nullable_experiment_fails_verification_and_rolls_back() -> Result<()> {
+        let nonce = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .unwrap()
+            .as_nanos();
+        let directory = std::env::temp_dir().join(format!("vrcx-notification-null-verify-{nonce}"));
+        std::fs::create_dir_all(&directory)?;
+        let result = (|| {
+            let db = crate::DatabaseService::new(&directory.join("test.sqlite3"))?;
+            db.execute_non_query(
+                "CREATE TABLE usra_notifications (id TEXT PRIMARY KEY, created_at TEXT)",
+                &Default::default(),
+            )?;
+            db.execute_non_query("CREATE TABLE usrz_notifications (id TEXT PRIMARY KEY, created_at TEXT, created_at_ms INTEGER)", &Default::default())?;
+            db.execute_non_query(
+                "INSERT INTO usrz_notifications VALUES ('legacy', '2026-04-04T00:00:00.1239Z', 7)",
+                &Default::default(),
+            )?;
+            // The step succeeds, but a legacy trigger corrupts the value before verify.
+            db.execute_non_query("CREATE TRIGGER corrupt_epoch AFTER UPDATE OF created_at_ms ON usrz_notifications WHEN NEW.created_at_ms IS NOT NULL BEGIN UPDATE usrz_notifications SET created_at_ms = NULL WHERE rowid = NEW.rowid; END", &Default::default())?;
+            let error = run(&db, &[migration()], &NoopProgress).unwrap_err();
+            assert!(
+                error.to_string().contains("failed its verification step"),
+                "{error}"
+            );
+            assert_eq!(crate::galaxies_migrations::data_version(&db)?, 0);
+            assert_eq!(
+                db.execute(
+                    "SELECT created_at_ms FROM usrz_notifications",
+                    &Default::default()
+                )?[0][0],
+                7
+            );
+            let columns =
+                db.execute("PRAGMA table_info(usra_notifications)", &Default::default())?;
+            assert!(!columns.iter().any(|row| row[1] == "created_at_ms"));
+            assert!(db.execute("SELECT name FROM sqlite_schema WHERE type = 'index' AND name LIKE '%created_ms_id_idx'", &Default::default())?.is_empty());
+            Ok(())
+        })();
+        std::fs::remove_dir_all(directory)?;
+        result
+    }
+
+    #[test]
     fn backfills_all_three_legacy_tables_and_preserves_text() -> Result<()> {
         let nonce = std::time::SystemTime::now()
             .duration_since(std::time::UNIX_EPOCH)
@@ -275,6 +370,29 @@ mod tests {
                     assert_eq!(rows[0][1], 1_775_260_800_123_i64);
                     assert_eq!(rows[1][1], 0);
                     assert_eq!(rows[2][1], 0);
+                    let table = format!("{prefix}_{suffix}");
+                    let columns =
+                        db.execute(&format!("PRAGMA table_info({table})"), &Default::default())?;
+                    let epoch = columns
+                        .iter()
+                        .find(|row| row[1] == "created_at_ms")
+                        .unwrap();
+                    assert_eq!(epoch[2], "INTEGER");
+                    assert_eq!(epoch[3], 1);
+                    assert_eq!(epoch[4], "0");
+                    db.execute_non_query(
+                        &format!("INSERT INTO {table} (id) VALUES ('default')"),
+                        &Default::default(),
+                    )?;
+                    assert_eq!(db.execute(&format!("SELECT created_at_ms, typeof(created_at_ms) FROM {table} WHERE id = 'default'"), &Default::default())?[0], vec![serde_json::json!(0), serde_json::json!("integer")]);
+                    assert!(db
+                        .execute_non_query(
+                            &format!(
+                                "INSERT INTO {table} (id, created_at_ms) VALUES ('null', NULL)"
+                            ),
+                            &Default::default()
+                        )
+                        .is_err());
                     let plan = db.execute(&format!("EXPLAIN QUERY PLAN SELECT id FROM {prefix}_{suffix} WHERE (created_at_ms, id) < (1775260800123, 'z') ORDER BY created_at_ms DESC, id DESC LIMIT 2"), &Default::default())?;
                     assert!(
                         plan.iter().any(|row| row
