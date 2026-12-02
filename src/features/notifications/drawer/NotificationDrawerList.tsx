@@ -27,6 +27,7 @@ import {
     groupDrawerEntries,
     NOTIFICATION_LIFECYCLE_ORDER,
     type NotificationDrawerEntry,
+    type NotificationDrawerGroups,
     type NotificationLifecycleBucket
 } from './notificationDrawerBuckets';
 import { NotificationDrawerRow } from './NotificationDrawerRow';
@@ -77,6 +78,11 @@ const GROUP_LABEL_KEYS: Record<NotificationLifecycleBucket, string> = {
  */
 const HISTORY_ROOT_MARGIN = '160px';
 const EMPTY_VRCC_ROWS: NotificationRow[] = [];
+const EMPTY_GROUPS: NotificationDrawerGroups = {
+    action: [],
+    activity: [],
+    system: []
+};
 
 function notificationBuckets(
     value: NotificationCategories
@@ -208,7 +214,7 @@ export function NotificationDrawerList({
             : vrchatHistory.status
         : 'done';
     const virtualVrchat = useVirtualVrchatNotificationRows(
-        source === 'vrchat' ? groups : { action: [], activity: [], system: [] },
+        source === 'vrchat' ? groups : EMPTY_GROUPS,
         JSON.stringify([source, currentUserId]),
         pendingSection
     );
