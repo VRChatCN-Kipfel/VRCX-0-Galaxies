@@ -30,6 +30,7 @@ import {
 } from './notificationDrawerBuckets';
 import { NotificationDrawerRow } from './NotificationDrawerRow';
 import { NotificationSourceCapsule } from './NotificationSourceCapsule';
+import { usePendingNotifications } from './usePendingNotifications';
 import { useVrccNotificationHistory } from './useVrccNotificationHistory';
 import { useVrchatNotificationHistory } from './useVrchatNotificationHistory';
 import {
@@ -129,16 +130,34 @@ export function NotificationDrawerList({
         source === 'vrchat',
         rows
     );
+    const pending = usePendingNotifications(currentUserId, source === 'vrchat');
+    const pendingEntries = useMemo(
+        () =>
+            pending.rows.map((notification) => ({
+                notification,
+                isUnseen: isUnseenNotification(notification)
+            })),
+        [pending.rows]
+    );
+    const pendingSection = useMemo(
+        () =>
+            currentUserId && source === 'vrchat'
+                ? { rows: pendingEntries, totalCount: pending.totalCount }
+                : undefined,
+        [currentUserId, source, pendingEntries, pending.totalCount]
+    );
     const groups = useMemo(() => {
         const entries: NotificationDrawerEntry[] = currentUserId
             ? [
                   ...new Map(
-                      [...vrchatHistory.pendingRows, ...vrchatHistory.rows].map(
-                          (row) => [row.id, row]
-                      )
+                      vrchatHistory.rows.map((row) => [row.id, row])
                   ).values()
               ]
-                  .filter((row) => !isVrccNotification(row))
+                  .filter(
+                      (row) =>
+                          !isVrccNotification(row) &&
+                          !pending.rows.some((item) => item.id === row.id)
+                  )
                   .map((notification) => ({
                       notification,
                       isUnseen: isUnseenNotification(notification)
@@ -154,12 +173,7 @@ export function NotificationDrawerList({
                   }))
               ]);
         return groupDrawerEntries(entries);
-    }, [
-        categories,
-        currentUserId,
-        vrchatHistory.rows,
-        vrchatHistory.pendingRows
-    ]);
+    }, [categories, currentUserId, vrchatHistory.rows, pending.rows]);
     const hasAny = NOTIFICATION_LIFECYCLE_ORDER.some(
         (bucket) => groups[bucket].length > 0
     );
@@ -172,7 +186,8 @@ export function NotificationDrawerList({
         : 'done';
     const virtualVrchat = useVirtualVrchatNotificationRows(
         source === 'vrchat' ? groups : { action: [], activity: [], system: [] },
-        JSON.stringify([source, currentUserId])
+        JSON.stringify([source, currentUserId]),
+        pendingSection
     );
     // 有账号时只渲染独立历史窗口，不能把 store 全量数据合回有界页缓存。
     // 无账号时保留本地展示 fallback。
@@ -575,12 +590,83 @@ export function NotificationDrawerList({
                     </>
                 ) : (
                     <>
-                        {hasAny ? (
+                        {hasAny || pendingSection ? (
                             <VirtualVrchatNotificationList
                                 virtual={virtualVrchat}
                                 renderRow={renderRow}
-                                renderHeader={(bucket, count) => (
-                                    <div className="text-muted-foreground flex items-center gap-1.5 px-4 py-1.5 text-xs font-medium">
+                                renderPendingControls={() => (
+                                    <div
+                                        className="text-muted-foreground flex items-center justify-center gap-3 px-4 py-2 text-xs"
+                                        data-pending-controls
+                                    >
+                                        {pending.hasNewer ? (
+                                            <button
+                                                type="button"
+                                                disabled={
+                                                    pending.status === 'loading'
+                                                }
+                                                onClick={() =>
+                                                    void pending.loadNewer()
+                                                }
+                                            >
+                                                {t('table.pagination.previous')}
+                                            </button>
+                                        ) : null}
+                                        {pending.hasNewer ? (
+                                            <button
+                                                type="button"
+                                                disabled={
+                                                    pending.status === 'loading'
+                                                }
+                                                onClick={() =>
+                                                    void pending.reloadLatest()
+                                                }
+                                            >
+                                                {t('view.friend_log.latest')}
+                                            </button>
+                                        ) : null}
+                                        {pending.status === 'loading' ? (
+                                            <span role="status">
+                                                {t(
+                                                    'side_panel.notification_center.loading_older'
+                                                )}
+                                            </span>
+                                        ) : pending.status === 'error' ? (
+                                            <button
+                                                type="button"
+                                                onClick={() =>
+                                                    void pending.retry()
+                                                }
+                                            >
+                                                {t('common.actions.refresh')}
+                                            </button>
+                                        ) : pending.hasMore ? (
+                                            <button
+                                                type="button"
+                                                onClick={() =>
+                                                    void pending.loadOlder()
+                                                }
+                                            >
+                                                {t(
+                                                    'side_panel.notification_center.loading_older'
+                                                )}
+                                            </button>
+                                        ) : (
+                                            <span>
+                                                {t(
+                                                    'side_panel.notification_center.no_more_history'
+                                                )}
+                                            </span>
+                                        )}
+                                    </div>
+                                )}
+                                renderHeader={(bucket, count, isPending) => (
+                                    <div
+                                        data-pending-total={
+                                            isPending ? count : undefined
+                                        }
+                                        className="text-muted-foreground flex items-center gap-1.5 px-4 py-1.5 text-xs font-medium"
+                                    >
                                         <span>
                                             {t(GROUP_LABEL_KEYS[bucket])}
                                         </span>

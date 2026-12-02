@@ -23,7 +23,11 @@ import {
 import { NotificationDrawerList } from './NotificationDrawerList';
 import { useVrchatNotificationHistory } from './useVrchatNotificationHistory';
 
-const mocks = vi.hoisted(() => ({ query: vi.fn(), storeQuery: vi.fn() }));
+const mocks = vi.hoisted(() => ({
+    query: vi.fn(),
+    storeQuery: vi.fn(),
+    pendingQuery: vi.fn()
+}));
 vi.mock(
     '@/repositories/notificationPersistenceRepository',
     async (original) => {
@@ -34,6 +38,7 @@ vi.mock(
         return {
             ...actual,
             queryVrchatNotifications: mocks.query,
+            queryPendingNotifications: mocks.pendingQuery,
             default: { ...actual.default, queryNotifications: mocks.storeQuery }
         };
     }
@@ -67,6 +72,13 @@ function database(rows: NotificationRow[]) {
         return after ? selected.slice(-limit) : selected.slice(0, limit);
     });
     mocks.storeQuery.mockResolvedValue(rows.slice(0, 50));
+    mocks.pendingQuery.mockResolvedValue({
+        rows: [],
+        totalCount: 0,
+        hasMore: false,
+        nextCursor: null,
+        queriedAt: at
+    });
 }
 async function loadStore() {
     useRuntimeStore.getState().setAuthBootstrap({ currentUserId: 'usr_test' });
@@ -134,6 +146,13 @@ it('keeps unknown VRChat system history and old pending actions reachable, synci
     };
     database([unknown]);
     mocks.storeQuery.mockResolvedValue([pending]);
+    mocks.pendingQuery.mockResolvedValue({
+        rows: [pending],
+        totalCount: 1,
+        hasMore: false,
+        nextCursor: null,
+        queriedAt: at
+    });
     await loadStore();
     render(<Drawer />);
     await waitFor(() =>

@@ -15,18 +15,51 @@ import {
     type NotificationLifecycleBucket
 } from './notificationDrawerBuckets';
 
-type Entry = { key: string; bucket: NotificationLifecycleBucket } & (
+type Entry = {
+    key: string;
+    bucket: NotificationLifecycleBucket;
+    pending?: boolean;
+} & (
     | { kind: 'header'; count: number }
+    | { kind: 'control' }
     | { kind: 'fold'; fold: NotificationFold<NotificationDrawerEntry> }
 );
-const estimateSize = (entry: Entry) => (entry.kind === 'header' ? 36 : 100);
+const estimateSize = (entry: Entry) => (entry.kind === 'fold' ? 100 : 36);
 
 export function useVirtualVrchatNotificationRows(
     groups: NotificationDrawerGroups,
-    resetKey: string
+    resetKey: string,
+    pending?: { rows: NotificationDrawerEntry[]; totalCount: number }
 ) {
     const entries = useMemo(() => {
         const result: Entry[] = [];
+        if (pending) {
+            result.push({
+                kind: 'header',
+                key: 'vrchat:pending:header',
+                bucket: 'action',
+                pending: true,
+                count: pending.totalCount
+            });
+            for (const fold of foldNotifications(
+                pending.rows,
+                (entry) => entry.notification,
+                (entry) => entry.isUnseen
+            ))
+                result.push({
+                    kind: 'fold',
+                    key: `vrchat:pending:${fold.kind === 'single' ? fold.item.notification.id : fold.runKey}`,
+                    bucket: 'action',
+                    pending: true,
+                    fold
+                });
+            result.push({
+                kind: 'control',
+                key: 'vrchat:pending:control',
+                bucket: 'action',
+                pending: true
+            });
+        }
         for (const bucket of NOTIFICATION_LIFECYCLE_ORDER) {
             const items = groups[bucket];
             if (!items.length) continue;
@@ -50,7 +83,7 @@ export function useVirtualVrchatNotificationRows(
             }
         }
         return result;
-    }, [groups]);
+    }, [groups, pending]);
     const [keepMountedKey, setKeepMountedKey] = useState<string | null>(null);
     const virtual = useVirtualSidebarRows(entries, estimateSize, {
         overscan: 8,
@@ -64,10 +97,16 @@ export function useVirtualVrchatNotificationRows(
 export function VirtualVrchatNotificationList({
     virtual,
     renderHeader,
-    renderRow
+    renderRow,
+    renderPendingControls
 }: {
     virtual: ReturnType<typeof useVirtualVrchatNotificationRows>;
-    renderHeader(bucket: NotificationLifecycleBucket, count: number): ReactNode;
+    renderPendingControls?(): ReactNode;
+    renderHeader(
+        bucket: NotificationLifecycleBucket,
+        count: number,
+        pending?: boolean
+    ): ReactNode;
     renderRow(
         bucket: NotificationLifecycleBucket,
         entry: NotificationDrawerEntry,
@@ -148,7 +187,13 @@ export function VirtualVrchatNotificationList({
                         style={{ transform: `translateY(${item.start}px)` }}
                     >
                         {entry.kind === 'header' ? (
-                            renderHeader(entry.bucket, entry.count)
+                            renderHeader(
+                                entry.bucket,
+                                entry.count,
+                                entry.pending
+                            )
+                        ) : entry.kind === 'control' ? (
+                            renderPendingControls?.()
                         ) : fold?.kind === 'single' ? (
                             renderRow(entry.bucket, fold.item)
                         ) : fold?.kind === 'group' ? (
