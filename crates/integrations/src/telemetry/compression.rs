@@ -31,6 +31,7 @@ impl UploadCompression {
             .expect("upload compression cache")
             .get(&url)
             .copied();
+        let mut sent_coding = None;
         if let Some((coding, body)) = coding.zip(request.body().and_then(|body| body.as_bytes())) {
             match coding.encode(body) {
                 Ok(compressed) => {
@@ -39,22 +40,27 @@ impl UploadCompression {
                         .headers_mut()
                         .insert(CONTENT_ENCODING, HeaderValue::from_static(coding.name()));
                     request.headers_mut().remove(CONTENT_LENGTH);
+                    sent_coding = Some(coding);
                 }
                 Err(_) => tracing::debug!("telemetry request compression failed"),
             }
         }
 
         let response = client.execute(request).await?;
-        // A response advertises the codings accepted by this resource. Do not
-        // use a redirect target's advertisement for the original request URL.
-        if response.url() == &url
-            && (response.headers().contains_key(ACCEPT_ENCODING)
-                || response.status() == StatusCode::UNSUPPORTED_MEDIA_TYPE)
-        {
+        let advertised = response.url() == &url && response.headers().contains_key(ACCEPT_ENCODING);
+        let rejected = response.status() == StatusCode::UNSUPPORTED_MEDIA_TYPE;
+        if advertised || (rejected && sent_coding.is_some()) {
             let mut by_url = self.by_url.lock().expect("upload compression cache");
-            if let Some(coding) = accepted_coding(response.headers()) {
-                by_url.insert(url, coding);
-            } else {
+            if advertised {
+                // Only direct responses can advertise upload codings for this URL.
+                if let Some(coding) = accepted_coding(response.headers()) {
+                    by_url.insert(url, coding);
+                } else {
+                    by_url.remove(&url);
+                }
+            } else if by_url.get(&url).copied() == sent_coding {
+                // A redirect can forward our compressed body to a resource that rejects it.
+                // Forget the coding for the original URL without applying the target's offer.
                 by_url.remove(&url);
             }
         }
@@ -246,6 +252,56 @@ mod tests {
                 }
             }
         }).await.expect("all mirrors should send without waiting for one another's response");
+    }
+
+    #[tokio::test]
+    async fn redirected_415_clears_original_coding_without_replaying_post() {
+        for redirect_status in [307, 308] {
+            let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+            let url = format!("http://{}/original", listener.local_addr().unwrap());
+            let redirect = format!("HTTP/1.1 {redirect_status} Redirect\r\nLocation: /target\r\nContent-Length: 0\r\nConnection: close\r\n\r\n");
+            let server = tokio::spawn(async move {
+                for (path, coding, response) in [
+                    ("/original", None, "HTTP/1.1 200 OK\r\nAccept-Encoding: zstd\r\nContent-Length: 0\r\nConnection: close\r\n\r\n"),
+                    ("/original", Some("zstd"), &redirect),
+                    ("/target", Some("zstd"), "HTTP/1.1 415 Unsupported Media Type\r\nAccept-Encoding: gzip\r\nContent-Length: 0\r\nConnection: close\r\n\r\n"),
+                    ("/original", None, &redirect),
+                    ("/target", None, "HTTP/1.1 200 OK\r\nContent-Length: 0\r\nConnection: close\r\n\r\n"),
+                ] {
+                    let (mut stream, _) = listener.accept().await.unwrap();
+                    let (headers, body) = read_test_request(&mut stream).await;
+                    assert!(headers.starts_with(&format!("POST {path} HTTP/1.1")));
+                    assert_eq!(test_request_header(&headers, "content-encoding"), coding);
+                    let decoded = if coding.is_some() {
+                        zstd::stream::decode_all(body.as_slice()).unwrap()
+                    } else {
+                        body
+                    };
+                    assert_eq!(serde_json::from_slice::<serde_json::Value>(&decoded).unwrap(), json!({"basic": true}));
+                    stream.write_all(response.as_bytes()).await.unwrap();
+                }
+            });
+            let client = Client::builder()
+                .no_proxy()
+                .timeout(Duration::from_secs(2))
+                .build()
+                .unwrap();
+            let compression = UploadCompression::default();
+            for status in [
+                StatusCode::OK,
+                StatusCode::UNSUPPORTED_MEDIA_TYPE,
+                StatusCode::OK,
+            ] {
+                let request = client
+                    .post(&url)
+                    .json(&json!({"basic": true}))
+                    .build()
+                    .unwrap();
+                let response = compression.execute(&client, request).await.unwrap();
+                assert_eq!(response.status(), status);
+            }
+            server.await.unwrap();
+        }
     }
 
     #[test]
