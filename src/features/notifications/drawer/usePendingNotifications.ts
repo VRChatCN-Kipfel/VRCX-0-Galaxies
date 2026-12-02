@@ -1,4 +1,11 @@
-import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import {
+    useCallback,
+    useEffect,
+    useMemo,
+    useRef,
+    useState,
+    useSyncExternalStore
+} from 'react';
 
 import { useMinuteNowMs } from '@/lib/useMinuteNowMs';
 import {
@@ -28,6 +35,7 @@ type Page = {
 };
 type PendingWindow = {
     scopeKey: string;
+    epoch: number;
     pages: Page[];
     hasNewer: boolean;
     hasNewLatest: boolean;
@@ -36,6 +44,48 @@ type PendingWindow = {
     queriedAt: string;
 };
 type Operation = 'latest' | 'older' | 'newer';
+type PendingMetadata = Pick<PendingWindow, 'totalCount' | 'queriedAt'>;
+// One confirmed metadata slot survives drawer unmounts, never an entity/page cache.
+let confirmedMetadata: { scopeKey: string; data: PendingMetadata } | null =
+    null;
+const metadataScopeKey = (userId: string | undefined) =>
+    JSON.stringify([
+        userId,
+        useRuntimeStore.getState().auth.currentUserId,
+        useRuntimeStore.getState().auth.currentUserEndpoint,
+        captureNotificationScope()?.generation ?? -1
+    ]);
+let observedScope = metadataScopeKey(undefined);
+let observedScopeEpoch = 0;
+const scopeListeners = new Set<() => void>();
+const subscribeScopeEpoch = (listener: () => void) => {
+    scopeListeners.add(listener);
+    return () => {
+        scopeListeners.delete(listener);
+    };
+};
+const getScopeEpoch = () => observedScopeEpoch;
+const clearChangedScope = () => {
+    const next = metadataScopeKey(undefined);
+    if (next !== observedScope) {
+        observedScope = next;
+        ++observedScopeEpoch;
+        confirmedMetadata = null;
+        for (const listener of scopeListeners) listener();
+    }
+};
+// Observe identity changes even while the drawer is unmounted (including ABA).
+const unsubscribeRuntimeScope = useRuntimeStore.subscribe(clearChangedScope);
+const unsubscribeNotificationScope =
+    useVrcNotificationStore.subscribe(clearChangedScope);
+import.meta.hot?.dispose(() => {
+    unsubscribeRuntimeScope();
+    unsubscribeNotificationScope();
+    // Also invalidate outstanding reads from the replaced module instance.
+    ++observedScopeEpoch;
+    confirmedMetadata = null;
+    scopeListeners.clear();
+});
 
 function isPendingExpiredAt(row: NotificationRow, nowMs: number) {
     if (row.$isExpired === true || row.expired === true) return true;
@@ -50,7 +100,22 @@ export function usePendingNotifications(
     enabled: boolean
 ) {
     const endpoint = useRuntimeStore((state) => state.auth.currentUserEndpoint);
-    const scopeKey = JSON.stringify([userId, endpoint, enabled]);
+    const authUserId = useRuntimeStore((state) => state.auth.currentUserId);
+    const scopeGeneration = useVrcNotificationStore(
+        () => captureNotificationScope()?.generation ?? -1
+    );
+    const runtimeScopeEpoch = useSyncExternalStore(
+        subscribeScopeEpoch,
+        getScopeEpoch
+    );
+    const metadataKey = JSON.stringify([
+        userId,
+        authUserId,
+        endpoint,
+        scopeGeneration,
+        runtimeScopeEpoch
+    ]);
+    const scopeKey = JSON.stringify([metadataKey, enabled]);
     const active = useRef({ scopeKey, epoch: 0 });
     if (active.current.scopeKey !== scopeKey)
         active.current = { scopeKey, epoch: active.current.epoch + 1 };
@@ -67,17 +132,29 @@ export function usePendingNotifications(
     const minute = Math.floor(nowMs / 60_000);
     const previousMinute = useRef(minute);
     const failed = useRef<Operation>('latest');
-    const publish = useCallback((next: PendingWindow | null) => {
-        state.current = next;
-        setValue(next);
-    }, []);
+    const publish = useCallback(
+        (next: PendingWindow | null) => {
+            state.current = next;
+            setValue(next);
+            if (next?.status === 'ready')
+                confirmedMetadata = {
+                    scopeKey: metadataKey,
+                    data: {
+                        totalCount: next.totalCount,
+                        queriedAt: next.queriedAt
+                    }
+                };
+        },
+        [metadataKey]
+    );
     const run = useCallback(
         async (operation: Operation) => {
             if (
                 !enabled ||
                 !userId ||
                 active.current.scopeKey !== scopeKey ||
-                active.current.epoch !== epoch
+                active.current.epoch !== epoch ||
+                observedScopeEpoch !== runtimeScopeEpoch
             )
                 return;
             const current = state.current;
@@ -85,6 +162,7 @@ export function usePendingNotifications(
                 operation !== 'latest' &&
                 (busy.current ||
                     current?.scopeKey !== scopeKey ||
+                    current.epoch !== epoch ||
                     !current.pages.length)
             )
                 return;
@@ -101,19 +179,27 @@ export function usePendingNotifications(
             const valid = () =>
                 ticket === generation.current &&
                 active.current.scopeKey === scopeKey &&
-                active.current.epoch === epoch;
+                active.current.epoch === epoch &&
+                observedScopeEpoch === runtimeScopeEpoch;
             busy.current = true;
             failed.current = operation;
             publish(
                 operation === 'latest'
                     ? {
                           scopeKey,
+                          epoch,
                           pages: [],
                           hasNewer: false,
                           hasNewLatest: false,
                           status: 'loading',
-                          totalCount: 0,
-                          queriedAt: ''
+                          totalCount:
+                              confirmedMetadata?.scopeKey === metadataKey
+                                  ? confirmedMetadata.data.totalCount
+                                  : 0,
+                          queriedAt:
+                              confirmedMetadata?.scopeKey === metadataKey
+                                  ? confirmedMetadata.data.queriedAt
+                                  : ''
                       }
                     : { ...current!, status: 'loading' }
             );
@@ -209,6 +295,7 @@ export function usePendingNotifications(
                 }
                 publish({
                     scopeKey,
+                    epoch,
                     pages,
                     hasNewer,
                     hasNewLatest:
@@ -228,7 +315,15 @@ export function usePendingNotifications(
                 }
             }
         },
-        [enabled, userId, scopeKey, epoch, publish]
+        [
+            enabled,
+            userId,
+            scopeKey,
+            epoch,
+            metadataKey,
+            runtimeScopeEpoch,
+            publish
+        ]
     );
     const invalidate = useCallback(() => {
         ++generation.current;
@@ -236,10 +331,28 @@ export function usePendingNotifications(
     }, []);
     useEffect(() => {
         invalidate();
+        if (
+            !enabled ||
+            !userId ||
+            (state.current &&
+                (state.current.scopeKey !== scopeKey ||
+                    state.current.epoch !== epoch)) ||
+            confirmedMetadata?.scopeKey !== metadataKey
+        )
+            confirmedMetadata = null;
         publish(null);
         if (enabled && userId) void run('latest');
         return invalidate;
-    }, [enabled, userId, scopeKey, epoch, run, publish, invalidate]);
+    }, [
+        enabled,
+        userId,
+        scopeKey,
+        epoch,
+        metadataKey,
+        run,
+        publish,
+        invalidate
+    ]);
 
     // Store rows are a read-only revision signal, never a source of pending entities.
     // Stable subscriptions coalesce arrivals and confirmed mutations into one query.
@@ -298,6 +411,7 @@ export function usePendingNotifications(
                             requestGeneration !== generation.current ||
                             active.current.scopeKey !== scopeKey ||
                             active.current.epoch !== epoch ||
+                            observedScopeEpoch !== runtimeScopeEpoch ||
                             currentScope?.generation !== scope.generation ||
                             current?.scopeKey !== scopeKey ||
                             response.rows.length > PENDING_PAGE_SIZE ||
@@ -405,7 +519,15 @@ export function usePendingNotifications(
             unsubscribeRows();
             unsubscribeMutations();
         };
-    }, [enabled, userId, endpoint, scopeKey, epoch, publish]);
+    }, [
+        enabled,
+        userId,
+        endpoint,
+        scopeKey,
+        epoch,
+        runtimeScopeEpoch,
+        publish
+    ]);
 
     useEffect(() => {
         if (previousMinute.current === minute) return;
@@ -414,7 +536,12 @@ export function usePendingNotifications(
         minuteRefresh.current?.();
     }, [minute]);
 
-    const visible = value?.scopeKey === scopeKey ? value : null;
+    const visible =
+        value?.scopeKey === scopeKey && value.epoch === epoch ? value : null;
+    const metadata =
+        enabled && userId && confirmedMetadata?.scopeKey === metadataKey
+            ? confirmedMetadata.data
+            : null;
     const rawRows = useMemo(
         () => [
             ...new Map(
@@ -445,8 +572,8 @@ export function usePendingNotifications(
     );
     return {
         rows,
-        totalCount: visible?.totalCount ?? 0,
-        queriedAt: visible?.queriedAt ?? '',
+        totalCount: visible?.totalCount ?? metadata?.totalCount ?? 0,
+        queriedAt: visible?.queriedAt ?? metadata?.queriedAt ?? '',
         status: visible?.status ?? (enabled && userId ? 'loading' : 'ready'),
         hasMore: visible?.pages.at(-1)?.response.hasMore ?? false,
         hasNewer: visible?.hasNewer ?? false,
