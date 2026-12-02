@@ -137,8 +137,9 @@ export function VrcNotificationCenterHost() {
     /**
      * 抽屉一打开就把星遇的通知中心拉一次。
      *
-     * 节流在 `syncVrccNotesIfDue` 里面：`me/notes` 是「第一份读」，不能跟着
-     * 抽屉开合无限打。写进去之后那边会自己重读一次本地表。
+     * 五分钟前端节流在 `syncVrccNotesIfDue` 里面，后端也已有接口限流。
+     * 一次同步分别消耗 recent 的 `Reads` 与 notes 的 `MoreReads` 各一次，
+     * 两桶各为每个授权每天 1000 次。写进去之后那边会自己重读一次本地表。
      */
     useEffect(() => {
         if (!isCenterOpen) {

@@ -54,11 +54,12 @@ export async function bindVrccNotificationCenterEvents(): Promise<() => void> {
 }
 
 /**
- * `me/notes` 的同步间隔。
+ * 通知中心同步的前端节流间隔。
  *
- * 它是「第一份读」，每个授权每天 1000 次。抽屉的开合频率远高于服务端更新
- * 频率（通知中心本来就不会秒级变化），五分钟一次既够新，也留足余量给星遇
- * 页面自己的请求。
+ * 一次同步分别读取 recent（第一份读 `Reads`）与 notes（第二份读 `MoreReads`），
+ * 各消耗对应桶一次；两份额度各为每个授权每天 1000 次，不是 notes 消耗两次。
+ * 后端已有接口限流；这里仍按五分钟节流抽屉开合触发的同步，为星遇页面的请求
+ * 留出两份额度的余量。
  */
 const NOTES_SYNC_INTERVAL_MS = 5 * 60 * 1000;
 const syncTimes = new Map<string, number>();

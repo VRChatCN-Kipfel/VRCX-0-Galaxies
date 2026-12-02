@@ -455,8 +455,11 @@ impl DesktopVrccRuntime {
 
     /// 兼容命令：同步 recent(false) 与 notes，不发远程 mark 写操作。
     ///
-    /// 只在玩家打开抽屉时调用；两种接口分别落入提醒与 notes 编号空间。
-    /// 旧服务器缺 notes 仍保留 recent，权限或写库失败返回错误而非成功条数。
+    /// 前端打开抽屉时按五分钟节流调用；后端接口限流由共享的 remote 执行。
+    /// 一次同步分别消耗 recent 的 Reads 与 notes 的 MoreReads 各一次，
+    /// 两份额度各为每个授权每天 1000 次；不是 notes 消耗两次。
+    /// 两种接口分别落入提醒与 notes 编号空间。旧服务器缺 notes 仍保留 recent，
+    /// 权限或写库失败返回错误而非成功条数。
     pub async fn sync_notes(&self) -> Result<usize, VrccFailure> {
         // 没连上时直接返回 0：抽屉每次打开都会调它，报错只会在日志里刷噪音。
         if !self.service.snapshot().connected {
@@ -1552,7 +1555,8 @@ fn handle_recent_notices(
 ///
 /// - `desktop: true`：站外提醒的核心诉求，不该因为「VRChat 没开」就被丢掉；
 /// - `vr: true`：戴着头显时也该看到（具体有没有画布由各 overlay 通道自己判断）；
-/// - `tts: true`：交给偏好决定，`notification_tts` 为 `Never` 时不会念。
+/// - `tts: true`：只声明朗读资格；dispatcher 还会与 VrccNotice 的 TTS 规则
+///   （catalog 默认 Off）及全局 `notification_tts` 偏好取交集，不会直接开启朗读。
 ///
 /// `webhook` / `widget` 保持 `false`：这两条通道不在当前功能范围内。
 fn external_notice_delivery(
