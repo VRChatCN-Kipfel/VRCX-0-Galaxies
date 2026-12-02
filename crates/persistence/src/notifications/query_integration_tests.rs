@@ -185,6 +185,86 @@ fn add_app(db: &DatabaseService, owner: &str, id: &str, at: &str) -> Result<(), 
 }
 
 #[test]
+fn mixed_rfc3339_formats_page_both_directions_by_millisecond_key() -> Result<(), Error> {
+    let (_dir, db) = test_db("mixed-epoch-pages")?;
+    let owner = "usr_owner";
+    let values = [
+        ("a", "2026-04-04T00:00:00Z"),
+        ("b", "2026-04-04T00:00:00.000Z"),
+        ("c", "2026-04-04T00:00:00.1Z"),
+        ("d", "2026-04-04T08:00:00.100+08:00"),
+        ("e", "2026-04-04T00:00:00.1239Z"),
+        ("f", "2026-04-04T00:00:00.1234Z"),
+        ("g", "2026-04-04T00:00:00.9999Z"),
+    ];
+    for (id, at) in values {
+        for suffix in ["1", "2", "3"] {
+            let id = format!("{id}{suffix}");
+            match suffix {
+                "1" => add_v1(&db, owner, &id, at, "legacy")?,
+                "2" => add_v2(&db, owner, &id, at, true, "")?,
+                _ => add_app(&db, owner, &id, at)?,
+            }
+        }
+    }
+    // Simulate legacy rows whose derived keys have not yet been populated.
+    for suffix in ["notifications", "notifications_v2", "app_notification_log"] {
+        db.execute_non_query(
+            &format!("UPDATE usrowner_{suffix} SET created_at_ms = 0"),
+            &Default::default(),
+        )?;
+    }
+    crate::galaxies_migrations::run(&db, &crate::migration::NoopProgress)?;
+    let expected = query(&db, owner, 100, 100, false)?
+        .into_iter()
+        .map(|row| row.id)
+        .collect::<Vec<_>>();
+    assert_eq!(&expected[..3], &["g3", "g2", "g1"]);
+    assert_eq!(&expected[3..6], &["f3", "f2", "f1"]);
+    for size in [1, 2, 4] {
+        let mut before = None;
+        let mut descending = Vec::new();
+        for _ in 0..30 {
+            let rows = query_page(&db, owner, size, before.as_ref())?;
+            if rows.is_empty() {
+                break;
+            }
+            let last = rows.last().unwrap();
+            before = Some((last.created_at.clone(), last.id.clone()));
+            descending.extend(rows.into_iter().map(|row| row.id));
+        }
+        assert_eq!(descending, expected);
+        let mut after = ("2026-04-03T00:00:00Z".to_owned(), String::new());
+        let mut ascending = Vec::new();
+        for _ in 0..30 {
+            let rows =
+                notification_list_query(&db, after_query_input(owner, &after.0, &after.1, size))?;
+            if rows.is_empty() {
+                break;
+            }
+            after = (rows[0].created_at.clone(), rows[0].id.clone());
+            ascending.extend(rows.into_iter().rev().map(|row| row.id));
+        }
+        assert_eq!(
+            ascending,
+            expected.iter().rev().cloned().collect::<Vec<_>>()
+        );
+    }
+    let mut invalid = after_query_input(owner, "not-a-date", "a1", 2);
+    assert!(matches!(
+        notification_list_query(&db, invalid),
+        Err(Error::InvalidData(_))
+    ));
+    invalid = after_query_input(owner, "", "", 2);
+    invalid.before_created_at = "not-a-date".into();
+    assert!(matches!(
+        notification_list_query(&db, invalid),
+        Err(Error::InvalidData(_))
+    ));
+    Ok(())
+}
+
+#[test]
 fn after_cursor_walks_equal_timestamp_history_without_duplicates_or_gaps() -> Result<(), Error> {
     let (_dir, db) = test_db("after-ties")?;
     let owner = "usr_owner";

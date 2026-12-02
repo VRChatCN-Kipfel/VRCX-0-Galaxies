@@ -1,6 +1,9 @@
 mod query;
 mod schema;
+mod time;
 mod types;
+
+pub(crate) use time::{notification_epoch_ms, parse_notification_epoch_ms};
 mod write;
 
 pub use query::{

@@ -67,6 +67,73 @@ fn add_version_pair(db: &DatabaseService, user_id: &str, id: &str) -> Result<(),
 }
 
 #[test]
+fn notification_epoch_keys_follow_insert_upsert_and_patch_without_changing_text(
+) -> Result<(), Error> {
+    let (_dir, db) = test_db("epoch-write")?;
+    let at = "2026-04-04T08:00:00.1239+08:00";
+    notification_add_v1(
+        &db,
+        "usr_self".into(),
+        json!({"id":"v1", "created_at":at, "type":"invite"}),
+    )?;
+    notification_add_v2(
+        &db,
+        "usr_self".into(),
+        json!({"id":"v2", "createdAt":at, "type":"invite", "seen":true}),
+    )?;
+    crate::realtime::write_realtime_batch(
+        &db,
+        &crate::ownership::OwnerId::new("usr_self"),
+        &crate::realtime::RealtimePersistenceBatch {
+            app_notification_upserts: vec![AppNotification {
+                id: "app".into(),
+                created_at: at.into(),
+                r#type: "groupChange".into(),
+                subject_id: String::new(),
+                subject_name: String::new(),
+                image_url: String::new(),
+                message_key: "test".into(),
+                message_params: Default::default(),
+            }],
+            ..Default::default()
+        },
+    )?;
+    for suffix in ["notifications", "notifications_v2", "app_notification_log"] {
+        let rows = db.execute(
+            &format!("SELECT created_at, created_at_ms FROM usrself_{suffix}"),
+            &Default::default(),
+        )?;
+        assert_eq!(rows[0][0], at);
+        assert_eq!(rows[0][1], 1_775_260_800_123_i64);
+    }
+    notification_add_v2(
+        &db,
+        "usr_self".into(),
+        json!({"id":"v2", "createdAt":"2026-04-04T00:00:00.9999Z", "type":"invite"}),
+    )?;
+    crate::realtime::write_realtime_batch(
+        &db,
+        &crate::ownership::OwnerId::new("usr_self"),
+        &crate::realtime::RealtimePersistenceBatch {
+            notification_v2_updates: vec![NotificationV2Update {
+                id: "v2".into(),
+                received_at: at.into(),
+                updates: json!({"createdAt":"1969-12-31T23:59:59.9999Z"}),
+            }],
+            ..Default::default()
+        },
+    )?;
+    let rows = db.execute(
+        "SELECT created_at, created_at_ms, seen FROM usrself_notifications_v2",
+        &Default::default(),
+    )?;
+    assert_eq!(rows[0][0], "1969-12-31T23:59:59.9999Z");
+    assert_eq!(rows[0][1], -1);
+    assert_eq!(rows[0][2], 1);
+    Ok(())
+}
+
+#[test]
 fn notification_add_v1_maps_legacy_fields_and_preserves_the_first_insert() -> Result<(), Error> {
     let (_dir, db) = test_db("v1-insert")?;
 

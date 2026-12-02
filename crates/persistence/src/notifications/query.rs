@@ -29,7 +29,7 @@ fn notification_ordered_select_sql(
     let limit_sql = if limit { " LIMIT @limit" } else { "" };
     let direction = if after { "ASC" } else { "DESC" };
     format!(
-        "SELECT {} FROM {table}{where_sql} ORDER BY created_at {direction}, id {direction}{limit_sql}",
+        "SELECT {} FROM {table}{where_sql} ORDER BY created_at_ms {direction}, id {direction}{limit_sql}",
         columns.join(", ")
     )
 }
@@ -47,7 +47,7 @@ fn notification_filter_params(
     filters: &[String],
     search: &str,
     search_columns: &[&str],
-    cursor: Option<(&str, &str, bool)>,
+    cursor: Option<(i64, &str, bool)>,
 ) -> (String, DbParams) {
     let mut params = HashMap::new();
     let mut clauses = Vec::new();
@@ -81,25 +81,21 @@ fn notification_filter_params(
         ));
     }
 
-    if let Some((created_at, id, after)) = cursor {
-        let created_at = created_at.trim();
+    if let Some((created_at_ms, id, after)) = cursor {
         let id = id.trim();
-        if !created_at.is_empty() {
-            let direction = if after { "after" } else { "before" };
-            let operator = if after { ">" } else { "<" };
-            let time_param = format!("@{direction}_created_at");
-            let id_param = format!("@{direction}_id");
-            params.insert(time_param.clone(), Value::String(created_at.to_string()));
-            if id.is_empty() {
-                // 时间单段游标严格跨过该时刻；不重不漏需要同时带 id。
-                clauses.push(format!("created_at {operator} {time_param}"));
-            } else {
-                params.insert(id_param.clone(), Value::String(id.to_string()));
-                clauses.push(format!(
-                    "(created_at {operator} {time_param} \
-                     OR (created_at = {time_param} AND id {operator} {id_param}))"
-                ));
-            }
+        let direction = if after { "after" } else { "before" };
+        let operator = if after { ">" } else { "<" };
+        let time_param = format!("@{direction}_created_at_ms");
+        let id_param = format!("@{direction}_id");
+        params.insert(time_param.clone(), Value::from(created_at_ms));
+        if id.is_empty() {
+            // A time-only cursor skips the entire millisecond, by contract.
+            clauses.push(format!("created_at_ms {operator} {time_param}"));
+        } else {
+            params.insert(id_param.clone(), Value::String(id.to_string()));
+            clauses.push(format!(
+                "(created_at_ms, id) {operator} ({time_param}, {id_param})"
+            ));
         }
     }
 
@@ -111,9 +107,7 @@ fn notification_filter_params(
 }
 
 fn notification_date_millis(value: &str) -> i64 {
-    DateTime::parse_from_rfc3339(value)
-        .map(|date| date.timestamp_millis())
-        .unwrap_or(0)
+    super::notification_epoch_ms(value)
 }
 
 fn notification_expires_at_expired(value: &str, now: DateTime<Utc>) -> bool {
@@ -426,6 +420,25 @@ fn query_notification_list(
             "notification before or after cursor cannot include unseen expansion".into(),
         ));
     }
+    let cursor_text = if after {
+        query.after_created_at.trim()
+    } else {
+        query.before_created_at.trim()
+    };
+    let cursor_ms = if cursor_text.is_empty() {
+        if !query.before_id.trim().is_empty() {
+            return Err(Error::InvalidData(
+                "notification before_id requires before_created_at".into(),
+            ));
+        }
+        None
+    } else {
+        Some(
+            super::parse_notification_epoch_ms(cursor_text).ok_or_else(|| {
+                Error::InvalidData("notification cursor requires a valid RFC3339 timestamp".into())
+            })?,
+        )
+    };
     let user_id = normalize_text(query.user_id);
     if user_id.is_empty() {
         return Ok(Vec::new());
@@ -475,19 +488,17 @@ fn query_notification_list(
         .chain(json_search_fields.iter().map(String::as_str))
         .collect::<Vec<_>>();
     // 三张表都在 SQL 限页前应用游标；after 必须 ASC 取紧邻页，不能从最新扫描。
-    let cursor = if after {
-        Some((
-            query.after_created_at.as_str(),
-            query.after_id.as_str(),
-            true,
-        ))
-    } else {
-        Some((
-            query.before_created_at.as_str(),
-            query.before_id.as_str(),
-            false,
-        ))
-    };
+    let cursor = cursor_ms.map(|ms| {
+        (
+            ms,
+            if after {
+                query.after_id.as_str()
+            } else {
+                query.before_id.as_str()
+            },
+            after,
+        )
+    });
     let (mut v1_where_sql, mut v1_params) =
         notification_filter_params(&query.filters, &search, &v1_search_columns, cursor);
     let (mut v2_where_sql, mut v2_params) =

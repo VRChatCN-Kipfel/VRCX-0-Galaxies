@@ -13,7 +13,7 @@ pub(crate) use preserved::{
     fill_missing_preserved_config, read_preserved_config, write_preserved_config,
 };
 pub use repository::{
-    ensure_config_table, get_bool, get_json, get_raw, get_string, remove, set_bool, set_json,
-    set_string, ConfigRepository,
+    ensure_config_table, get_bool, get_existing_raw, get_json, get_raw, get_string, remove,
+    set_bool, set_json, set_string, ConfigRepository,
 };
 pub use types::{resolve_config_key, ConfigKey, ConfigMutation, ConfigReadEntry, ConfigWriteEntry};

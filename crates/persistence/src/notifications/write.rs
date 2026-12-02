@@ -48,6 +48,7 @@ fn notification_v1_params(notification: &Value, force_active: bool) -> Result<Db
     let seen = object_field_bool(notification, "seen") || expired;
     Ok(ParamsBuilder::new()
         .set("id", id)
+        .set("created_at_ms", super::notification_epoch_ms(&created_at))
         .set("created_at", created_at)
         .set("type", notification_type)
         .set(
@@ -98,13 +99,11 @@ fn write_notification_v1(
     replace: bool,
 ) -> Result<(), Error> {
     let table = format!("{user_prefix}_notifications");
+    let columns = [NOTIFICATION_V1_COLUMNS, &["created_at_ms"]].concat();
     let sql = if replace {
-        let insert = insert_or_replace_sql(&table, NOTIFICATION_V1_COLUMNS).replacen(
-            "INSERT OR REPLACE",
-            "INSERT",
-            1,
-        );
-        let updates = NOTIFICATION_V1_COLUMNS
+        let insert =
+            insert_or_replace_sql(&table, &columns).replacen("INSERT OR REPLACE", "INSERT", 1);
+        let updates = columns
             .iter()
             .filter(|column| **column != "id" && **column != "seen")
             .map(|column| format!("{column} = excluded.{column}"))
@@ -115,7 +114,7 @@ fn write_notification_v1(
             .join(", ");
         format!("{insert} ON CONFLICT(id) DO UPDATE SET {updates}")
     } else {
-        insert_or_ignore_sql(&table, NOTIFICATION_V1_COLUMNS)
+        insert_or_ignore_sql(&table, &columns)
     };
     target.execute_non_query(&sql, &params)?;
     Ok(())
@@ -190,12 +189,9 @@ pub fn notification_add_v2(
     }
 
     let table = format!("{user_prefix}_notifications_v2");
-    let insert = insert_or_replace_sql(&table, NOTIFICATION_V2_COLUMNS).replacen(
-        "INSERT OR REPLACE",
-        "INSERT",
-        1,
-    );
-    let updates = NOTIFICATION_V2_COLUMNS
+    let columns = [NOTIFICATION_V2_COLUMNS, &["created_at_ms"]].concat();
+    let insert = insert_or_replace_sql(&table, &columns).replacen("INSERT OR REPLACE", "INSERT", 1);
+    let updates = columns
         .iter()
         .filter(|column| **column != "id" && **column != "seen")
         .map(|column| format!("{column} = excluded.{column}"))
@@ -213,6 +209,13 @@ pub fn notification_add_v2(
         &sql,
         &ParamsBuilder::new()
             .set("id", id)
+            .set(
+                "created_at_ms",
+                super::notification_epoch_ms(&object_field_string(
+                    &notification,
+                    &["createdAt", "created_at"],
+                )),
+            )
             .set(
                 "created_at",
                 object_field_optional_string(&notification, &["createdAt", "created_at"]),
@@ -531,10 +534,18 @@ pub(crate) fn insert_app_notification(
     let affected = tx.execute_non_query(
         &insert_or_ignore_sql(
             &format!("{user_prefix}_app_notification_log"),
-            crate::notifications::APP_NOTIFICATION_COLUMNS,
+            &[
+                crate::notifications::APP_NOTIFICATION_COLUMNS,
+                &["created_at_ms"],
+            ]
+            .concat(),
         ),
         &ParamsBuilder::new()
             .set("id", notification.id.clone())
+            .set(
+                "created_at_ms",
+                super::notification_epoch_ms(&notification.created_at),
+            )
             .set("created_at", notification.created_at.clone())
             .set("type", notification.r#type.clone())
             .set("subject_id", notification.subject_id.clone())
@@ -568,9 +579,10 @@ pub(crate) fn upsert_notification_v1(
         bool_field(notification.get("$isExpired")) || bool_field(notification.get("expired"));
     let seen = bool_field(notification.get("seen")) || expired;
     tx.execute_non_query(
-        &format!("INSERT OR IGNORE INTO {user_prefix}_notifications (id, created_at, type, sender_user_id, sender_username, receiver_user_id, message, world_id, world_name, image_url, invite_message, request_message, response_message, location, expired, seen) VALUES (@id, @created_at, @type, @sender_user_id, @sender_username, @receiver_user_id, @message, @world_id, @world_name, @image_url, @invite_message, @request_message, @response_message, @location, @expired, @seen)"),
+        &format!("INSERT OR IGNORE INTO {user_prefix}_notifications (id, created_at, created_at_ms, type, sender_user_id, sender_username, receiver_user_id, message, world_id, world_name, image_url, invite_message, request_message, response_message, location, expired, seen) VALUES (@id, @created_at, @created_at_ms, @type, @sender_user_id, @sender_username, @receiver_user_id, @message, @world_id, @world_name, @image_url, @invite_message, @request_message, @response_message, @location, @expired, @seen)"),
         &ParamsBuilder::new()
             .set("id", id)
+            .set("created_at_ms", super::notification_epoch_ms(&created_at))
             .set("created_at", created_at)
             .set("type", notification_type)
             .set("sender_user_id", notification.text_field("senderUserId"))
@@ -611,9 +623,10 @@ pub(crate) fn upsert_notification_v2(
     }
     let details_update = notification_details_update(&format!("{user_prefix}_notifications_v2"));
     tx.execute_non_query(
-        &format!("INSERT INTO {user_prefix}_notifications_v2 (id, created_at, updated_at, expires_at, type, link, link_text, message, title, image_url, seen, sender_user_id, sender_username, data, responses, details) VALUES (@id, @created_at, @updated_at, @expires_at, @type, @link, @link_text, @message, @title, @image_url, @seen, @sender_user_id, @sender_username, @data, @responses, @details) ON CONFLICT(id) DO UPDATE SET created_at = excluded.created_at, updated_at = excluded.updated_at, expires_at = excluded.expires_at, type = excluded.type, link = excluded.link, link_text = excluded.link_text, message = excluded.message, title = excluded.title, image_url = excluded.image_url, seen = MAX({user_prefix}_notifications_v2.seen, excluded.seen), sender_user_id = excluded.sender_user_id, sender_username = excluded.sender_username, data = excluded.data, responses = excluded.responses, details = {details_update}"),
+        &format!("INSERT INTO {user_prefix}_notifications_v2 (id, created_at, created_at_ms, updated_at, expires_at, type, link, link_text, message, title, image_url, seen, sender_user_id, sender_username, data, responses, details) VALUES (@id, @created_at, @created_at_ms, @updated_at, @expires_at, @type, @link, @link_text, @message, @title, @image_url, @seen, @sender_user_id, @sender_username, @data, @responses, @details) ON CONFLICT(id) DO UPDATE SET created_at = excluded.created_at, created_at_ms = excluded.created_at_ms, updated_at = excluded.updated_at, expires_at = excluded.expires_at, type = excluded.type, link = excluded.link, link_text = excluded.link_text, message = excluded.message, title = excluded.title, image_url = excluded.image_url, seen = MAX({user_prefix}_notifications_v2.seen, excluded.seen), sender_user_id = excluded.sender_user_id, sender_username = excluded.sender_username, data = excluded.data, responses = excluded.responses, details = {details_update}"),
         &ParamsBuilder::new()
             .set("id", id)
+            .set("created_at_ms", super::notification_epoch_ms(&created_at))
             .set("created_at", created_at)
             .set("updated_at", notification.text_field("updatedAt"))
             .set("expires_at", notification.text_field("expiresAt"))
@@ -689,6 +702,13 @@ pub(crate) fn update_notification_v2(
             assignments.push(format!("{column} = @{column}"));
             params = params.set(column, value.clone());
         }
+    }
+    if let Some(value) = updates.get("createdAt") {
+        assignments.push("created_at_ms = @created_at_ms".to_string());
+        params = params.set(
+            "created_at_ms",
+            super::notification_epoch_ms(value.as_str().unwrap_or("")),
+        );
     }
     if let Some(value) = updates.get("seen") {
         assignments.push("seen = @seen".to_string());
