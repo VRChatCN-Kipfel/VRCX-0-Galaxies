@@ -10,7 +10,8 @@ import { isNotificationExpired } from '@/shared/utils/notificationSeen';
 import { useRuntimeStore } from '@/state/runtimeStore';
 import {
     captureNotificationScope,
-    subscribeNotificationRowMutations
+    subscribeNotificationRowMutations,
+    useVrcNotificationStore
 } from '@/state/vrcNotificationStore';
 
 import { useNotificationHistoryOverlay } from './useNotificationHistoryOverlay';
@@ -28,6 +29,7 @@ type PendingWindow = {
     scopeKey: string;
     pages: Page[];
     hasNewer: boolean;
+    hasNewLatest: boolean;
     status: 'loading' | 'ready' | 'error';
     totalCount: number;
     queriedAt: string;
@@ -49,6 +51,9 @@ export function usePendingNotifications(
     const state = useRef<PendingWindow | null>(null);
     const generation = useRef(0);
     const busy = useRef(false);
+    const latestIds = useRef(new Set<NotificationRow['id']>());
+    const latestAnchor = useRef<NotificationRow | undefined>(undefined);
+    const drainRefresh = useRef<(() => void) | undefined>(undefined);
     const failed = useRef<Operation>('latest');
     const publish = useCallback((next: PendingWindow | null) => {
         state.current = next;
@@ -93,6 +98,7 @@ export function usePendingNotifications(
                           scopeKey,
                           pages: [],
                           hasNewer: false,
+                          hasNewLatest: false,
                           status: 'loading',
                           totalCount: 0,
                           queriedAt: ''
@@ -142,6 +148,10 @@ export function usePendingNotifications(
                 let hasNewer = current?.hasNewer ?? false;
                 if (operation === 'latest') {
                     pages = [page];
+                    latestIds.current = new Set(
+                        response.rows.map((row) => row.id)
+                    );
+                    latestAnchor.current = response.rows[0];
                     hasNewer = false;
                 } else if (operation === 'older') {
                     pages = response.rows.length
@@ -189,6 +199,10 @@ export function usePendingNotifications(
                     scopeKey,
                     pages,
                     hasNewer,
+                    hasNewLatest:
+                        operation === 'latest'
+                            ? false
+                            : (current?.hasNewLatest ?? false),
                     status: 'ready',
                     totalCount: response.totalCount,
                     queriedAt: response.queriedAt
@@ -196,7 +210,10 @@ export function usePendingNotifications(
             } catch {
                 if (valid()) publish({ ...state.current!, status: 'error' });
             } finally {
-                if (valid()) busy.current = false;
+                if (valid()) {
+                    busy.current = false;
+                    drainRefresh.current?.();
+                }
             }
         },
         [enabled, userId, scopeKey, epoch, publish]
@@ -212,67 +229,151 @@ export function usePendingNotifications(
         return invalidate;
     }, [enabled, userId, scopeKey, epoch, run, publish, invalidate]);
 
-    // Successful row mutations update the overlay immediately. One deferred bounded
-    // query refreshes only the authoritative count, never app badges or the history.
+    // Store rows are a read-only revision signal, never a source of pending entities.
+    // Stable subscriptions coalesce arrivals and confirmed mutations into one query.
     useEffect(() => {
         let timer: ReturnType<typeof setTimeout> | undefined;
-        let countTicket = 0;
-        const unsubscribe = subscribeNotificationRowMutations((mutation) => {
+        let refreshTicket = 0;
+        let dirty = false;
+        let refreshing = false;
+        let disposed = false;
+        const inScope = () => {
             const scope = captureNotificationScope();
+            return enabled &&
+                userId &&
+                scope?.currentUserId === userId &&
+                scope.currentUserEndpoint === String(endpoint ?? '')
+                ? scope
+                : null;
+        };
+        const refresh = () => {
+            timer = undefined;
+            if (disposed || !dirty || refreshing || busy.current) return;
+            const scope = inScope();
+            const snapshot = state.current;
             if (
-                !enabled ||
-                !userId ||
-                mutation.scope.currentUserId !== userId ||
-                mutation.scope.currentUserEndpoint !== String(endpoint ?? '') ||
-                scope?.generation !== mutation.scope.generation
+                !scope ||
+                snapshot?.scopeKey !== scopeKey ||
+                !snapshot.pages.length
             )
                 return;
-            ++countTicket;
-            if (timer) clearTimeout(timer);
-            const ticket = countTicket;
-            timer = setTimeout(() => {
-                const snapshot = state.current;
-                if (snapshot?.scopeKey !== scopeKey || !snapshot.pages.length)
-                    return;
-                const requestGeneration = generation.current;
-                const page = snapshot.pages.at(-1)!;
-                void queryPendingNotifications({
-                    userId,
-                    limit: PENDING_PAGE_SIZE,
-                    ...(page.before ? { before: page.before } : {}),
-                    ...(page.after ? { after: page.after } : {})
-                }).then(
+            dirty = false;
+            refreshing = true;
+            const ticket = refreshTicket;
+            const requestGeneration = generation.current;
+            const requestPages = snapshot.pages;
+            void queryPendingNotifications({ userId, limit: PENDING_PAGE_SIZE })
+                .then(
                     (response) => {
-                        const currentScope = captureNotificationScope();
+                        const currentScope = inScope();
+                        const current = state.current;
                         if (
-                            ticket !== countTicket ||
+                            disposed ||
+                            ticket !== refreshTicket ||
                             requestGeneration !== generation.current ||
                             active.current.scopeKey !== scopeKey ||
                             active.current.epoch !== epoch ||
-                            currentScope?.generation !==
-                                mutation.scope.generation ||
-                            currentScope.currentUserId !== userId ||
-                            currentScope.currentUserEndpoint !==
-                                String(endpoint ?? '') ||
-                            state.current?.scopeKey !== scopeKey
+                            currentScope?.generation !== scope.generation ||
+                            current?.scopeKey !== scopeKey ||
+                            response.rows.length > PENDING_PAGE_SIZE ||
+                            (response.hasMore && !response.nextCursor)
                         )
                             return;
-                        publish({
-                            ...state.current,
-                            totalCount: response.totalCount,
-                            queriedAt: response.queriedAt
-                        });
+                        if (current.pages !== requestPages) {
+                            dirty = true;
+                            return;
+                        }
+                        // Only genuinely new pending IDs replace the latest window.
+                        // Seen/deleted mutations retain raw paging anchors via the overlay.
+                        const first = response.rows[0];
+                        const anchor = latestAnchor.current;
+                        const time = (row: NotificationRow) =>
+                            Date.parse(
+                                String(
+                                    row.cursorCreatedAt ?? row.createdAt ?? ''
+                                )
+                            );
+                        const hasArrival = Boolean(
+                            first &&
+                            !latestIds.current.has(first.id) &&
+                            (!anchor ||
+                                time(first) > time(anchor) ||
+                                (time(first) === time(anchor!) &&
+                                    String(first.id) > String(anchor!.id)))
+                        );
+                        const atLatest =
+                            !current.hasNewer &&
+                            !current.pages[0]?.before &&
+                            !current.pages[0]?.after;
+                        if (hasArrival && atLatest) {
+                            latestIds.current = new Set(
+                                response.rows.map((row) => row.id)
+                            );
+                            latestAnchor.current = response.rows[0];
+                            publish({
+                                ...current,
+                                pages: [{ response }],
+                                hasNewer: false,
+                                hasNewLatest: false,
+                                totalCount: response.totalCount,
+                                queriedAt: response.queriedAt
+                            });
+                        } else {
+                            publish({
+                                ...current,
+                                hasNewLatest:
+                                    current.hasNewLatest || hasArrival,
+                                totalCount: response.totalCount,
+                                queriedAt: response.queriedAt
+                            });
+                        }
                     },
                     () => {
-                        /* Keep the last confirmed count on refresh failure. */
+                        /* Keep the last confirmed window/count on refresh failure. */
                     }
-                );
-            }, 150);
-        });
-        return () => {
-            ++countTicket;
+                )
+                .finally(() => {
+                    refreshing = false;
+                    if (!disposed && dirty && !timer)
+                        timer = setTimeout(refresh, 150);
+                });
+        };
+        const schedule = () => {
+            if (!inScope()) return;
+            dirty = true;
+            ++refreshTicket;
             if (timer) clearTimeout(timer);
-            unsubscribe();
+            timer = setTimeout(refresh, 150);
+        };
+        drainRefresh.current = () => {
+            if (dirty && !timer && !refreshing)
+                timer = setTimeout(refresh, 150);
+        };
+        const unsubscribeRows = useVrcNotificationStore.subscribe(
+            (next, previous) => {
+                if (next.rows !== previous.rows) schedule();
+            }
+        );
+        const unsubscribeMutations = subscribeNotificationRowMutations(
+            (mutation) => {
+                const scope = inScope();
+                if (
+                    scope &&
+                    mutation.scope.generation === scope.generation &&
+                    mutation.scope.currentUserId === userId &&
+                    mutation.scope.currentUserEndpoint ===
+                        String(endpoint ?? '')
+                )
+                    schedule();
+            }
+        );
+        return () => {
+            disposed = true;
+            ++refreshTicket;
+            if (timer) clearTimeout(timer);
+            drainRefresh.current = undefined;
+            unsubscribeRows();
+            unsubscribeMutations();
         };
     }, [enabled, userId, endpoint, scopeKey, epoch, publish]);
 
@@ -312,6 +413,7 @@ export function usePendingNotifications(
         status: visible?.status ?? (enabled && userId ? 'loading' : 'ready'),
         hasMore: visible?.pages.at(-1)?.response.hasMore ?? false,
         hasNewer: visible?.hasNewer ?? false,
+        hasNewLatest: visible?.hasNewLatest ?? false,
         pageCount: visible?.pages.length ?? 0,
         deltaCount: overlay.deltaCount,
         loadOlder: useCallback(() => run('older'), [run]),

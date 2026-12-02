@@ -622,16 +622,26 @@ export function NotificationDrawerList({
                                                 {t('table.pagination.previous')}
                                             </button>
                                         ) : null}
-                                        {pending.hasNewer ? (
+                                        {pending.hasNewer ||
+                                        pending.hasNewLatest ? (
                                             <button
                                                 type="button"
+                                                data-pending-latest={
+                                                    pending.hasNewLatest
+                                                        ? 'new'
+                                                        : 'available'
+                                                }
                                                 disabled={
                                                     pending.status === 'loading'
                                                 }
-                                                onClick={() =>
-                                                    void pending.reloadLatest()
-                                                }
+                                                onClick={() => {
+                                                    virtualVrchat.scrollToStart();
+                                                    void pending.reloadLatest();
+                                                }}
                                             >
+                                                {pending.hasNewLatest
+                                                    ? '• '
+                                                    : ''}
                                                 {t('view.friend_log.latest')}
                                             </button>
                                         ) : null}
