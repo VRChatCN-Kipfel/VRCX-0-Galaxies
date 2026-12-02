@@ -452,6 +452,12 @@ fn query_notification_list(
         500
     };
     let final_limit = if query.limit > 0 { query.limit } else { 500 };
+    // 每表候选窗口必须覆盖最终页，避免单表有更多记录却返回短页伪终止。
+    if per_table_limit < final_limit {
+        return Err(Error::InvalidData(format!(
+            "notification resolved perTableLimit ({per_table_limit}) must be at least finalLimit ({final_limit})"
+        )));
+    }
     let search = normalize_text(query.search);
     let now = Utc::now();
 

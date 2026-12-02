@@ -545,7 +545,69 @@ fn merged_notification_list_keeps_original_v2_precedence_and_global_order() -> R
 }
 
 #[test]
-fn unseen_expansion_keeps_unexpired_rows_beyond_the_per_table_window() -> Result<(), Error> {
+fn resolved_per_table_limit_must_cover_final_limit() -> Result<(), Error> {
+    let (_dir, db) = test_db("resolved-limits")?;
+    let owner = "usr_owner";
+    add_v2(&db, owner, "only", "2026-04-04T00:00:00Z", false, "")?;
+    // 非正值各自回退 500；比较必须在回退之后进行。
+    for (per_table_limit, limit) in [(1, 2), (499, 0), (0, 501), (-1, 501), (499, -1)] {
+        for include_unseen in [false, true] {
+            assert!(
+                matches!(query(&db, owner, per_table_limit, limit, include_unseen), Err(Error::InvalidData(message)) if message.contains("resolved perTableLimit") && message.contains("finalLimit")),
+                "per_table_limit={per_table_limit}, limit={limit}, include_unseen={include_unseen}"
+            );
+        }
+    }
+    for (per_table_limit, limit) in [
+        (0, 0),
+        (-1, -1),
+        (0, 500),
+        (500, 0),
+        (0, 1),
+        (501, 0),
+        (2, 2),
+        (3, 2),
+    ] {
+        assert_eq!(query(&db, owner, per_table_limit, limit, false)?.len(), 1);
+    }
+    Ok(())
+}
+
+#[test]
+fn after_single_table_candidates_do_not_fake_a_short_terminal_page() -> Result<(), Error> {
+    let (_dir, db) = test_db("after-single-table-limits")?;
+    let owner = "usr_owner";
+    let at = "2026-04-04T00:00:00Z";
+    for index in 0..6 {
+        add_v2(&db, owner, &format!("n{index}"), at, true, "")?;
+    }
+    let mut invalid = after_query_input(owner, at, "m", 3);
+    invalid.per_table_limit = 2;
+    assert!(
+        matches!(notification_list_query(&db, invalid), Err(Error::InvalidData(message)) if message.contains("resolved perTableLimit") && message.contains("finalLimit"))
+    );
+    // 同一毫秒的复合游标从全部 n* 行之前开始；时间单段会严格跳过整毫秒。
+    let mut cursor_id = "m".to_string();
+    let mut collected = Vec::new();
+    let mut lengths = Vec::new();
+    for _ in 0..4 {
+        let rows = notification_list_query(&db, after_query_input(owner, at, &cursor_id, 3))?;
+        lengths.push(rows.len());
+        if let Some(first) = rows.first() {
+            cursor_id = first.id.clone();
+        }
+        collected.extend(rows.into_iter().rev().map(|row| row.id));
+        if *lengths.last().unwrap() < 3 {
+            break;
+        }
+    }
+    assert_eq!(lengths, vec![3, 3, 0]);
+    assert_eq!(collected, (0..6).map(|i| format!("n{i}")).collect::<Vec<_>>());
+    Ok(())
+}
+
+#[test]
+fn unseen_expansion_respects_resolved_limit_contract() -> Result<(), Error> {
     let (_dir, db) = test_db("unseen")?;
     let user_id = "usr_owner";
     add_v2(
@@ -573,15 +635,21 @@ fn unseen_expansion_keeps_unexpired_rows_beyond_the_per_table_window() -> Result
         "2000-01-01T00:00:00Z",
     )?;
 
+    for include_unseen in [false, true] {
+        assert!(matches!(
+            query(&db, user_id, 1, 10, include_unseen),
+            Err(Error::InvalidData(_))
+        ));
+        assert_eq!(
+            query(&db, user_id, 1, 1, include_unseen)?
+                .iter()
+                .map(|row| row.id.as_str())
+                .collect::<Vec<_>>(),
+            vec!["seen-newest"]
+        );
+    }
     assert_eq!(
-        query(&db, user_id, 1, 10, false)?
-            .iter()
-            .map(|row| row.id.as_str())
-            .collect::<Vec<_>>(),
-        vec!["seen-newest"]
-    );
-    assert_eq!(
-        query(&db, user_id, 1, 10, true)?
+        query(&db, user_id, 2, 2, true)?
             .iter()
             .map(|row| row.id.as_str())
             .collect::<Vec<_>>(),
@@ -1047,12 +1115,15 @@ fn source_condition_also_filters_unseen_expansion_and_combines_with_search_and_t
         input.source = source.into();
         input.limit = 50;
         input.include_unseen = true;
+        assert!(matches!(
+            notification_list_query(&db, input),
+            Err(Error::InvalidData(_))
+        ));
+        let mut input = search_query_input(owner, "needle", 50);
+        input.source = source.into();
+        input.include_unseen = true;
         let rows = notification_list_query(&db, input)?;
-        assert_eq!(
-            rows.len(),
-            3,
-            "unseen expansion must reach beyond per-table LIMIT"
-        );
+        assert_eq!(rows.len(), 3);
         assert!(rows
             .iter()
             .all(|row| row.r#type == kind && row.message == "needle"));
@@ -1300,13 +1371,23 @@ fn search_only_fixed_fields_and_unseen_expansion_share_the_same_contract() -> Re
             ..search_query_input(owner, "needle", 1)
         },
     )?;
-    // 扩展仍由最终limit截断；扩大最终limit，保持每表窗口为1。
+    // 未读扩展也不能绕过候选窗口合同；扩大最终页时同步扩大每表窗口。
+    assert!(matches!(
+        notification_list_query(
+            &db,
+            NotificationListQueryInput {
+                include_unseen: true,
+                limit: 50,
+                ..search_query_input(owner, "needle", 1)
+            },
+        ),
+        Err(Error::InvalidData(_))
+    ));
     let expanded_all = notification_list_query(
         &db,
         NotificationListQueryInput {
             include_unseen: true,
-            limit: 50,
-            ..search_query_input(owner, "needle", 1)
+            ..search_query_input(owner, "needle", 50)
         },
     )?;
     assert_eq!(expanded.len(), 1);
