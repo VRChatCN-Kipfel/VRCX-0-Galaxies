@@ -2,6 +2,8 @@ use crate::migration::{Migration, MigrationTx, Step};
 use crate::notifications::notification_epoch_ms;
 use crate::{Error, Result};
 
+const BATCH_SIZE: usize = 500;
+
 const SUFFIXES: [&str; 3] = ["notifications", "notifications_v2", "app_notification_log"];
 
 pub(super) fn migration() -> Migration {
@@ -17,23 +19,16 @@ pub(super) fn migration() -> Migration {
                         "ALTER TABLE {table} ADD COLUMN created_at_ms INTEGER"
                     ))?;
                 }
-                // rowid is an integer selected from SQLite, not interpolated external text.
-                for row in tx.query(&format!("SELECT rowid, created_at FROM {table}"))? {
-                    let rowid = row
-                        .first()
-                        .and_then(|value| value.as_i64())
-                        .ok_or_else(|| {
-                            Error::InvalidData(
-                                "Notification migration requires integer rowid".into(),
-                            )
-                        })?;
+                visit_notification_rows(tx, &table, "created_at", |rowid, row| {
                     let ms = notification_epoch_ms(
                         row.get(1).and_then(|value| value.as_str()).unwrap_or(""),
                     );
+                    // rowid is an integer selected from SQLite, never external text.
                     tx.execute_non_query(&format!(
                         "UPDATE {table} SET created_at_ms = {ms} WHERE rowid = {rowid}"
                     ))?;
-                }
+                    Ok(())
+                })?;
                 for sql in crate::realtime::notification_time_index_statements(&table, v2) {
                     tx.execute_non_query(&sql)?;
                 }
@@ -42,23 +37,64 @@ pub(super) fn migration() -> Migration {
         }))
         .verify(|tx, _| {
             for (table, _) in notification_tables(tx)? {
-                for row in tx.query(&format!(
-                    "SELECT created_at, created_at_ms, typeof(created_at_ms) FROM {table}"
-                ))? {
-                    let expected = notification_epoch_ms(
-                        row.first().and_then(|value| value.as_str()).unwrap_or(""),
-                    );
-                    if row.get(1).and_then(|value| value.as_i64()) != Some(expected)
-                        || row.get(2).and_then(|value| value.as_str()) != Some("integer")
-                    {
-                        return Err(Error::InvalidData(format!(
-                            "Notification epoch verification failed for {table}"
-                        )));
-                    }
-                }
+                visit_notification_rows(
+                    tx,
+                    &table,
+                    "created_at, created_at_ms, typeof(created_at_ms)",
+                    |_, row| {
+                        let expected = notification_epoch_ms(
+                            row.get(1).and_then(|value| value.as_str()).unwrap_or(""),
+                        );
+                        if row.get(2).and_then(|value| value.as_i64()) != Some(expected)
+                            || row.get(3).and_then(|value| value.as_str()) != Some("integer")
+                        {
+                            return Err(Error::InvalidData(format!(
+                                "Notification epoch verification failed for {table}"
+                            )));
+                        }
+                        Ok(())
+                    },
+                )?;
             }
             Ok(())
         })
+}
+
+/// Bound retained row data for both backfill and verification. The first page has
+/// no lower bound: SQLite permits zero and negative rowids in legacy tables.
+fn visit_notification_rows(
+    tx: &dyn MigrationTx,
+    table: &str,
+    columns: &str,
+    mut visit: impl FnMut(i64, &[serde_json::Value]) -> Result<()>,
+) -> Result<()> {
+    let mut last_rowid = None;
+    loop {
+        let after = last_rowid
+            .map(|id| format!(" WHERE rowid > {id}"))
+            .unwrap_or_default();
+        let rows = tx.query(&format!(
+            "SELECT rowid, {columns} FROM {table}{after} ORDER BY rowid LIMIT {BATCH_SIZE}"
+        ))?;
+        if rows.is_empty() {
+            break;
+        }
+        let count = rows.len();
+        for row in rows {
+            let rowid = row
+                .first()
+                .and_then(|value| value.as_i64())
+                .ok_or_else(|| {
+                    Error::InvalidData("Notification migration requires integer rowid".into())
+                })?;
+            visit(rowid, &row)?;
+            last_rowid = Some(rowid);
+        }
+        if count < BATCH_SIZE {
+            break;
+        }
+    }
+    Ok(())
 }
 
 fn notification_tables(tx: &dyn MigrationTx) -> Result<Vec<(String, bool)>> {
@@ -104,6 +140,61 @@ mod tests {
     }
 
     #[test]
+    fn bounded_backfill_and_verify_cover_multiple_pages_and_nonpositive_rowids() -> Result<()> {
+        let nonce = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .unwrap()
+            .as_nanos();
+        let directory = std::env::temp_dir().join(format!("vrcx-notification-chunks-{nonce}"));
+        std::fs::create_dir_all(&directory)?;
+        let result = (|| {
+            let db = crate::DatabaseService::new(&directory.join("test.sqlite3"))?;
+            db.execute_non_query(
+                "CREATE TABLE usrbig_notifications (id TEXT PRIMARY KEY, created_at TEXT)",
+                &Default::default(),
+            )?;
+            let table = "usrbig_notifications";
+            db.write_transaction(|tx| {
+                for rowid in -2..=1100_i64 {
+                    tx.execute_non_query(&format!("INSERT INTO {table} (rowid,id,created_at) VALUES ({rowid}, 'n{rowid}', '2026-04-04T08:00:00.1239+08:00')"), &Default::default())?;
+                }
+                tx.execute_non_query(&format!("INSERT INTO {table} (rowid,id,created_at) VALUES ({}, 'max', 'not-a-date')", i64::MAX), &Default::default())?;
+                Ok(())
+            })?;
+            run(&db, &[migration()], &NoopProgress)?;
+            assert_eq!(
+                db.execute(
+                    "SELECT COUNT(*) FROM usrbig_notifications WHERE created_at_ms = 1775260800123",
+                    &Default::default()
+                )?[0][0],
+                1103
+            );
+            assert_eq!(
+                db.execute(
+                    "SELECT created_at_ms FROM usrbig_notifications WHERE id = 'max'",
+                    &Default::default()
+                )?[0][0],
+                0
+            );
+            assert_eq!(db.execute("SELECT COUNT(*) FROM usrbig_notifications WHERE rowid <= 0 AND created_at_ms = 1775260800123", &Default::default())?[0][0], 3);
+            db.write_transaction(|tx| {
+                let mut visited = Vec::new();
+                visit_notification_rows(tx, table, "created_at", |rowid, _| {
+                    visited.push(rowid);
+                    Ok(())
+                })?;
+                assert_eq!(visited.len(), 1104);
+                assert_eq!(&visited[..3], &[-2, -1, 0]);
+                assert_eq!(*visited.last().unwrap(), i64::MAX);
+                Ok(())
+            })?;
+            Ok(())
+        })();
+        std::fs::remove_dir_all(directory)?;
+        result
+    }
+
+    #[test]
     fn failed_backfill_rolls_back_columns_rows_and_version() -> Result<()> {
         let nonce = std::time::SystemTime::now()
             .duration_since(std::time::UNIX_EPOCH)
@@ -123,7 +214,13 @@ mod tests {
                     &Default::default(),
                 )?;
             }
-            db.execute_non_query("CREATE TRIGGER fail_epoch_update BEFORE UPDATE ON usrz_notifications BEGIN SELECT RAISE(ABORT, 'injected failure'); END", &Default::default())?;
+            db.write_transaction(|tx| {
+                for rowid in 2..=601_i64 {
+                    tx.execute_non_query(&format!("INSERT INTO usrz_notifications (rowid,id,created_at) VALUES ({rowid}, 'n{rowid}', '2026-04-04T00:00:00.1239Z')"), &Default::default())?;
+                }
+                Ok(())
+            })?;
+            db.execute_non_query("CREATE TRIGGER fail_epoch_update BEFORE UPDATE ON usrz_notifications WHEN NEW.rowid = 501 BEGIN SELECT RAISE(ABORT, 'injected failure after first batch'); END", &Default::default())?;
             assert!(run(&db, &[migration()], &NoopProgress).is_err());
             assert_eq!(crate::galaxies_migrations::data_version(&db)?, 0);
             for table in ["usra_notifications", "usrz_notifications"] {
