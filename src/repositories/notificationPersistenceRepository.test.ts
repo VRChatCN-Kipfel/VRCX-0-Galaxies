@@ -1,7 +1,8 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 
 const commandMocks = vi.hoisted(() => ({
-    appNotificationListQuery: vi.fn()
+    appNotificationListQuery: vi.fn(),
+    appNotificationPendingQuery: vi.fn()
 }));
 
 const configMocks = vi.hoisted(() => ({
@@ -13,6 +14,7 @@ vi.mock('./configRepository', () => ({ default: configMocks }));
 
 import {
     queryNotifications,
+    queryPendingNotifications,
     queryVrchatNotifications,
     queryVrccNotifications
 } from './notificationPersistenceRepository';
@@ -218,6 +220,82 @@ describe('notificationPersistenceRepository', () => {
             })
         ).rejects.toThrow('mutually exclusive');
         expect(commandMocks.appNotificationListQuery).not.toHaveBeenCalled();
+    });
+
+    it('queries bounded pending pages with independent full count and normalized rows', async () => {
+        commandMocks.appNotificationPendingQuery.mockResolvedValue({
+            rows: [
+                {
+                    id: 'old',
+                    details: null,
+                    data: null,
+                    responses: [null, { type: 'accept' }]
+                }
+            ],
+            totalCount: 503,
+            hasMore: true,
+            nextCursor: { createdAt: '2020-01-01T00:00:00Z', id: 'old' },
+            queriedAt: 'now'
+        });
+        const before = { createdAt: '2020-01-02T00:00:00Z', id: 'newer' };
+        const page = await queryPendingNotifications({
+            userId: ' usr_1 ',
+            before,
+            limit: 50
+        });
+        expect(page.totalCount).toBe(503);
+        expect(page.rows[0]).toMatchObject({
+            details: {},
+            data: {},
+            responses: [{ type: 'accept' }]
+        });
+        expect(commandMocks.appNotificationPendingQuery).toHaveBeenCalledWith({
+            userId: 'usr_1',
+            limit: 50,
+            beforeCreatedAt: before.createdAt,
+            beforeId: before.id,
+            afterCreatedAt: '',
+            afterId: ''
+        });
+        expect(configMocks.getInt).not.toHaveBeenCalled();
+        expect(commandMocks.appNotificationListQuery).not.toHaveBeenCalled();
+        await queryPendingNotifications({ userId: 'usr_1', after: before });
+        expect(
+            commandMocks.appNotificationPendingQuery
+        ).toHaveBeenLastCalledWith({
+            userId: 'usr_1',
+            limit: 50,
+            beforeCreatedAt: '',
+            beforeId: '',
+            afterCreatedAt: before.createdAt,
+            afterId: before.id
+        });
+    });
+    it('rejects invalid pending limits/cursors and skips missing owner IPC', async () => {
+        for (const limit of [0, 201, 1.5, Infinity])
+            await expect(
+                queryPendingNotifications({ userId: 'usr_1', limit })
+            ).rejects.toThrow('limit');
+        await expect(
+            queryPendingNotifications({
+                userId: 'usr_1',
+                before: { createdAt: '', id: 'id' }
+            })
+        ).rejects.toThrow('cursor');
+        const cursor = { createdAt: '2020-01-01T00:00:00Z', id: 'id' };
+        await expect(
+            queryPendingNotifications({
+                userId: 'usr_1',
+                before: cursor,
+                after: cursor
+            })
+        ).rejects.toThrow('mutually exclusive');
+        expect(await queryPendingNotifications({ userId: ' ' })).toMatchObject({
+            rows: [],
+            totalCount: 0,
+            hasMore: false
+        });
+        expect(commandMocks.appNotificationPendingQuery).not.toHaveBeenCalled();
     });
 
     it('skips list IPC when no current user id is available', async () => {

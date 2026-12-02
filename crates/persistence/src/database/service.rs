@@ -618,6 +618,7 @@ fn configure_connection(conn: &Connection) -> Result<(), Error> {
     )
     .map_err(Error::sqlite)?;
     conn.set_prepared_statement_cache_capacity(64);
+    crate::notifications::register_pending_functions(conn)?;
     Ok(())
 }
 
@@ -630,6 +631,7 @@ fn configure_read_connection(conn: &Connection) -> Result<(), Error> {
     )
     .map_err(Error::sqlite)?;
     conn.set_prepared_statement_cache_capacity(64);
+    crate::notifications::register_pending_functions(conn)?;
     Ok(())
 }
 

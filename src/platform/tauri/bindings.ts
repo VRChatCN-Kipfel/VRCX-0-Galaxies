@@ -1282,6 +1282,11 @@ export const commands = {
             'app__notification_list_query',
             { query }
         ),
+    appNotificationPendingQuery: (query: NotificationPendingQueryInput) =>
+        __TAURI_INVOKE<NotificationPendingQueryOutput>(
+            'app__notification_pending_query',
+            { query }
+        ),
     appNotificationAddV1: (userId: string, notification: JsonValue) =>
         __TAURI_INVOKE<null>('app__notification_add_v1', {
             userId,
@@ -6806,6 +6811,30 @@ export type NotificationMarkSeenItemResult = {
 export type NotificationMarkSeenItemState = 'succeeded' | 'failed';
 
 export type NotificationMarkSeenLocation = 'remote' | 'local';
+
+export type NotificationPendingCursor = {
+    createdAt: string;
+    id: string;
+};
+
+/**  Dedicated VRChat business-pending page, independent of history/unread expansion. */
+export type NotificationPendingQueryInput = {
+    userId: string;
+    limit?: number;
+    beforeCreatedAt?: string;
+    beforeId?: string;
+    afterCreatedAt?: string;
+    afterId?: string;
+};
+
+export type NotificationPendingQueryOutput = {
+    rows: NotificationListItemOutput[];
+    /**  Entire current pending set, not restricted by the page cursor. */
+    totalCount: number;
+    hasMore: boolean;
+    nextCursor: NotificationPendingCursor | null;
+    queriedAt: string;
+};
 
 export type NotificationRequestInviteAcceptInput = {
     ownerUserId: OwnerId;

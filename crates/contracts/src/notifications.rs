@@ -108,6 +108,48 @@ pub struct NotificationListQueryInput {
     pub after_id: String,
 }
 
+/// Dedicated VRChat business-pending page, independent of history/unread expansion.
+#[derive(Debug, Deserialize, specta::Type)]
+#[serde(rename_all = "camelCase")]
+pub struct NotificationPendingQueryInput {
+    pub user_id: String,
+    #[serde(default = "notification_pending_default_limit")]
+    pub limit: i64,
+    #[serde(default)]
+    pub before_created_at: String,
+    #[serde(default)]
+    pub before_id: String,
+    #[serde(default)]
+    pub after_created_at: String,
+    #[serde(default)]
+    pub after_id: String,
+}
+
+fn notification_pending_default_limit() -> i64 {
+    50
+}
+
+#[derive(Clone, Debug, Serialize, specta::Type)]
+#[serde(rename_all = "camelCase")]
+pub struct NotificationPendingCursor {
+    pub created_at: String,
+    pub id: String,
+}
+
+#[derive(Debug, Serialize, specta::Type)]
+#[serde(rename_all = "camelCase")]
+pub struct NotificationPendingQueryOutput {
+    pub rows: Vec<NotificationListItemOutput>,
+    /// Entire current pending set, not restricted by the page cursor.
+    pub total_count: i64,
+    /// Whether another page exists in the requested direction.
+    pub has_more: bool,
+    /// Directional continuation: last row for before, first displayed row for after.
+    /// Cursor is absent when that direction has no further records.
+    pub next_cursor: Option<NotificationPendingCursor>,
+    pub queried_at: String,
+}
+
 #[derive(Clone, Debug, Serialize, specta::Type)]
 #[serde(rename_all = "camelCase")]
 pub struct NotificationListItemOutput {

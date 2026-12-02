@@ -1,4 +1,7 @@
+mod pending;
 mod query;
+pub use pending::notification_pending_query;
+pub(crate) use pending::register_pending_functions;
 mod schema;
 mod time;
 mod types;

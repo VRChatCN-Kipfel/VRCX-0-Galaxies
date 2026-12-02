@@ -3,6 +3,7 @@ import {
     type HttpApiExecuteResponse,
     type NotificationListItemOutput,
     type NotificationListQueryInput,
+    type NotificationPendingQueryOutput,
     type RequestInviteRequest,
     type VrchatBoopInput,
     type VrchatRequestInvitePhotoSendInput,
@@ -243,6 +244,57 @@ async function queryNotifications({
     return rows.map(normalizeNotificationListRow);
 }
 
+export type NotificationPendingPage = Omit<
+    NotificationPendingQueryOutput,
+    'rows'
+> & {
+    rows: NotificationRow[];
+};
+
+/** 有界业务待办页；完整计数独立于历史缓存/未读角标。 */
+export async function queryPendingNotifications({
+    userId,
+    before,
+    after,
+    limit = 50
+}: NotificationUserOptions & {
+    before?: NotificationCursor;
+    after?: NotificationCursor;
+    limit?: number;
+} = {}): Promise<NotificationPendingPage> {
+    if (!Number.isInteger(limit) || limit < 1 || limit > 200)
+        throw new Error(
+            'Pending notification limit must be an integer in 1..200'
+        );
+    if (before && after)
+        throw new Error(
+            'Pending notification before and after are mutually exclusive'
+        );
+    const cursor = before ?? after;
+    if (cursor && (!cursor.createdAt.trim() || !cursor.id.trim()))
+        throw new Error(
+            'Pending notification cursor requires timestamp and id'
+        );
+    const normalizedUserId = normalizeUserId(userId);
+    if (!normalizedUserId)
+        return {
+            rows: [],
+            totalCount: 0,
+            hasMore: false,
+            nextCursor: null,
+            queriedAt: ''
+        };
+    const page = await commands.appNotificationPendingQuery({
+        userId: normalizedUserId,
+        limit,
+        beforeCreatedAt: before?.createdAt ?? '',
+        beforeId: before?.id ?? '',
+        afterCreatedAt: after?.createdAt ?? '',
+        afterId: after?.id ?? ''
+    });
+    return { ...page, rows: page.rows.map(normalizeNotificationListRow) };
+}
+
 /** 查询完整 VRChat 历史，在 SQL LIMIT 前按来源排除 vrcc. 类型。 */
 export async function queryVrchatNotifications({
     userId,
@@ -426,6 +478,7 @@ async function sendBoop({
 const notificationPersistenceRepository = Object.freeze({
     expireNotificationV2,
     queryNotifications,
+    queryPendingNotifications,
     deleteNotification,
     expireNotification,
     sendRequestInvite,

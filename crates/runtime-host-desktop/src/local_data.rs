@@ -684,6 +684,13 @@ impl LocalDataRuntime {
         self.store.notification_expire(user_id, id)
     }
 
+    pub fn notification_pending_query(
+        &self,
+        query: vrcx_0_contracts::notifications::NotificationPendingQueryInput,
+    ) -> Result<vrcx_0_contracts::notifications::NotificationPendingQueryOutput> {
+        self.store.notification_pending_query(query)
+    }
+
     pub fn notification_list_query(
         &self,
         query: NotificationListQueryInput,

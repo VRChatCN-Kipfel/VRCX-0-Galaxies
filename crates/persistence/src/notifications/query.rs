@@ -111,7 +111,7 @@ fn notification_date_millis(value: &str) -> i64 {
     super::notification_epoch_ms(value)
 }
 
-fn notification_expires_at_expired(value: &str, now: DateTime<Utc>) -> bool {
+pub(super) fn notification_expires_at_expired(value: &str, now: DateTime<Utc>) -> bool {
     if value.trim().is_empty() {
         return false;
     }
@@ -148,7 +148,9 @@ fn with_group_key(mut notification: NotificationListItemOutput) -> NotificationL
     notification
 }
 
-fn notification_v1_list_item(row: NotificationV1RowOutput) -> NotificationListItemOutput {
+pub(super) fn notification_v1_list_item(
+    row: NotificationV1RowOutput,
+) -> NotificationListItemOutput {
     let details = json!({
         "worldId": row.world_id,
         "worldName": row.world_name,
@@ -184,7 +186,7 @@ fn notification_v1_list_item(row: NotificationV1RowOutput) -> NotificationListIt
     })
 }
 
-fn notification_v2_list_item(
+pub(super) fn notification_v2_list_item(
     row: NotificationV2RowOutput,
     now: DateTime<Utc>,
 ) -> NotificationListItemOutput {
@@ -664,7 +666,7 @@ fn app_notification_from_row(row: &[Value]) -> Result<AppNotification, Error> {
     })
 }
 
-fn notification_v1_from_row(row: &[Value]) -> Result<NotificationV1RowOutput, Error> {
+pub(super) fn notification_v1_from_row(row: &[Value]) -> Result<NotificationV1RowOutput, Error> {
     Ok(NotificationV1RowOutput {
         id: strict_row_string(row, 0)?,
         created_at: strict_row_string(row, 1)?,
@@ -684,7 +686,7 @@ fn notification_v1_from_row(row: &[Value]) -> Result<NotificationV1RowOutput, Er
         seen: strict_row_i64(row, 15)?,
     })
 }
-fn notification_v2_from_row(row: &[Value]) -> Result<NotificationV2RowOutput, Error> {
+pub(super) fn notification_v2_from_row(row: &[Value]) -> Result<NotificationV2RowOutput, Error> {
     Ok(NotificationV2RowOutput {
         id: strict_row_string(row, 0)?,
         created_at: strict_row_string(row, 1)?,
