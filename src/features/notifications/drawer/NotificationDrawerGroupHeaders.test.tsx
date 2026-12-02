@@ -143,6 +143,48 @@ it('shows distinct pending and action-history titles with global vs deduplicated
     expect(useVrcNotificationStore.getState().vrccUnseenCount).toBe(4);
 });
 
+it('deduplicates pending IDs without normalizing strings and refreshes on pending window replacement', () => {
+    const entry = (id: string, message: string): NotificationRow => ({
+        ...row(id, true),
+        groupKey: '',
+        message
+    });
+    state.pendingRows = [
+        entry('1', 'pending one'),
+        entry('Case', 'pending case')
+    ];
+    state.pendingTotal = 2;
+    state.historyRows = [
+        entry('1', 'history duplicate'),
+        entry('01', 'history leading zero'),
+        entry('case', 'history lowercase'),
+        entry('unique', 'history old value'),
+        entry('unique', 'history latest value')
+    ];
+    const historyRows = state.historyRows;
+    const { rerender } = render(<NotificationDrawerList {...props} />);
+    expect(screen.queryByText('history duplicate')).toBeNull();
+    expect(screen.getByText('history leading zero')).toBeTruthy();
+    expect(screen.getByText('history lowercase')).toBeTruthy();
+    expect(screen.queryByText('history old value')).toBeNull();
+    expect(screen.getByText('history latest value')).toBeTruthy();
+    expect(screen.getByText('交互记录').parentElement!.textContent).toBe(
+        '交互记录(3)'
+    );
+
+    // History keeps its reference: replacing pending alone must refresh the Set.
+    state.pendingRows = [entry('01', 'pending leading zero')];
+    state.pendingTotal = 1;
+    rerender(<NotificationDrawerList {...props} />);
+    expect(state.historyRows).toBe(historyRows);
+    expect(screen.getByText('history duplicate')).toBeTruthy();
+    expect(screen.queryByText('history leading zero')).toBeNull();
+    expect(screen.getByText('history lowercase')).toBeTruthy();
+    expect(screen.getByText('交互记录').parentElement!.textContent).toBe(
+        '交互记录(3)'
+    );
+});
+
 it('keeps action history labeled as history when pending is empty, and updates each count independently', () => {
     state.historyRows = [row('history_1', true), row('history_2', true)];
     const { rerender } = render(<NotificationDrawerList {...props} />);

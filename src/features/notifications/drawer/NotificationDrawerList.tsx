@@ -141,6 +141,10 @@ export function NotificationDrawerList({
         rows
     );
     const pending = usePendingNotifications(currentUserId, source === 'vrchat');
+    const pendingIds = useMemo(
+        () => new Set(pending.rows.map((row) => row.id)),
+        [pending.rows]
+    );
     const pendingEntries = useMemo(
         () =>
             pending.rows.map((notification) => ({
@@ -175,8 +179,7 @@ export function NotificationDrawerList({
               ]
                   .filter(
                       (row) =>
-                          !isVrccNotification(row) &&
-                          !pending.rows.some((item) => item.id === row.id)
+                          !isVrccNotification(row) && !pendingIds.has(row.id)
                   )
                   .map((notification) => ({
                       notification,
@@ -193,7 +196,7 @@ export function NotificationDrawerList({
                   }))
               ]);
         return groupDrawerEntries(entries);
-    }, [categories, currentUserId, vrchatHistory.rows, pending.rows]);
+    }, [categories, currentUserId, vrchatHistory.rows, pendingIds]);
     const hasAny = NOTIFICATION_LIFECYCLE_ORDER.some(
         (bucket) => groups[bucket].length > 0
     );
