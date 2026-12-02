@@ -1,6 +1,8 @@
 use std::time::Duration;
 
-use reqwest::Client;
+use percent_encoding::{percent_encode, AsciiSet, NON_ALPHANUMERIC};
+use reqwest::header::{HeaderMap, HeaderValue, DATE};
+use reqwest::{Client, Response};
 use serde::{ser::Error as _, Serialize, Serializer};
 use serde_json::Value;
 
@@ -119,13 +121,26 @@ impl TelemetryClient {
                 }
             })
             .collect::<Vec<_>>();
-        // The main request resolves first, including HTTP rejection or transport failure.
-        // Mirrors never delay its acknowledgement or affect the caller's retry policy.
-        let result = self.http.execute(request).await;
+        let (status, mirror_result) = match self.http.execute(request).await {
+            Ok(response) => (Ok(response.status()), Ok(response)),
+            Err(error) => {
+                let kind = if error.is_timeout() {
+                    "Transport: timeout"
+                } else if error.is_connect() {
+                    "Transport: connect"
+                } else {
+                    "Transport: other"
+                };
+                (Err(error), Err(kind))
+            }
+        };
         if !mirrors.is_empty() {
             let http = self.http.clone();
+            // Reading the main response body only delays the mirrors.
             tokio::spawn(async move {
-                futures_util::future::join_all(mirrors.into_iter().map(|request| {
+                let headers = mirror_result_headers(mirror_result).await;
+                futures_util::future::join_all(mirrors.into_iter().map(|mut request| {
+                    request.headers_mut().extend(headers.clone());
                     let http = http.clone();
                     async move {
                         match http.execute(request).await {
@@ -141,14 +156,47 @@ impl TelemetryClient {
                 .await;
             });
         }
-        let response = result?;
-        if response.status().is_success() {
+        let status = status?;
+        if status.is_success() {
             return Ok(());
         }
         Err(TelemetryError::Rejected {
-            status: response.status().as_u16(),
+            status: status.as_u16(),
         })
     }
+}
+
+async fn mirror_result_headers(result: Result<Response, &'static str>) -> HeaderMap {
+    const RESULT: &str = "x-vrcx-0-telemetry-mainhost-result";
+    const STATUS: &str = "x-vrcx-0-telemetry-mainhost-status";
+    const URL_COMPONENT: &AsciiSet = &NON_ALPHANUMERIC
+        .remove(b'-')
+        .remove(b'.')
+        .remove(b'_')
+        .remove(b'~');
+
+    let mut headers = HeaderMap::new();
+    let encoded = match result {
+        Ok(response) => {
+            headers.insert(STATUS, HeaderValue::from(response.status().as_u16()));
+            if let Some(date) = response.headers().get(DATE) {
+                headers.insert("x-vrcx-0-telemetry-mainhost-date", date.clone());
+            }
+            if let Some(ray) = response.headers().get("cf-ray") {
+                headers.insert("x-vrcx-0-telemetry-mainhost-cf-ray", ray.clone());
+            }
+            match response.bytes().await {
+                Ok(body) => percent_encode(&body, URL_COMPONENT).to_string(),
+                Err(_) => return headers,
+            }
+        }
+        Err(kind) => {
+            headers.insert(STATUS, HeaderValue::from_static("000"));
+            percent_encode(kind.as_bytes(), URL_COMPONENT).to_string()
+        }
+    };
+    headers.insert(RESULT, encoded.parse().expect("percent encoding is ASCII"));
+    headers
 }
 
 pub fn resolve_endpoint() -> String {
@@ -371,9 +419,26 @@ mod tests {
         )
     }
 
+    fn test_request_header<'a>(headers: &'a str, name: &str) -> Option<&'a str> {
+        headers.lines().skip(1).find_map(|line| {
+            let (key, value) = line.split_once(':')?;
+            key.eq_ignore_ascii_case(name).then(|| value.trim())
+        })
+    }
+
     #[tokio::test]
     async fn mirrors_start_after_main_result_and_share_body_and_proxy() {
-        for status in [200, 400] {
+        for (status, response_body) in [
+            (200, Some(r#"{"ok":true}"#.to_owned())),
+            (
+                400,
+                Some(
+                    json!({"ok": false, "error": format!("拒绝：%+？🧪{}", "中".repeat(260))})
+                        .to_string(),
+                ),
+            ),
+            (502, None),
+        ] {
             // One explicit proxy observes both the main request and two mirrors.
             let proxy = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
             let client = TelemetryClient {
@@ -410,9 +475,15 @@ mod tests {
                     .await
                     .is_err()
             );
+            assert!(test_request_header(&headers, "x-vrcx-0-telemetry-mainhost-result").is_none());
             main.write_all(
-                format!("HTTP/1.1 {status} Test\r\nContent-Length: 0\r\nConnection: close\r\n\r\n")
-                    .as_bytes(),
+                format!(
+                    "HTTP/1.1 {status} Test\r\nContent-Length: {}\r\n\
+                     Date: Tue, 01 Dec 2026 17:06:34 GMT\r\nCF-Ray: synthetic-MAA\r\n\
+                     Set-Cookie: synthetic=1\r\nConnection: close\r\n\r\n",
+                    response_body.as_ref().map_or(1, String::len)
+                )
+                .as_bytes(),
             )
             .await
             .unwrap();
@@ -425,9 +496,19 @@ mod tests {
             } else {
                 assert!(matches!(
                     result,
-                    Err(TelemetryError::Rejected { status: 400 })
+                    Err(TelemetryError::Rejected { status: actual }) if actual == status
                 ));
             }
+            // The caller has returned, but mirrors still need the complete response body.
+            assert!(
+                tokio::time::timeout(Duration::from_millis(50), proxy.accept())
+                    .await
+                    .is_err()
+            );
+            if let Some(body) = &response_body {
+                main.write_all(body.as_bytes()).await.unwrap();
+            }
+            drop(main);
             let mut targets = Vec::new();
             for _ in 0..2 {
                 let (mut mirror, _) = tokio::time::timeout(Duration::from_secs(2), proxy.accept())
@@ -436,6 +517,31 @@ mod tests {
                     .unwrap();
                 let (headers, body) = read_test_request(&mut mirror).await;
                 assert_eq!(body, main_body);
+                assert_eq!(
+                    test_request_header(&headers, "x-vrcx-0-telemetry-mainhost-status")
+                        .unwrap()
+                        .parse::<u16>()
+                        .unwrap(),
+                    status
+                );
+                assert_eq!(
+                    test_request_header(&headers, "x-vrcx-0-telemetry-mainhost-date"),
+                    Some("Tue, 01 Dec 2026 17:06:34 GMT")
+                );
+                assert_eq!(
+                    test_request_header(&headers, "x-vrcx-0-telemetry-mainhost-cf-ray"),
+                    Some("synthetic-MAA")
+                );
+                let decoded = test_request_header(&headers, "x-vrcx-0-telemetry-mainhost-result")
+                    .map(|encoded| {
+                        assert!(encoded.is_ascii());
+                        percent_encoding::percent_decode_str(encoded)
+                            .decode_utf8()
+                            .unwrap()
+                    });
+                assert_eq!(decoded.as_deref(), response_body.as_deref());
+                assert!(test_request_header(&headers, "cookie").is_none());
+                assert!(test_request_header(&headers, "set-cookie").is_none());
                 let lower_headers = headers.to_ascii_lowercase();
                 assert!(!lower_headers.contains("\r\nauthorization:"));
                 if headers.contains("mirror-a.example") {
@@ -487,18 +593,17 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn main_transport_failure_still_starts_mirrors() {
+    async fn main_transport_timeout_still_starts_mirrors() {
         let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
-        let closed = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
-        let closed_address = closed.local_addr().unwrap();
-        drop(closed);
+        // Keep the main port bound without responding so the request times out.
+        let unresponsive = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
         let client = TelemetryClient {
             http: Client::builder()
                 .no_proxy()
-                .timeout(Duration::from_secs(2))
+                .timeout(Duration::from_millis(500))
                 .build()
                 .unwrap(),
-            endpoint: format!("http://{closed_address}"),
+            endpoint: format!("http://{}", unresponsive.local_addr().unwrap()),
             extra_endpoints: vec![
                 "not a valid url".into(),
                 format!("http://{}", listener.local_addr().unwrap()),
@@ -519,6 +624,20 @@ mod tests {
             .unwrap();
         let (headers, _) = read_test_request(&mut mirror).await;
         assert!(headers.starts_with("POST /api/v1/telemetry/client-error HTTP/1.1"));
+        assert_eq!(
+            test_request_header(&headers, "x-vrcx-0-telemetry-mainhost-result"),
+            Some("Transport%3A%20timeout")
+        );
+        assert_eq!(
+            test_request_header(&headers, "x-vrcx-0-telemetry-mainhost-status"),
+            Some("000")
+        );
+        for name in ["date", "cf-ray"] {
+            assert!(
+                test_request_header(&headers, &format!("x-vrcx-0-telemetry-mainhost-{name}"))
+                    .is_none()
+            );
+        }
         mirror
             .write_all(b"HTTP/1.1 200 OK\r\nContent-Length: 0\r\nConnection: close\r\n\r\n")
             .await

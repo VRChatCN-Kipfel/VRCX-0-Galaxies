@@ -9815,6 +9815,7 @@ name = "vrcx-0-integrations"
 version = "0.1.0"
 dependencies = [
  "futures-util",
+ "percent-encoding",
  "reqwest",
  "serde",
  "serde_json",
