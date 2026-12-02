@@ -5,6 +5,7 @@ import {
     type NotificationRow
 } from '@/repositories/notificationPersistenceRepository';
 import { convertFileUrlToImageUrl } from '@/services/entityMediaService';
+import { VRCC_NOTIFICATION_SOURCE } from '@/shared/constants/vrccNotificationSource';
 import {
     defaultEmojiName,
     defaultEmojiPreviewUrl
@@ -18,7 +19,7 @@ import { isRecord } from '@/shared/utils/record';
 
 const NOTIFICATION_TYPE_LABEL_PREFIX = 'view.notification.filters.';
 /** 站外（星遇同频）类型前缀：`vrcc.notice` 与 `vrcc.note.*` 都算。 */
-const VRCC_TYPE_PREFIX = 'vrcc.';
+const VRCC_TYPE_PREFIX = VRCC_NOTIFICATION_SOURCE.typePrefix;
 
 /**
  * 站外提醒的「发送者」。

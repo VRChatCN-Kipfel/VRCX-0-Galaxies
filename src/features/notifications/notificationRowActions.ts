@@ -31,6 +31,7 @@ import type {
     NotificationResponse,
     NotificationRow
 } from '@/repositories/notificationPersistenceRepository';
+import { VRCC_NOTIFICATION_SOURCE } from '@/shared/constants/vrccNotificationSource';
 import { hasGroupIdPrefix } from '@/shared/constants/vrchatIds';
 import { canIgnoreNotificationLocally } from '@/shared/utils/notificationLifecycle';
 import { isUnseenNotification } from '@/shared/utils/notificationSeen';
@@ -97,19 +98,19 @@ export function getDiscIcon(
         return RouteIcon;
     // 图标描述事件，不表示通知行为者；通用与未知类型保留铃铛。
     switch (type) {
-        case 'vrcc.note.link':
+        case VRCC_NOTIFICATION_SOURCE.noteTypes.link:
             return LinkIcon;
-        case 'vrcc.note.mutual':
+        case VRCC_NOTIFICATION_SOURCE.noteTypes.mutual:
             return UsersRoundIcon;
-        case 'vrcc.note.gift':
+        case VRCC_NOTIFICATION_SOURCE.noteTypes.gift:
             return GiftIcon;
-        case 'vrcc.note.invite':
+        case VRCC_NOTIFICATION_SOURCE.noteTypes.invite:
             return TicketIcon;
-        case 'vrcc.note.yq':
+        case VRCC_NOTIFICATION_SOURCE.noteTypes.yq:
             return MessageCircleIcon;
-        case 'vrcc.note.map':
+        case VRCC_NOTIFICATION_SOURCE.noteTypes.map:
             return GlobeIcon;
-        case 'vrcc.note.about':
+        case VRCC_NOTIFICATION_SOURCE.noteTypes.about:
             return BadgeCheckIcon;
     }
     if (type === 'event.announcement' || type === 'group.event.created') {

@@ -11,6 +11,7 @@ use crate::realtime::{ensure_realtime_tables, normalize_user_table_prefix};
 use crate::Error;
 use vrcx_0_contracts::notifications::AppNotification;
 use vrcx_0_contracts::realtime::{NotificationExpiration, NotificationV2Update};
+use vrcx_0_contracts::vrcc_notification_source::VRCC_NOTIFICATION_SOURCE;
 use vrcx_0_core::json::JsonExt;
 use vrcx_0_core::text::first_non_empty;
 
@@ -165,14 +166,21 @@ pub fn notification_friend_requests_sync(
 /// VRCC 的 recent 比 poll 多 URL；只为这些行合并对象，普通通知仍整体替换。
 fn notification_details_update(table: &str) -> String {
     format!(
-        "CASE WHEN substr(excluded.id, 1, 5) = 'vrcc_' \
-         AND substr(excluded.type, 1, 5) = 'vrcc.' \
+        "CASE WHEN substr(excluded.id, 1, {id_prefix_len}) = '{id_prefix}' \
+         AND substr(excluded.type, 1, {type_prefix_len}) = '{type_prefix}' \
          AND json_valid({table}.details) AND json_valid(excluded.details) \
          THEN CASE WHEN json_type({table}.details) = 'object' \
                    AND json_type(excluded.details) = 'object' \
                    THEN json_patch({table}.details, excluded.details) \
                    ELSE excluded.details END \
-         ELSE excluded.details END"
+         ELSE excluded.details END",
+        id_prefix = VRCC_NOTIFICATION_SOURCE
+            .id_prefixes
+            .notice
+            .replace('\'', "''"),
+        id_prefix_len = VRCC_NOTIFICATION_SOURCE.id_prefixes.notice.chars().count(),
+        type_prefix = VRCC_NOTIFICATION_SOURCE.type_prefix.replace('\'', "''"),
+        type_prefix_len = VRCC_NOTIFICATION_SOURCE.type_prefix.chars().count(),
     )
 }
 

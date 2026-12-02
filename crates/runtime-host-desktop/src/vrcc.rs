@@ -161,22 +161,29 @@ impl DesktopVrccRuntime {
     ///
     /// 行 id 的形态是 `<前缀><提醒编号>`，写库和回标已读都用同一个形态。
     /// 前缀让这些行和 VRChat 自己的提醒（`not_…`）在同一个 id 空间里不撞车。
-    const NOTICE_ROW_ID_PREFIX: &str = "vrcc_";
+    const NOTICE_ROW_ID_PREFIX: &str =
+        vrcx_0_contracts::vrcc_notification_source::VRCC_NOTIFICATION_SOURCE
+            .id_prefixes
+            .notice;
     /// 通知中心里由 `me/notes` 生成的那些行的 id 前缀。
     ///
     /// 形态 `vrcc_n_<noteId>`，两个要求同时满足：
-    /// - 以 `vrcc_` 开头 —— 托盘排除（`LIKE 'vrcc_%'`）与前端整体识别都认它；
+    /// - 以 `vrcc_` 开头 —— 托盘按字面 ID 前缀排除；前端来源识别另按 type；
     /// - `vrcc_n_` 之后是纯数字；提醒游标只匹配 `vrcc_` 后纯数字的行，
     ///   因而不会把 notes 的 `n_` 后缀 CAST 成 0 后误标。
     ///
     /// `n_` 让 notes 与提醒（`vrcc_<noticeId>`）落在两个互不相干的编号空间：
     /// 两个接口的编号各自从 1 开始，同前缀会互相吞行。
-    const NOTE_ROW_ID_PREFIX: &str = "vrcc_n_";
+    const NOTE_ROW_ID_PREFIX: &str =
+        vrcx_0_contracts::vrcc_notification_source::VRCC_NOTIFICATION_SOURCE
+            .id_prefixes
+            .note;
     /// 通知中心里那一行的类型。
     ///
     /// 前端按 `view.notification.filters.<type>` 取标签，所以这个名字同时
     /// 是本地化键的一部分，改这里要一起改文案。
-    const NOTICE_ROW_TYPE: &str = "vrcc.notice";
+    const NOTICE_ROW_TYPE: &str =
+        vrcx_0_contracts::vrcc_notification_source::VRCC_NOTIFICATION_SOURCE.notice_type;
     /// 点击这一行时跳到的位置。前端按 scheme 分派，见 `openNotificationLink`。
     const NOTICE_ROW_LINK: &str = "vrcc:notifications";
     /// 界面语言所在的配置键。
@@ -1381,16 +1388,7 @@ fn note_link(note: &vrcx_0_contracts::vrcc::VrccNote) -> String {
 ///
 /// 键串带点，前端按嵌套 i18n key 取标签（`view.notification.filters.vrcc.note.link`）。
 fn note_row_type(kind: &str) -> &'static str {
-    match kind.trim() {
-        "link" => "vrcc.note.link",
-        "mutual" => "vrcc.note.mutual",
-        "gift" => "vrcc.note.gift",
-        "invite" => "vrcc.note.invite",
-        "yq" => "vrcc.note.yq",
-        "map" => "vrcc.note.map",
-        "about" => "vrcc.note.about",
-        _ => DesktopVrccRuntime::NOTICE_ROW_TYPE,
-    }
+    vrcx_0_contracts::vrcc_notification_source::VRCC_NOTIFICATION_SOURCE.note_row_type(kind)
 }
 
 /// 把一条 `me/notes` 事实写成通知中心的一行。

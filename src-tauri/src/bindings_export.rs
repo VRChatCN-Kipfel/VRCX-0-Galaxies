@@ -109,6 +109,10 @@ pub fn builder() -> Builder<tauri::Wry> {
         .error_handling(ErrorHandlingMode::Throw)
         .disable_serde_phases()
         .dangerously_cast_bigints_to_number()
+        .constant(
+            "VRCC_NOTIFICATION_SOURCE",
+            vrcx_0_contracts::vrcc_notification_source::VRCC_NOTIFICATION_SOURCE,
+        )
         .typ::<AssistantDeltaEvent>()
         .typ::<AssistantToolCallEvent>()
         .typ::<AssistantToolResultEvent>()
@@ -801,11 +805,34 @@ pub fn export_bindings() -> Result<(), String> {
                 "/../src/platform/tauri/bindings.ts"
             );
             let patched = patch_bindings(&raw)?;
-            std::fs::write(path, patched).map_err(|error| format!("write bindings.ts: {error}"))
+            // Shared utilities cannot depend on the platform layer. Extract the native
+            // Specta constant verbatim, so the shared artifact has no second value source.
+            let shared_source = shared_notification_source(&raw)?;
+            let shared_path = concat!(
+                env!("CARGO_MANIFEST_DIR"),
+                "/../src/shared/constants/vrccNotificationSource.ts"
+            );
+            std::fs::write(path, patched).map_err(|error| format!("write bindings.ts: {error}"))?;
+            std::fs::write(shared_path, shared_source)
+                .map_err(|error| format!("write shared notification source: {error}"))
         })
         .map_err(|error| format!("spawn export thread: {error}"))?
         .join()
         .map_err(|_| "export thread panicked".to_string())?
+}
+
+fn shared_notification_source(raw: &str) -> Result<String, String> {
+    let declarations = raw
+        .lines()
+        .filter(|line| line.starts_with("export const VRCC_NOTIFICATION_SOURCE = "))
+        .collect::<Vec<_>>();
+    if declarations.len() != 1 || !declarations[0].ends_with(" as const;") {
+        return Err("expected exactly one native literal notification source constant".into());
+    }
+    Ok(format!(
+        "// Generated from the native Tauri Specta constant by generate:tauri-bindings. Do not edit.\n\n{}\n",
+        declarations[0]
+    ))
 }
 
 // Post-process the tauri-specta output to fit this app's frontend bridge:

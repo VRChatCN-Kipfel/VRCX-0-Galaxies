@@ -1,13 +1,9 @@
 // SPDX-License-Identifier: MPL-2.0
 
-/**
- * 站外提醒在通知中心里的标识。
- *
- * 与 Rust 侧 `runtime-host-desktop::vrcc` 里的 `NOTICE_ROW_TYPE` 必须一致：
- * 那边按这个字符串写行，这边按它认行。改名要一起改，否则表现是「通知中心里
- * 出现了几条点不动的陌生条目」，而编译和类型检查都不会报错。
- */
-export const VRCC_NOTIFICATION_TYPE = 'vrcc.notice';
+import { VRCC_NOTIFICATION_SOURCE } from '@/shared/constants/vrccNotificationSource';
+
+/** 通用提醒 type，值由 Rust source contract 生成。 */
+export const VRCC_NOTIFICATION_TYPE = VRCC_NOTIFICATION_SOURCE.noticeType;
 
 /**
  * 站外提醒的 type 前缀。
@@ -16,7 +12,7 @@ export const VRCC_NOTIFICATION_TYPE = 'vrcc.notice';
  * （`link` / `mutual` / `gift` / `invite` / `yq` / `map` / `about`）。两者都
  * 属于站外来源，所以判定按前缀而不是等值——**新增一种 kind 时这里不用改**。
  */
-const VRCC_NOTIFICATION_TYPE_PREFIX = 'vrcc.';
+const VRCC_NOTIFICATION_TYPE_PREFIX = VRCC_NOTIFICATION_SOURCE.typePrefix;
 
 /**
  * 站外提醒的落点 scheme。

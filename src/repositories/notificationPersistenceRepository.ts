@@ -8,6 +8,7 @@ import {
     type VrchatRequestInvitePhotoSendInput,
     type VrchatRequestInviteSendInput
 } from '@/platform/tauri/bindings';
+import { VRCC_NOTIFICATION_SOURCE } from '@/shared/constants/vrccNotificationSource';
 import { isRecord } from '@/shared/utils/record';
 
 import configRepository from './configRepository';
@@ -127,18 +128,15 @@ export const NOTIFICATION_TYPES = Object.freeze([
     'promo.redeem',
     'twitchdrop.fulfilled',
     'text.adventure',
-    // 站外来源的提醒。类型串是跨语言契约，与 Rust 侧
-    // `runtime-host-desktop::vrcc` 的 `NOTICE_ROW_TYPE` 必须一致。
-    'vrcc.notice',
-    // `me/notes` 的 `kind` 细分出来的族，与 Rust 侧 `note_row_type()` 一一对应。
-    // 不认识的 kind 在那边会退回 `vrcc.notice`，所以这里多一个都不会漏行。
-    'vrcc.note.link',
-    'vrcc.note.mutual',
-    'vrcc.note.gift',
-    'vrcc.note.invite',
-    'vrcc.note.yq',
-    'vrcc.note.map',
-    'vrcc.note.about'
+    // 行类型来自 Rust source contract；未知 kind 在后端回退通用提醒。
+    VRCC_NOTIFICATION_SOURCE.noticeType,
+    VRCC_NOTIFICATION_SOURCE.noteTypes.link,
+    VRCC_NOTIFICATION_SOURCE.noteTypes.mutual,
+    VRCC_NOTIFICATION_SOURCE.noteTypes.gift,
+    VRCC_NOTIFICATION_SOURCE.noteTypes.invite,
+    VRCC_NOTIFICATION_SOURCE.noteTypes.yq,
+    VRCC_NOTIFICATION_SOURCE.noteTypes.map,
+    VRCC_NOTIFICATION_SOURCE.noteTypes.about
 ]);
 
 function normalizeUserId(value?: string | null): string {

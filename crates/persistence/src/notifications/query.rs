@@ -2,6 +2,7 @@ use std::collections::HashMap;
 
 use chrono::{DateTime, Utc};
 use serde_json::{json, Value};
+use vrcx_0_contracts::vrcc_notification_source::VRCC_NOTIFICATION_SOURCE;
 use vrcx_0_core::notification_group::{notification_group_key, NotificationGroupFacts};
 
 use crate::common::{
@@ -319,7 +320,8 @@ pub fn notification_rows_query(
 /// v1 表用 `type = 'friendRequest'` 只认好友请求，v2 表却此前不设任何过滤，
 /// 于是任何写进 v2 的未读行都会点亮托盘。站外提醒（星遇同频）属于「读一眼
 /// 就好」的信息，不是待办，不该把托盘图标变成常亮的状态灯。
-pub const UNSEEN_ACTION_EXCLUDED_ID_PREFIXES: &[&str] = &["vrcc_"];
+pub const UNSEEN_ACTION_EXCLUDED_ID_PREFIXES: &[&str] =
+    &[VRCC_NOTIFICATION_SOURCE.id_prefixes.notice];
 
 pub fn notification_has_unseen_action_required(
     db: &DatabaseService,
@@ -382,8 +384,16 @@ pub fn notification_has_unseen_action_required_excluding(
         .map(|value| value.unwrap_or(false))
 }
 
-fn append_notification_source_condition(where_sql: &mut String, condition: &str) {
+fn append_notification_source_condition(
+    where_sql: &mut String,
+    params: &mut DbParams,
+    condition: &str,
+) {
     if !condition.is_empty() {
+        params.insert(
+            "@vrcc_type_prefix".into(),
+            Value::String(VRCC_NOTIFICATION_SOURCE.type_prefix.into()),
+        );
         where_sql.push_str(if where_sql.is_empty() {
             " WHERE "
         } else {
@@ -399,8 +409,8 @@ fn query_notification_list(
 ) -> Result<Vec<NotificationListItemOutput>, Error> {
     let source_condition = match query.source.as_str() {
         "" => "",
-        "vrchat" => "substr(type, 1, 5) <> 'vrcc.'",
-        "vrcc" => "substr(type, 1, 5) = 'vrcc.'",
+        "vrchat" => "substr(type, 1, length(@vrcc_type_prefix)) <> @vrcc_type_prefix",
+        "vrcc" => "substr(type, 1, length(@vrcc_type_prefix)) = @vrcc_type_prefix",
         _ => return Err(Error::InvalidData("unknown notification source".into())),
     };
     let after = !query.after_created_at.trim().is_empty();
@@ -517,8 +527,12 @@ fn query_notification_list(
         &["type", "subject_id", "subject_name"],
         cursor,
     );
-    for where_sql in [&mut v1_where_sql, &mut v2_where_sql, &mut app_where_sql] {
-        append_notification_source_condition(where_sql, source_condition);
+    for (where_sql, params) in [
+        (&mut v1_where_sql, &mut v1_params),
+        (&mut v2_where_sql, &mut v2_params),
+        (&mut app_where_sql, &mut app_params),
+    ] {
+        append_notification_source_condition(where_sql, params, source_condition);
     }
     v1_params.insert("@limit".into(), Value::from(per_table_limit));
     v2_params.insert("@limit".into(), Value::from(per_table_limit));
@@ -556,7 +570,7 @@ fn query_notification_list(
         // 未读扩展没有历史游标/每表限页，但必须使用与主查询相同的搜索合同。
         let (mut where_sql, mut params) =
             notification_filter_params(&query.filters, &search, &v2_search_columns, None);
-        append_notification_source_condition(&mut where_sql, source_condition);
+        append_notification_source_condition(&mut where_sql, &mut params, source_condition);
         let join = if where_sql.is_empty() {
             " WHERE "
         } else {

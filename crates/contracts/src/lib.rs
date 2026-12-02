@@ -33,6 +33,7 @@ pub mod realtime;
 pub mod social_aggregates;
 pub mod telemetry;
 mod translation;
+pub mod vrcc_notification_source;
 pub mod vrchat_api;
 pub mod vrchat_requests;
 mod web;

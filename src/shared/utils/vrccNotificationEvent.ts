@@ -1,17 +1,14 @@
 // SPDX-License-Identifier: MPL-2.0
 
+import { VRCC_NOTIFICATION_SOURCE } from '@/shared/constants/vrccNotificationSource';
+
 import { isVrccNotification } from './vrccNotification';
 
-const KNOWN_KINDS = [
-    'link',
-    'mutual',
-    'gift',
-    'invite',
-    'yq',
-    'map',
-    'about'
-] as const;
-export type VrccNotificationEvent = (typeof KNOWN_KINDS)[number] | 'cross';
+type KnownKind = keyof typeof VRCC_NOTIFICATION_SOURCE.noteTypes;
+const KNOWN_KINDS = Object.keys(
+    VRCC_NOTIFICATION_SOURCE.noteTypes
+) as KnownKind[];
+export type VrccNotificationEvent = KnownKind | 'cross';
 type EventInput =
     | { type?: string; message?: unknown; details?: Record<string, unknown> }
     | null
@@ -43,8 +40,8 @@ export function resolveVrccNotificationEvent(notification: EventInput): {
         typeof vrcc.kind === 'string'
             ? vrcc.kind.trim()
             : '';
-    const typeKind = type.startsWith('vrcc.note.')
-        ? type.slice('vrcc.note.'.length)
+    const typeKind = type.startsWith(VRCC_NOTIFICATION_SOURCE.noteTypePrefix)
+        ? type.slice(VRCC_NOTIFICATION_SOURCE.noteTypePrefix.length)
         : '';
     const kind = typeKind || explicitKind;
     if (kind) {
@@ -55,7 +52,8 @@ export function resolveVrccNotificationEvent(notification: EventInput): {
             source: 'structured'
         };
     }
-    if (type !== 'vrcc.notice') return { kind: null, source: 'unknown' };
+    if (type !== VRCC_NOTIFICATION_SOURCE.noticeType)
+        return { kind: null, source: 'unknown' };
     const fallback = legacyCrossingEvent(notification?.message);
     return { kind: fallback, source: fallback ? 'legacy-text' : 'unknown' };
 }

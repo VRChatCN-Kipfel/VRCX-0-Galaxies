@@ -2,6 +2,8 @@
 
 import { describe, expect, it } from 'vitest';
 
+import { VRCC_NOTIFICATION_SOURCE } from '@/shared/constants/vrccNotificationSource';
+
 import {
     isVrccNotification,
     isVrccNotificationLink,
@@ -9,12 +11,24 @@ import {
 } from './vrccNotification';
 
 describe('vrccNotification', () => {
-    /**
-     * 类型串是跨语言契约：Rust 侧按它写行，这里按它认行。
-     *
-     * 这条钉的就是那件事——Rust 侧改名而这里没跟上时，编译和类型检查都不报错，
-     * 只会表现为「通知中心里出现了几条认不出来的条目」。
-     */
+    it('uses generated literal values without mixing id and type prefixes', () => {
+        const source = VRCC_NOTIFICATION_SOURCE;
+        const noticeType: 'vrcc.notice' = source.noticeType;
+        const noticeIdPrefix: 'vrcc_' = source.idPrefixes.notice;
+        const noteIdPrefix: 'vrcc_n_' = source.idPrefixes.note;
+        expect(noticeType).toBe(VRCC_NOTIFICATION_TYPE);
+        expect(`${noticeIdPrefix}42`).not.toBe(`${noteIdPrefix}42`);
+        expect(isVrccNotification({ type: 'vrcc.future.kind' })).toBe(true);
+        expect(isVrccNotification({ type: noticeIdPrefix })).toBe(false);
+        expect(Object.values(source.noteTypes)).toHaveLength(7);
+        expect(new Set(Object.values(source.noteTypes)).size).toBe(7);
+        for (const [kind, type] of Object.entries(source.noteTypes)) {
+            expect(type).toBe(`${source.noteTypePrefix}${kind}`);
+            expect(isVrccNotification({ type })).toBe(true);
+        }
+    });
+
+    /** 固定 wire 值作为回归期望，不随生成值机械改写。 */
     it('keeps the type string the backend writes', () => {
         expect(VRCC_NOTIFICATION_TYPE).toBe('vrcc.notice');
     });
