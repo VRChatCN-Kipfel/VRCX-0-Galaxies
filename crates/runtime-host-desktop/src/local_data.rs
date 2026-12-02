@@ -687,7 +687,8 @@ impl LocalDataRuntime {
     pub fn notification_diagnostics_query(
         &self,
         query: vrcx_0_contracts::notification_diagnostics::NotificationDiagnosticsQueryInput,
-    ) -> Result<vrcx_0_contracts::notification_diagnostics::NotificationDiagnosticsQueryOutput> {
+    ) -> Result<vrcx_0_contracts::notification_diagnostics::NotificationDiagnosticsQueryOutput>
+    {
         self.store.notification_diagnostics_query(query)
     }
 
