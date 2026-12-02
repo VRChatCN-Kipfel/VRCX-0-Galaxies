@@ -419,9 +419,9 @@ fn query_notification_list(
             "notification after_id requires after_created_at".into(),
         ));
     }
-    if after && query.include_unseen {
+    if (after || !query.before_created_at.trim().is_empty()) && query.include_unseen {
         return Err(Error::InvalidData(
-            "notification after cursor cannot include unseen expansion".into(),
+            "notification before or after cursor cannot include unseen expansion".into(),
         ));
     }
     let user_id = normalize_text(query.user_id);

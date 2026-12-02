@@ -317,6 +317,68 @@ fn after_cursor_validation_and_timestamp_only_semantics_are_explicit() -> Result
 }
 
 #[test]
+fn valid_before_and_after_cursors_reject_unseen_expansion() -> Result<(), Error> {
+    let (_dir, db) = test_db("cursor-unseen-validation")?;
+    let owner = "usr_owner";
+    let at = "2026-04-04T00:00:00Z";
+    for (id, created_at) in [
+        ("older", "2026-04-03T00:00:00Z"),
+        ("same", at),
+        ("later", "2026-04-05T00:00:00Z"),
+    ] {
+        add_v2(&db, owner, id, created_at, false, "")?;
+    }
+
+    // 真实 SQLite 中游标两侧均有未读行；扩展会把游标范围外的行带回。
+    for after in [false, true] {
+        for id in ["", "same"] {
+            let mut input = search_query_input(owner, "", 10);
+            if after {
+                input.after_created_at = format!(" {at} ");
+                input.after_id = id.into();
+            } else {
+                input.before_created_at = format!(" {at} ");
+                input.before_id = id.into();
+            }
+            let rows = notification_list_query(
+                &db,
+                NotificationListQueryInput {
+                    before_created_at: input.before_created_at.clone(),
+                    before_id: input.before_id.clone(),
+                    after_created_at: input.after_created_at.clone(),
+                    after_id: input.after_id.clone(),
+                    ..search_query_input(owner, "", 10)
+                },
+            )?;
+            assert_eq!(
+                rows.iter().map(|row| row.id.as_str()).collect::<Vec<_>>(),
+                if after { vec!["later"] } else { vec!["older"] },
+                "after={after}, id={id}"
+            );
+            input.include_unseen = true;
+            assert!(
+                matches!(notification_list_query(&db, input), Err(Error::InvalidData(message)) if message.contains("cursor") && message.contains("unseen expansion")),
+                "after={after}, id={id}"
+            );
+        }
+    }
+
+    // 空白时间不是有效游标；初次加载仍允许未读扩展。
+    let mut initial = search_query_input(owner, "", 10);
+    initial.before_created_at = " \t ".into();
+    initial.after_created_at = " \t ".into();
+    initial.include_unseen = true;
+    assert_eq!(
+        notification_list_query(&db, initial)?
+            .iter()
+            .map(|row| row.id.as_str())
+            .collect::<Vec<_>>(),
+        vec!["later", "same", "older"]
+    );
+    Ok(())
+}
+
+#[test]
 fn old_notification_query_payload_defaults_after_fields() {
     let input: NotificationListQueryInput =
         serde_json::from_value(json!({ "userId": "usr_owner" })).unwrap();
