@@ -9,7 +9,10 @@ use vrcx_0_application_activity::notification::{
     extract_file_version, fallback_file_version, render_delivery, unresolved_group_id,
     NotificationResolver, OverlayLocale, RenderedNotification,
 };
-use vrcx_0_application_activity::{ActivityDelivery, ActivitySink, ActivitySnapshot};
+use vrcx_0_application_activity::{
+    ActivityDelivery, ActivityFilters, ActivityScope, ActivitySink, ActivitySnapshot,
+    NotificationSurface,
+};
 use vrcx_0_application_core::{ImageCache, RuntimeAuthScope, TaskSupervisor};
 use vrcx_0_host_desktop::tts::TtsEngine;
 use vrcx_0_persistence::DatabaseService;
@@ -229,10 +232,10 @@ impl NotificationDispatcher {
     /// 对 VRChat 活动是对的——你人在游戏里才关心谁加入了——但站外提醒不是这个
     /// 性质：它更像社交平台的动态提醒，关掉游戏照样该收到。
     ///
-    /// 所以这里**只用暂停策略与通道偏好**，不碰游戏状态：
+    /// 所以这里**只用暂停策略、VrccNotice 活动规则与通道偏好**，不碰游戏状态：
     ///
     /// - `policy.paused()` 照常生效：免打扰、隐私锁、忙碌时不打扰；
-    /// - 桌面通知只要玩家没关（`desktop_toast` 不是 `Never`）就发；
+    /// - 桌面通知取投递资格与 Desktop 活动规则的交集，不套游戏条件；
     /// - 浮层不要求 `is_steamvr_running`，有没有头显由各个 overlay 通道自己判断。
     ///
     /// 除此之外——图标解析、TTS、有序投递、代理——全部复用主路径那一套，
@@ -253,7 +256,11 @@ impl NotificationDispatcher {
         let plan = self
             .output
             .policy
-            .restrict_for_game_isolation(external_notice_plan(&delivery, &settings.preferences));
+            .restrict_for_game_isolation(external_notice_plan(
+                &delivery,
+                &settings.preferences,
+                &settings.activity_filters,
+            ));
         if !plan.has_local_transport() {
             return;
         }
@@ -342,7 +349,9 @@ async fn run_ordered_output(
 ///
 /// 所以这里只响应「玩家愿不愿意收」，不看「游戏在不在跑」：
 ///
-/// - 桌面：投递方说发就发。**不**套 `desktop_toast` 的条件值——它默认是
+/// VrccNotice 的三个通道先取各自活动规则与投递资格的交集，其他 kind 保持原行为。
+///
+/// - 桌面：**不**套 `desktop_toast` 的条件值——它默认是
 ///   `Never`（为 VRChat 活动准备的默认值），照读会让站外提醒默认全没，
 ///   而那正是要避免的「功能静默消失」。
 /// - 浮层：不要求 `is_steamvr_running`，也不套 `overlay_toast` 的
@@ -353,19 +362,28 @@ async fn run_ordered_output(
 fn external_notice_plan(
     delivery: &ActivityDelivery,
     preferences: &NotificationDeliveryPreferences,
+    filters: &ActivityFilters,
 ) -> NotificationDeliveryPlan {
-    let xs = delivery.vr && preferences.xs_notifications;
-    let ovrt_hud = cfg!(windows) && delivery.vr && preferences.ovrt_hud_notifications;
-    let ovrt_wrist = cfg!(windows) && delivery.vr && preferences.ovrt_wrist_notifications;
+    // 站外来源只有 Off/On scope；缺失规则由 rule_for 回落到 catalog 默认值。
+    // 通道规则只收窄投递资格，不绕过既有全局偏好。
+    let enabled = |surface| {
+        delivery.entry.kind != ActivityKind::VrccNotice
+            || filters.rule_for(surface, ActivityKind::VrccNotice).scope == ActivityScope::On
+    };
+    let vr = delivery.vr && enabled(NotificationSurface::ExternalOverlay);
+    let xs = vr && preferences.xs_notifications;
+    let ovrt_hud = cfg!(windows) && vr && preferences.ovrt_hud_notifications;
+    let ovrt_wrist = cfg!(windows) && vr && preferences.ovrt_wrist_notifications;
     let ovrt = ovrt_hud || ovrt_wrist;
     let tts = delivery.tts
+        && enabled(NotificationSurface::Tts)
         && !matches!(
             preferences.notification_tts,
             NotificationDeliveryCondition::Never
         );
 
     NotificationDeliveryPlan {
-        desktop: delivery.desktop,
+        desktop: delivery.desktop && enabled(NotificationSurface::Desktop),
         xs,
         ovrt,
         ovrt_hud,
