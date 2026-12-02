@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 
+import { useMinuteNowMs } from '@/lib/useMinuteNowMs';
 import {
     queryPendingNotifications,
     type NotificationCursor,
@@ -36,6 +37,13 @@ type PendingWindow = {
 };
 type Operation = 'latest' | 'older' | 'newer';
 
+function isPendingExpiredAt(row: NotificationRow, nowMs: number) {
+    if (row.$isExpired === true || row.expired === true) return true;
+    const expiresAt = Date.parse(String(row.expiresAt ?? ''));
+    if (Number.isFinite(expiresAt)) return expiresAt <= nowMs;
+    return isNotificationExpired(row);
+}
+
 /** Full-library pending query, independent of store counts and history pages. */
 export function usePendingNotifications(
     userId: string | undefined,
@@ -54,6 +62,10 @@ export function usePendingNotifications(
     const latestIds = useRef(new Set<NotificationRow['id']>());
     const latestAnchor = useRef<NotificationRow | undefined>(undefined);
     const drainRefresh = useRef<(() => void) | undefined>(undefined);
+    const minuteRefresh = useRef<(() => void) | undefined>(undefined);
+    const nowMs = useMinuteNowMs();
+    const minute = Math.floor(nowMs / 60_000);
+    const previousMinute = useRef(minute);
     const failed = useRef<Operation>('latest');
     const publish = useCallback((next: PendingWindow | null) => {
         state.current = next;
@@ -235,6 +247,7 @@ export function usePendingNotifications(
         let timer: ReturnType<typeof setTimeout> | undefined;
         let refreshTicket = 0;
         let dirty = false;
+        let latestDirty = false;
         let refreshing = false;
         let disposed = false;
         const inScope = () => {
@@ -257,19 +270,31 @@ export function usePendingNotifications(
                 !snapshot.pages.length
             )
                 return;
+            const checkLatest = latestDirty;
             dirty = false;
+            latestDirty = false;
             refreshing = true;
             const ticket = refreshTicket;
             const requestGeneration = generation.current;
             const requestPages = snapshot.pages;
-            void queryPendingNotifications({ userId, limit: PENDING_PAGE_SIZE })
+            const page = snapshot.pages.at(-1)!;
+            void queryPendingNotifications({
+                userId,
+                limit: PENDING_PAGE_SIZE,
+                ...(!checkLatest && page.before ? { before: page.before } : {}),
+                ...(!checkLatest && page.after ? { after: page.after } : {})
+            })
                 .then(
                     (response) => {
                         const currentScope = inScope();
                         const current = state.current;
+                        if (ticket !== refreshTicket) {
+                            // A minute tick must not downgrade an in-flight arrival check.
+                            latestDirty ||= checkLatest;
+                            return;
+                        }
                         if (
                             disposed ||
-                            ticket !== refreshTicket ||
                             requestGeneration !== generation.current ||
                             active.current.scopeKey !== scopeKey ||
                             active.current.epoch !== epoch ||
@@ -281,6 +306,7 @@ export function usePendingNotifications(
                             return;
                         if (current.pages !== requestPages) {
                             dirty = true;
+                            latestDirty ||= checkLatest;
                             return;
                         }
                         // Only genuinely new pending IDs replace the latest window.
@@ -294,6 +320,7 @@ export function usePendingNotifications(
                                 )
                             );
                         const hasArrival = Boolean(
+                            checkLatest &&
                             first &&
                             !latestIds.current.has(first.id) &&
                             (!anchor ||
@@ -338,13 +365,15 @@ export function usePendingNotifications(
                         timer = setTimeout(refresh, 150);
                 });
         };
-        const schedule = () => {
+        const schedule = (checkLatest = true) => {
             if (!inScope()) return;
             dirty = true;
+            latestDirty ||= checkLatest;
             ++refreshTicket;
             if (timer) clearTimeout(timer);
             timer = setTimeout(refresh, 150);
         };
+        minuteRefresh.current = () => schedule(false);
         drainRefresh.current = () => {
             if (dirty && !timer && !refreshing)
                 timer = setTimeout(refresh, 150);
@@ -372,10 +401,18 @@ export function usePendingNotifications(
             ++refreshTicket;
             if (timer) clearTimeout(timer);
             drainRefresh.current = undefined;
+            minuteRefresh.current = undefined;
             unsubscribeRows();
             unsubscribeMutations();
         };
     }, [enabled, userId, endpoint, scopeKey, epoch, publish]);
+
+    useEffect(() => {
+        if (previousMinute.current === minute) return;
+        previousMinute.current = minute;
+        // Refresh only authoritative metadata for the bounded current page.
+        minuteRefresh.current?.();
+    }, [minute]);
 
     const visible = value?.scopeKey === scopeKey ? value : null;
     const rawRows = useMemo(
@@ -400,11 +437,11 @@ export function usePendingNotifications(
         () =>
             overlay.rows.filter(
                 (row) =>
-                    !isNotificationExpired(row) &&
+                    !isPendingExpiredAt(row, nowMs) &&
                     (row.seen !== true ||
                         canIgnoreNotificationLocally(row.type))
             ),
-        [overlay.rows]
+        [overlay.rows, nowMs]
     );
     return {
         rows,
