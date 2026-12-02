@@ -60,10 +60,11 @@ export async function bindVrccNotificationCenterEvents(): Promise<() => void> {
 /**
  * 通知中心同步的前端节流间隔。
  *
- * 一次同步分别读取 recent（第一份读 `Reads`）与 notes（第二份读 `MoreReads`），
- * 各消耗对应桶一次；两份额度各为每个授权每天 1000 次，不是 notes 消耗两次。
- * 后端已有接口限流；这里仍按五分钟节流抽屉开合触发的同步，为星遇页面的请求
- * 留出两份额度的余量。
+ * 完整同步依次读取 recent（`Reads`）、notes（`MoreReads`）和 unread。
+ * recent 与 notes 各计入对应的每日 1000 次额度，unread 使用独立的每日 1500 次额度。
+ * 这是请求路径预算；缓存、限流、失败或换账号可能使某次同步不发送全部请求。
+ * 抽屉触发的同步按账号节流五分钟，同账号的在途同步合并。
+ * 手动刷新可跳过五分钟节流，但仍合并在途同步，并遵守后端接口限流。
  */
 const NOTES_SYNC_INTERVAL_MS = 5 * 60 * 1000;
 const syncTimes = new Map<string, number>();

@@ -463,8 +463,9 @@ impl DesktopVrccRuntime {
     /// 兼容命令：同步 recent(false) 与 notes，不发远程 mark 写操作。
     ///
     /// 前端打开抽屉时按五分钟节流调用；后端接口限流由共享的 remote 执行。
-    /// 一次同步分别消耗 recent 的 Reads 与 notes 的 MoreReads 各一次，
-    /// 两份额度各为每个授权每天 1000 次；不是 notes 消耗两次。
+    /// 本命令读取 recent（Reads）与 notes（MoreReads），两份额度各为每个授权每日 1000 次。
+    /// 前端完整同步随后还调用 unread(true)，使用独立的每日 1500 次额度，不包含在本命令内。
+    /// 实际网络请求可能因缓存、限流、错误或账号切换而减少。
     /// 两种接口分别落入提醒与 notes 编号空间。旧服务器缺 notes 仍保留 recent，
     /// 权限或写库失败返回错误而非成功条数。
     pub async fn sync_notes(&self) -> Result<usize, VrccFailure> {

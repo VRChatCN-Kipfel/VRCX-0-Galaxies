@@ -145,8 +145,9 @@ export function VrcNotificationCenterHost() {
      * 抽屉一打开就把星遇的通知中心拉一次。
      *
      * 五分钟前端节流在 `syncVrccNotesIfDue` 里面，后端也已有接口限流。
-     * 一次同步分别消耗 recent 的 `Reads` 与 notes 的 `MoreReads` 各一次，
-     * 两桶各为每个授权每天 1000 次。写进去之后那边会自己重读一次本地表。
+     * 完整路径读取 recent（每日 1000 次）、notes（独立每日 1000 次）及 unread
+     * （独立每日 1500 次），实际发送还受缓存、限流和错误影响。
+     * 同步结束后重读本地通知表；手动刷新跳过前端节流，但不跳过后端限流。
      */
     useEffect(() => {
         if (!isCenterOpen) {
