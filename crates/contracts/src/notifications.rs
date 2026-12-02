@@ -71,6 +71,9 @@ pub struct NotificationListQueryInput {
     pub user_id: String,
     #[serde(default)]
     pub search: String,
+    /// 来源筛选：空串为全部，vrchat 为非 vrcc. 类型，vrcc 为 vrcc. 类型。
+    #[serde(default)]
+    pub source: String,
     #[serde(default)]
     pub filters: Vec<String>,
     #[serde(default)]

@@ -95,6 +95,7 @@ fn notification_cache_hits_enrich_projection_and_persistence() -> Result<()> {
         NotificationListQueryInput {
             user_id: active_session.user_id,
             search: String::new(),
+            source: String::new(),
             filters: Vec::new(),
             per_table_limit: 10,
             limit: 10,
@@ -497,6 +498,7 @@ fn unresolved_person_location_notification_persists_without_runtime_projection()
         NotificationListQueryInput {
             user_id: active_session.user_id,
             search: String::new(),
+            source: String::new(),
             filters: Vec::new(),
             per_table_limit: 10,
             limit: 10,
@@ -780,6 +782,7 @@ fn notification_v2_update_sanitizes_id_like_names_before_persistence() -> Result
         NotificationListQueryInput {
             user_id: active_session.user_id,
             search: String::new(),
+            source: String::new(),
             filters: Vec::new(),
             per_table_limit: 10,
             limit: 10,

@@ -13,6 +13,7 @@ vi.mock('./configRepository', () => ({ default: configMocks }));
 
 import {
     queryNotifications,
+    queryVrchatNotifications,
     queryVrccNotifications
 } from './notificationPersistenceRepository';
 
@@ -49,6 +50,7 @@ describe('notificationPersistenceRepository', () => {
         expect(commandMocks.appNotificationListQuery).toHaveBeenCalledWith({
             userId: 'usr_1',
             search: '',
+            source: '',
             filters: [],
             perTableLimit: 500,
             limit: 250,
@@ -74,6 +76,7 @@ describe('notificationPersistenceRepository', () => {
         expect(commandMocks.appNotificationListQuery).toHaveBeenCalledWith({
             userId: 'usr_1',
             search: 'sender',
+            source: '',
             filters: ['invite'],
             perTableLimit: 1200,
             limit: 1200,
@@ -96,6 +99,7 @@ describe('notificationPersistenceRepository', () => {
         expect(commandMocks.appNotificationListQuery).toHaveBeenCalledWith({
             userId: 'usr_1',
             search: '',
+            source: '',
             filters: [],
             perTableLimit: 100,
             limit: 50,
@@ -115,16 +119,8 @@ describe('notificationPersistenceRepository', () => {
         expect(commandMocks.appNotificationListQuery).toHaveBeenCalledWith({
             userId: 'usr_1',
             search: 'Skywell',
-            filters: [
-                'vrcc.notice',
-                'vrcc.note.link',
-                'vrcc.note.mutual',
-                'vrcc.note.gift',
-                'vrcc.note.invite',
-                'vrcc.note.yq',
-                'vrcc.note.map',
-                'vrcc.note.about'
-            ],
+            source: 'vrcc',
+            filters: [],
             perTableLimit: 50000,
             limit: 50000,
             includeUnseen: false,
@@ -141,18 +137,10 @@ describe('notificationPersistenceRepository', () => {
         expect(commandMocks.appNotificationListQuery).toHaveBeenCalledWith({
             userId: 'usr_2',
             search: '',
-            filters: [
-                'vrcc.notice',
-                'vrcc.note.link',
-                'vrcc.note.mutual',
-                'vrcc.note.gift',
-                'vrcc.note.invite',
-                'vrcc.note.yq',
-                'vrcc.note.map',
-                'vrcc.note.about'
-            ],
+            source: 'vrcc',
+            filters: [],
             limit: 50,
-            perTableLimit: 50,
+            perTableLimit: 100,
             includeUnseen: false,
             beforeCreatedAt: '',
             beforeId: '',
@@ -160,14 +148,63 @@ describe('notificationPersistenceRepository', () => {
             afterId: after.id
         });
         await queryNotifications({ userId: 'usr_2', after, limit: 50 });
-        expect(commandMocks.appNotificationListQuery).toHaveBeenLastCalledWith(
-            expect.objectContaining({
-                userId: 'usr_2',
-                includeUnseen: false,
-                afterCreatedAt: after.createdAt,
-                afterId: after.id
-            })
-        );
+        expect(commandMocks.appNotificationListQuery).toHaveBeenLastCalledWith({
+            userId: 'usr_2',
+            search: '',
+            source: '',
+            filters: [],
+            perTableLimit: 100,
+            limit: 50,
+            includeUnseen: false,
+            beforeCreatedAt: '',
+            beforeId: '',
+            afterCreatedAt: after.createdAt,
+            afterId: after.id
+        });
+    });
+
+    it('queries complete VRChat history with a source predicate and no type enumeration', async () => {
+        await queryVrchatNotifications({
+            userId: ' usr_1 ',
+            before: { createdAt: '2026-04-04T00:00:00Z', id: 'unknown' },
+            limit: 20
+        });
+        expect(commandMocks.appNotificationListQuery).toHaveBeenCalledWith({
+            userId: 'usr_1',
+            search: '',
+            source: 'vrchat',
+            filters: [],
+            perTableLimit: 40,
+            limit: 20,
+            includeUnseen: false,
+            beforeCreatedAt: '2026-04-04T00:00:00Z',
+            beforeId: 'unknown',
+            afterCreatedAt: '',
+            afterId: ''
+        });
+    });
+
+    it('passes optional source independently of type filters and search', async () => {
+        await queryNotifications({
+            userId: 'usr_1',
+            source: 'vrchat',
+            search: ' future ',
+            filters: [' future.kind '],
+            limit: 10
+        });
+        expect(commandMocks.appNotificationListQuery).toHaveBeenCalledWith({
+            userId: 'usr_1',
+            search: 'future',
+            source: 'vrchat',
+            filters: ['future.kind'],
+            perTableLimit: 10,
+            limit: 10,
+            includeUnseen: false,
+            beforeCreatedAt: '',
+            beforeId: '',
+            afterCreatedAt: '',
+            afterId: ''
+        });
     });
 
     it('rejects ambiguous paging directions before calling IPC', async () => {

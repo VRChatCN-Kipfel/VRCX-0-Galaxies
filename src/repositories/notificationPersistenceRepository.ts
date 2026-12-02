@@ -188,12 +188,14 @@ function unwrapVrchatNotificationResponse<TJson = NotificationRecord>(
 async function queryNotifications({
     userId,
     search = '',
+    source = '',
     filters = [],
     before,
     after,
     limit: requestedLimit
 }: NotificationUserOptions & {
     search?: string;
+    source?: '' | 'vrchat' | 'vrcc';
     filters?: string[];
     /** 向前翻页：上一页最后一行的游标。不给就是第一页（最新）。 */
     before?: NotificationCursor;
@@ -228,6 +230,7 @@ async function queryNotifications({
     const query = {
         userId: normalizedUserId,
         search: normalizedSearch,
+        source,
         filters: normalizedFilters,
         perTableLimit,
         limit,
@@ -242,7 +245,30 @@ async function queryNotifications({
     return rows.map(normalizeNotificationListRow);
 }
 
-/** 搜索账号通知历史，SQL 的类型条件在 LIMIT 前排除 VRChat 行。 */
+/** 查询完整 VRChat 历史，在 SQL LIMIT 前按来源排除 vrcc. 类型。 */
+export async function queryVrchatNotifications({
+    userId,
+    search = '',
+    before,
+    after,
+    limit
+}: NotificationUserOptions & {
+    search?: string;
+    before?: NotificationCursor;
+    after?: NotificationCursor;
+    limit?: number;
+}): Promise<NotificationRow[]> {
+    return queryNotifications({
+        userId,
+        search,
+        before,
+        after,
+        limit,
+        source: 'vrchat'
+    });
+}
+
+/** 查询账号通知历史，来源前缀筛选包含未来新增 vrcc. 类型。 */
 export async function queryVrccNotifications({
     userId,
     search = '',
@@ -261,7 +287,7 @@ export async function queryVrccNotifications({
         before,
         after,
         limit,
-        filters: NOTIFICATION_TYPES.filter((type) => type.startsWith('vrcc.'))
+        source: 'vrcc'
     });
 }
 

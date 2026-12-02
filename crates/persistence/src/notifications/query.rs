@@ -384,10 +384,27 @@ pub fn notification_has_unseen_action_required_excluding(
         .map(|value| value.unwrap_or(false))
 }
 
+fn append_notification_source_condition(where_sql: &mut String, condition: &str) {
+    if !condition.is_empty() {
+        where_sql.push_str(if where_sql.is_empty() {
+            " WHERE "
+        } else {
+            " AND "
+        });
+        where_sql.push_str(condition);
+    }
+}
+
 fn query_notification_list(
     db: &DatabaseService,
     query: NotificationListQueryInput,
 ) -> Result<Vec<NotificationListItemOutput>, Error> {
+    let source_condition = match query.source.as_str() {
+        "" => "",
+        "vrchat" => "substr(type, 1, 5) <> 'vrcc.'",
+        "vrcc" => "substr(type, 1, 5) = 'vrcc.'",
+        _ => return Err(Error::InvalidData("unknown notification source".into())),
+    };
     let after = !query.after_created_at.trim().is_empty();
     let has_after = after || !query.after_id.trim().is_empty();
     let has_before =
@@ -469,16 +486,19 @@ fn query_notification_list(
             false,
         ))
     };
-    let (v1_where_sql, mut v1_params) =
+    let (mut v1_where_sql, mut v1_params) =
         notification_filter_params(&query.filters, &search, &v1_search_columns, cursor);
-    let (v2_where_sql, mut v2_params) =
+    let (mut v2_where_sql, mut v2_params) =
         notification_filter_params(&query.filters, &search, &v2_search_columns, cursor);
-    let (app_where_sql, mut app_params) = notification_filter_params(
+    let (mut app_where_sql, mut app_params) = notification_filter_params(
         &query.filters,
         &search,
         &["type", "subject_id", "subject_name"],
         cursor,
     );
+    for where_sql in [&mut v1_where_sql, &mut v2_where_sql, &mut app_where_sql] {
+        append_notification_source_condition(where_sql, source_condition);
+    }
     v1_params.insert("@limit".into(), Value::from(per_table_limit));
     v2_params.insert("@limit".into(), Value::from(per_table_limit));
     app_params.insert("@limit".into(), Value::from(per_table_limit));
@@ -513,8 +533,9 @@ fn query_notification_list(
         .collect::<Result<Vec<_>, _>>()?;
     let unseen_v2_rows = if query.include_unseen {
         // 未读扩展没有历史游标/每表限页，但必须使用与主查询相同的搜索合同。
-        let (where_sql, mut params) =
+        let (mut where_sql, mut params) =
             notification_filter_params(&query.filters, &search, &v2_search_columns, None);
+        append_notification_source_condition(&mut where_sql, source_condition);
         let join = if where_sql.is_empty() {
             " WHERE "
         } else {

@@ -105,6 +105,7 @@ fn query(
         NotificationListQueryInput {
             user_id: user_id.into(),
             search: String::new(),
+            source: String::new(),
             filters: Vec::new(),
             per_table_limit,
             limit,
@@ -128,6 +129,7 @@ fn query_page(
         NotificationListQueryInput {
             user_id: user_id.into(),
             search: String::new(),
+            source: String::new(),
             filters: Vec::new(),
             per_table_limit: page_size,
             limit: page_size,
@@ -149,6 +151,7 @@ fn after_query_input(
     NotificationListQueryInput {
         user_id: user_id.into(),
         search: String::new(),
+        source: String::new(),
         filters: Vec::new(),
         per_table_limit: page_size,
         limit: page_size,
@@ -317,6 +320,7 @@ fn after_cursor_validation_and_timestamp_only_semantics_are_explicit() -> Result
 fn old_notification_query_payload_defaults_after_fields() {
     let input: NotificationListQueryInput =
         serde_json::from_value(json!({ "userId": "usr_owner" })).unwrap();
+    assert!(input.source.is_empty());
     assert!(input.before_created_at.is_empty());
     assert!(input.before_id.is_empty());
     assert!(input.after_created_at.is_empty());
@@ -585,6 +589,7 @@ fn app_notifications_list_with_their_message_key_and_can_be_deleted() -> Result<
         NotificationListQueryInput {
             user_id: user_id.into(),
             search: "club".into(),
+            source: String::new(),
             filters: vec!["groupChange".into()],
             per_table_limit: 10,
             limit: 10,
@@ -696,6 +701,7 @@ fn vrcc_type_filtered_substring_search_reaches_old_history_and_isolates_accounts
             NotificationListQueryInput {
                 user_id: account.into(),
                 search: search.into(),
+                source: String::new(),
                 filters: filters.iter().map(|kind| (*kind).into()).collect(),
                 // 使用实际默认值（500），而不是用人为缩小的窗口代替。
                 per_table_limit: 0,
@@ -760,6 +766,7 @@ fn search_query_input(owner: &str, search: &str, page_size: i64) -> Notification
     NotificationListQueryInput {
         user_id: owner.into(),
         search: search.into(),
+        source: String::new(),
         per_table_limit: page_size,
         limit: page_size,
         filters: Vec::new(),
@@ -769,6 +776,165 @@ fn search_query_input(owner: &str, search: &str, page_size: i64) -> Notification
         after_created_at: String::new(),
         after_id: String::new(),
     }
+}
+
+#[test]
+fn source_filters_all_tables_before_limit_and_walks_unknown_types_in_both_directions(
+) -> Result<(), Error> {
+    let (_dir, db) = test_db("source-history-pages")?;
+    let owner = "usr_owner";
+    let at = "2026-04-04T00:00:00Z";
+    let mut expected_vrchat = Vec::new();
+    let mut expected_vrcc = Vec::new();
+    for index in 0..4 {
+        for (source, kind) in [
+            (
+                "chat",
+                ["future.vrchat", "vrccXfuture", "vrcc", "unknown"][index],
+            ),
+            ("cc", "vrcc.future.kind"),
+        ] {
+            for table in ["v1", "v2", "app"] {
+                // 故意不按 id 来源分类：合同只认 literal type 前缀。
+                let id = format!("n{index}_{source}_{table}");
+                match table {
+                    "v1" => notification_add_v1(
+                        &db,
+                        owner.into(),
+                        json!({
+                            "id": id, "created_at": at, "type": kind, "message": "needle"
+                        }),
+                    )?,
+                    "v2" => notification_add_v2(
+                        &db,
+                        owner.into(),
+                        json!({
+                            "id": id, "createdAt": at, "type": kind, "message": "needle", "seen": true
+                        }),
+                    )?,
+                    _ => {
+                        add_app(&db, owner, &id, at)?;
+                        db.execute_non_query(
+                            &format!("UPDATE usrowner_app_notification_log SET type = '{kind}' WHERE id = '{id}'"),
+                            &Default::default(),
+                        )?;
+                    }
+                }
+                if source == "chat" {
+                    expected_vrchat.push(id);
+                } else {
+                    expected_vrcc.push(id);
+                }
+            }
+        }
+    }
+    assert_eq!(query(&db, owner, 100, 100, false)?.len(), 24);
+    for (source, mut expected) in [("vrchat", expected_vrchat), ("vrcc", expected_vrcc)] {
+        expected.sort_by(|a, b| b.cmp(a));
+        for after in [false, true] {
+            let mut cursor_at = if after {
+                "2025-01-01T00:00:00Z".to_string()
+            } else {
+                String::new()
+            };
+            let mut cursor_id = String::new();
+            let mut collected = Vec::new();
+            for _ in 0..10 {
+                let mut input = search_query_input(owner, "", 2);
+                input.source = source.into();
+                if after {
+                    input.after_created_at = cursor_at.clone();
+                    input.after_id = cursor_id.clone();
+                } else {
+                    input.before_created_at = cursor_at.clone();
+                    input.before_id = cursor_id.clone();
+                }
+                let rows = notification_list_query(&db, input)?;
+                if rows.is_empty() {
+                    break;
+                }
+                assert_eq!(
+                    rows.len(),
+                    2,
+                    "excluded rows must not consume a page: {source}, after={after}"
+                );
+                assert!(rows
+                    .iter()
+                    .all(|row| row.r#type.starts_with("vrcc.") == (source == "vrcc")));
+                let cursor = if after {
+                    &rows[0]
+                } else {
+                    rows.last().unwrap()
+                };
+                cursor_at = cursor.created_at.clone();
+                cursor_id = cursor.id.clone();
+                if after {
+                    collected.extend(rows.into_iter().rev().map(|row| row.id));
+                } else {
+                    collected.extend(rows.into_iter().map(|row| row.id));
+                }
+            }
+            if after {
+                collected.reverse();
+            }
+            assert_eq!(collected, expected, "source={source}, after={after}");
+        }
+    }
+    Ok(())
+}
+
+#[test]
+fn source_condition_also_filters_unseen_expansion_and_combines_with_search_and_types(
+) -> Result<(), Error> {
+    let (_dir, db) = test_db("source-unseen")?;
+    let owner = "usr_owner";
+    for index in 0..4 {
+        for kind in ["unknown.vrchat", "vrcc.future.kind"] {
+            notification_add_v2(
+                &db,
+                owner.into(),
+                json!({
+                    "id": format!("{kind}_{index}"), "createdAt": "2026-04-04T00:00:00Z",
+                    "type": kind, "message": if index == 0 { "unrelated" } else { "needle" }, "seen": false
+                }),
+            )?;
+        }
+    }
+    for (source, kind) in [("vrchat", "unknown.vrchat"), ("vrcc", "vrcc.future.kind")] {
+        let mut input = search_query_input(owner, "needle", 1);
+        input.source = source.into();
+        input.limit = 50;
+        input.include_unseen = true;
+        let rows = notification_list_query(&db, input)?;
+        assert_eq!(
+            rows.len(),
+            3,
+            "unseen expansion must reach beyond per-table LIMIT"
+        );
+        assert!(rows
+            .iter()
+            .all(|row| row.r#type == kind && row.message == "needle"));
+        let mut input = search_query_input(owner, "needle", 10);
+        input.source = source.into();
+        input.filters = vec![kind.into()];
+        assert_eq!(notification_list_query(&db, input)?.len(), 3);
+        let mut input = search_query_input(owner, "needle", 10);
+        input.source = source.into();
+        input.filters = vec![if source == "vrchat" {
+            "vrcc.future.kind".into()
+        } else {
+            "unknown.vrchat".into()
+        }];
+        assert!(notification_list_query(&db, input)?.is_empty());
+    }
+    for source in ["all", "VRChat", " vrchat ", "vrcc%", "vrcc_"] {
+        let mut input = search_query_input(owner, "", 10);
+        input.source = source.into();
+        assert!(
+            matches!(notification_list_query(&db, input), Err(Error::InvalidData(message)) if message.contains("source"))
+        );
+    }
+    Ok(())
 }
 
 #[test]

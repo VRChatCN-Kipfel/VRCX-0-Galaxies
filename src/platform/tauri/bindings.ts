@@ -6720,6 +6720,8 @@ export type NotificationListItemOutput = {
 export type NotificationListQueryInput = {
     userId: string;
     search?: string;
+    /**  来源筛选：空串为全部，vrchat 为非 vrcc. 类型，vrcc 为 vrcc. 类型。 */
+    source?: string;
     filters?: string[];
     perTableLimit?: number;
     limit?: number;
