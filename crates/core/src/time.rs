@@ -4,6 +4,11 @@ pub fn iso_millis(value: DateTime<Utc>) -> String {
     value.to_rfc3339_opts(SecondsFormat::Millis, true)
 }
 
+/// Inclusive stored millisecond bounds for a UTC cursor that round-trips through RFC3339.
+/// RFC3339 uses four-digit years (0000..9999), narrower than chrono's timestamp range.
+pub const NOTIFICATION_CURSOR_MIN_MS: i64 = -62_167_219_200_000;
+pub const NOTIFICATION_CURSOR_MAX_MS: i64 = 253_402_300_799_999;
+
 /// Notification ordering contract v1: strict RFC3339, truncated epoch milliseconds.
 pub fn parse_notification_epoch_ms(value: &str) -> Option<i64> {
     DateTime::parse_from_rfc3339(value)

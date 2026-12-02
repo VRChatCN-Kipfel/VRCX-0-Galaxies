@@ -59,6 +59,20 @@ pub fn app__notification_expire(
 
 #[tauri::command]
 #[specta::specta]
+pub async fn app__notification_diagnostics_query(
+    state: State<'_, AppState>,
+    query: vrcx_0_contracts::notification_diagnostics::NotificationDiagnosticsQueryInput,
+) -> Result<vrcx_0_contracts::notification_diagnostics::NotificationDiagnosticsQueryOutput, AppError>
+{
+    let local_data = state.runtime_host().local_data().clone();
+    run_blocking("notification diagnostics query", move || {
+        local_data.notification_diagnostics_query(query)
+    })
+    .await
+}
+
+#[tauri::command]
+#[specta::specta]
 pub async fn app__notification_pending_query(
     state: State<'_, AppState>,
     query: vrcx_0_contracts::notifications::NotificationPendingQueryInput,

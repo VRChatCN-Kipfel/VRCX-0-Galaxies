@@ -1287,6 +1287,13 @@ export const commands = {
             'app__notification_pending_query',
             { query }
         ),
+    appNotificationDiagnosticsQuery: (
+        query: NotificationDiagnosticsQueryInput
+    ) =>
+        __TAURI_INVOKE<NotificationDiagnosticsQueryOutput>(
+            'app__notification_diagnostics_query',
+            { query }
+        ),
     appNotificationAddV1: (userId: string, notification: JsonValue) =>
         __TAURI_INVOKE<null>('app__notification_add_v1', {
             userId,
@@ -6677,6 +6684,24 @@ export type NotificationBoopReplyInput = {
     inventoryItemId?: string;
 };
 
+export type NotificationDiagnosticsBySource = {
+    vrchat: NotificationTimestampAnomalyCounts;
+    vrcc: NotificationTimestampAnomalyCounts;
+};
+
+export type NotificationDiagnosticsQueryInput = {
+    userId: string;
+};
+
+export type NotificationDiagnosticsQueryOutput = {
+    /**
+     *  Physical stored rows across all three account notification tables; no ID deduplication.
+     *  Uses the history source predicate, without search, cursor, seen or expiry restrictions.
+     */
+    bySource: NotificationDiagnosticsBySource;
+    queriedAt: string;
+};
+
 export type NotificationDoNotDisturbMode =
     | 'off'
     | 'oneHour'
@@ -6831,7 +6856,12 @@ export type NotificationPendingQueryOutput = {
     rows: NotificationListItemOutput[];
     /**  Entire current pending set, not restricted by the page cursor. */
     totalCount: number;
+    /**  Whether another page exists in the requested direction. */
     hasMore: boolean;
+    /**
+     *  Directional continuation: last row for before, first displayed row for after.
+     *  Cursor is absent when that direction has no further records.
+     */
     nextCursor: NotificationPendingCursor | null;
     queriedAt: string;
 };
@@ -6864,6 +6894,14 @@ export type NotificationTarget = {
     version?: number;
     type?: string;
     senderUserId?: string;
+};
+
+export type NotificationTimestampAnomalyCounts = {
+    nullCount: number;
+    nonintegerCount: number;
+    outofrangeCount: number;
+    /**  Sum of the three mutually exclusive anomaly categories, not all history rows. */
+    totalCount: number;
 };
 
 export type NotificationWebhookFormat = 'generic' | 'discord';

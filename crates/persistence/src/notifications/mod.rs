@@ -1,5 +1,9 @@
+mod diagnostics;
+pub use diagnostics::notification_diagnostics_query;
+mod key;
 mod pending;
 mod query;
+mod source;
 pub use pending::notification_pending_query;
 pub(crate) use pending::register_pending_functions;
 mod schema;

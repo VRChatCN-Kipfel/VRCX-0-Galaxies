@@ -33,16 +33,17 @@ pub(crate) fn register_pending_functions(conn: &Connection) -> Result<(), Error>
 
 fn pending_sql(prefix: &str, cursor: bool, after: bool) -> String {
     let direction = if after { "ASC" } else { "DESC" };
+    let valid_key = super::key::notification_valid_key_sql();
     // Version precedence is applied before pending filtering: a non-pending v2
     // must suppress an older pending v1 with the same id. App rows are always seen.
     let keys = format!("WITH pending AS MATERIALIZED (
         SELECT id, created_at_ms, 1 AS version FROM {prefix}_notifications n
-        WHERE trim(id) <> '' AND type IN ('invite','requestInvite','friendRequest') AND COALESCE(expired,0) <> 1
+        WHERE {valid_key} AND trim(id) <> '' AND type IN ('invite','requestInvite','friendRequest') AND COALESCE(expired,0) <> 1
           AND (type IN ('invite','requestInvite') OR (type='friendRequest' AND COALESCE(seen,0) <> 1))
           AND NOT EXISTS (SELECT 1 FROM {prefix}_notifications_v2 v WHERE v.id=n.id)
         UNION ALL
         SELECT id, created_at_ms, 2 AS version FROM {prefix}_notifications_v2
-        WHERE trim(id) <> '' AND type IN ('friendRequest','invite','requestInvite','boop','group.invite','group.joinRequest','group.transfer','group.queueReady')
+        WHERE {valid_key} AND trim(id) <> '' AND type IN ('friendRequest','invite','requestInvite','boop','group.invite','group.joinRequest','group.transfer','group.queueReady')
           AND vrcx_notification_expired(expires_at,@now)=0
           AND (type IN ('invite','requestInvite') OR COALESCE(seen,0) <> 1)
     ), page AS (

@@ -13,7 +13,9 @@ use crate::database::DatabaseService;
 use crate::realtime::{ensure_realtime_tables, normalize_user_table_prefix};
 use crate::Error;
 
+use super::key::notification_valid_key_sql;
 use super::schema::{APP_NOTIFICATION_COLUMNS, NOTIFICATION_V1_COLUMNS, NOTIFICATION_V2_COLUMNS};
+use super::source::{VRCC_NOTIFICATION_SOURCE_SQL, VRCHAT_NOTIFICATION_SOURCE_SQL};
 use super::types::*;
 
 fn notification_select_sql(table: &str, columns: &[&str], where_sql: &str, limit: bool) -> String {
@@ -240,7 +242,30 @@ fn notification_list_select_sql(
     after: bool,
 ) -> String {
     let columns = [columns, &["created_at_ms"]].concat();
-    notification_ordered_select_sql(table, &columns, where_sql, limit, after)
+    let join = if where_sql.is_empty() {
+        " WHERE "
+    } else {
+        " AND "
+    };
+    let mut where_sql = format!("{where_sql}{join}{}", notification_valid_key_sql());
+    // An invalid winning version is excluded, not replaced by an older stored version.
+    // Only invalid higher versions are blocked here; preserve existing valid-row source/search rules.
+    let higher_tables = if let Some(prefix) = table.strip_suffix("_app_notification_log") {
+        vec![
+            format!("{prefix}_notifications"),
+            format!("{prefix}_notifications_v2"),
+        ]
+    } else if let Some(prefix) = table.strip_suffix("_notifications") {
+        vec![format!("{prefix}_notifications_v2")]
+    } else {
+        Vec::new()
+    };
+    let higher_valid_key =
+        notification_valid_key_sql().replace("created_at_ms", "higher.created_at_ms");
+    for higher_table in higher_tables {
+        where_sql.push_str(&format!(" AND NOT EXISTS (SELECT 1 FROM {higher_table} higher WHERE higher.id = {table}.id AND NOT {higher_valid_key})"));
+    }
+    notification_ordered_select_sql(table, &columns, &where_sql, limit, after)
 }
 
 pub(super) fn notification_db_key(row: &[Value], index: usize) -> Result<i64, Error> {
@@ -252,6 +277,14 @@ pub(super) fn notification_db_key(row: &[Value], index: usize) -> Result<i64, Er
 }
 
 pub(super) fn notification_db_cursor(created_at_ms: i64) -> Result<String, Error> {
+    if !(vrcx_0_core::time::NOTIFICATION_CURSOR_MIN_MS
+        ..=vrcx_0_core::time::NOTIFICATION_CURSOR_MAX_MS)
+        .contains(&created_at_ms)
+    {
+        return Err(Error::Database(
+            "notification created_at_ms is outside the cursor timestamp range".into(),
+        ));
+    }
     let date = DateTime::<Utc>::from_timestamp_millis(created_at_ms).ok_or_else(|| {
         Error::Database("notification created_at_ms is outside the cursor timestamp range".into())
     })?;
@@ -460,8 +493,8 @@ fn query_notification_list(
 ) -> Result<Vec<NotificationListItemOutput>, Error> {
     let source_condition = match query.source.as_str() {
         "" => "",
-        "vrchat" => "substr(type, 1, length(@vrcc_type_prefix)) <> @vrcc_type_prefix",
-        "vrcc" => "substr(type, 1, length(@vrcc_type_prefix)) = @vrcc_type_prefix",
+        "vrchat" => VRCHAT_NOTIFICATION_SOURCE_SQL,
+        "vrcc" => VRCC_NOTIFICATION_SOURCE_SQL,
         _ => return Err(Error::InvalidData("unknown notification source".into())),
     };
     let after = !query.after_created_at.trim().is_empty();

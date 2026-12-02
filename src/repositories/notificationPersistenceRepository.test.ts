@@ -2,7 +2,8 @@ import { beforeEach, describe, expect, it, vi } from 'vitest';
 
 const commandMocks = vi.hoisted(() => ({
     appNotificationListQuery: vi.fn(),
-    appNotificationPendingQuery: vi.fn()
+    appNotificationPendingQuery: vi.fn(),
+    appNotificationDiagnosticsQuery: vi.fn()
 }));
 
 const configMocks = vi.hoisted(() => ({
@@ -13,6 +14,7 @@ vi.mock('@/platform/tauri/bindings', () => ({ commands: commandMocks }));
 vi.mock('./configRepository', () => ({ default: configMocks }));
 
 import {
+    queryNotificationDiagnostics,
     queryNotifications,
     queryPendingNotifications,
     queryVrchatNotifications,
@@ -27,6 +29,28 @@ describe('notificationPersistenceRepository', () => {
                 key === 'maxTableSize_v2' ? 250 : fallback
         );
         commandMocks.appNotificationListQuery.mockResolvedValue([]);
+    });
+
+    it('queries account diagnostics without search, filters or paging parameters', async () => {
+        const counts = {
+            nullCount: 2,
+            nonintegerCount: 1,
+            outofrangeCount: 0,
+            totalCount: 3
+        };
+        const output = {
+            bySource: { vrchat: counts, vrcc: counts },
+            queriedAt: '2026-01-01T00:00:00.000Z'
+        };
+        commandMocks.appNotificationDiagnosticsQuery.mockResolvedValue(output);
+        await expect(queryNotificationDiagnostics(' usr_1 ')).resolves.toEqual(
+            output
+        );
+        expect(
+            commandMocks.appNotificationDiagnosticsQuery
+        ).toHaveBeenCalledWith({ userId: 'usr_1' });
+        expect(configMocks.getInt).not.toHaveBeenCalled();
+        expect(commandMocks.appNotificationListQuery).not.toHaveBeenCalled();
     });
 
     it('uses the bounded default list query and normalizes nested row data', async () => {

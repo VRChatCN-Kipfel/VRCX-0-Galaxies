@@ -23,6 +23,7 @@ pub mod local_moderation;
 mod media;
 pub mod memos;
 pub mod mutual_graph;
+pub mod notification_diagnostics;
 pub mod notifications;
 mod persistence;
 pub mod player_list;

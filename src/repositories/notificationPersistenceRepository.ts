@@ -1,6 +1,7 @@
 import {
     commands,
     type HttpApiExecuteResponse,
+    type NotificationDiagnosticsQueryOutput,
     type NotificationListItemOutput,
     type NotificationListQueryInput,
     type NotificationPendingQueryOutput,
@@ -242,6 +243,15 @@ async function queryNotifications({
     } satisfies NotificationListQueryInput;
     const rows = await commands.appNotificationListQuery(query);
     return rows.map(normalizeNotificationListRow);
+}
+
+/** Account/source-wide anomalous stored row counts, independent of search and paging. */
+export async function queryNotificationDiagnostics(
+    userId: string
+): Promise<NotificationDiagnosticsQueryOutput> {
+    return commands.appNotificationDiagnosticsQuery({
+        userId: normalizeUserId(userId)
+    });
 }
 
 export type NotificationPendingPage = Omit<

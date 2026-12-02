@@ -1783,7 +1783,66 @@ fn stored_key_stays_with_winning_v2_and_unseen_search_source_projection() -> Res
 }
 
 #[test]
-fn selected_corrupt_database_keys_error_instead_of_falling_back_to_zero() -> Result<(), Error> {
+fn corrupt_winning_versions_do_not_revive_older_duplicate_ids() -> Result<(), Error> {
+    for suffix in ["notifications", "notifications_v2"] {
+        for value in ["NULL", "'bad-key'", "1.5", "9223372036854775807"] {
+            let (_dir, db) = test_db("invalid-winning-key")?;
+            add_app(&db, "usr_owner", "shared", "2026-01-01T00:00:00Z")?;
+            add_v1(&db, "usr_owner", "shared", "2026-01-01T00:00:00Z", "needle")?;
+            if suffix == "notifications_v2" {
+                add_v2(
+                    &db,
+                    "usr_owner",
+                    "shared",
+                    "2026-01-01T00:00:00Z",
+                    false,
+                    "",
+                )?;
+            }
+            db.execute_non_query(
+                &format!("ALTER TABLE usrowner_{suffix} RENAME TO old_keys"),
+                &Default::default(),
+            )?;
+            db.execute_non_query(
+                &format!("CREATE TABLE usrowner_{suffix} AS SELECT * FROM old_keys"),
+                &Default::default(),
+            )?;
+            db.execute_non_query("DROP TABLE old_keys", &Default::default())?;
+            db.execute_non_query(
+                &format!("UPDATE usrowner_{suffix} SET created_at_ms = {value}"),
+                &Default::default(),
+            )?;
+            assert!(
+                query(&db, "usr_owner", 10, 10, true)?.is_empty(),
+                "{suffix}: {value}"
+            );
+            let pending = super::notification_pending_query(
+                &db,
+                vrcx_0_contracts::notifications::NotificationPendingQueryInput {
+                    user_id: "usr_owner".into(),
+                    limit: 10,
+                    before_created_at: String::new(),
+                    before_id: String::new(),
+                    after_created_at: String::new(),
+                    after_id: String::new(),
+                },
+            )?;
+            assert!(pending.rows.is_empty());
+            assert_eq!(pending.total_count, 0);
+            let diagnostics = super::notification_diagnostics_query(
+                &db,
+                vrcx_0_contracts::notification_diagnostics::NotificationDiagnosticsQueryInput {
+                    user_id: "usr_owner".into(),
+                },
+            )?;
+            assert_eq!(diagnostics.by_source.vrchat.total_count, 1);
+        }
+    }
+    Ok(())
+}
+
+#[test]
+fn selected_corrupt_database_keys_are_excluded_and_counted_in_diagnostics() -> Result<(), Error> {
     for suffix in ["notifications", "notifications_v2", "app_notification_log"] {
         for value in ["NULL", "'bad-key'", "1.5", "9223372036854775807"] {
             let (_dir, db) = test_db("stored-key-corruption")?;
@@ -1804,8 +1863,23 @@ fn selected_corrupt_database_keys_error_instead_of_falling_back_to_zero() -> Res
                 &format!("UPDATE usrowner_{suffix} SET created_at_ms = {value}"),
                 &Default::default(),
             )?;
-            assert!(
-                matches!(query(&db, "usr_owner", 10, 10, true), Err(Error::Database(message)) if message.contains("created_at_ms")),
+            let rows = query(&db, "usr_owner", 10, 10, true)?;
+            assert_eq!(rows.len(), 2, "{suffix}: {value}");
+            // Invalid keys must be removed before the candidate LIMIT, not after a short page.
+            let first = query(&db, "usr_owner", 1, 1, false)?;
+            assert_eq!(first.len(), 1, "{suffix}: {value}");
+            let mut next = search_query_input("usr_owner", "", 1);
+            next.before_created_at = first[0].cursor_created_at.clone();
+            next.before_id = first[0].id.clone();
+            assert_eq!(notification_list_query(&db, next)?.len(), 1);
+            let diagnostics = super::notification_diagnostics_query(
+                &db,
+                vrcx_0_contracts::notification_diagnostics::NotificationDiagnosticsQueryInput {
+                    user_id: "usr_owner".into(),
+                },
+            )?;
+            assert_eq!(
+                diagnostics.by_source.vrchat.total_count, 1,
                 "{suffix}: {value}"
             );
         }

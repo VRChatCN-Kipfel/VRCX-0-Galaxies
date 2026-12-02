@@ -414,7 +414,7 @@ fn pending_cursors_use_selected_database_key_when_text_disagrees() {
 }
 
 #[test]
-fn pending_selected_corrupt_key_returns_explicit_error() {
+fn pending_corrupt_keys_are_excluded_from_rows_and_total_with_diagnostics() {
     for version in [1, 2] {
         for value in ["NULL", "'bad-key'", "1.5", "9223372036854775807"] {
             let f = Fixture::new();
@@ -460,10 +460,18 @@ fn pending_selected_corrupt_key_returns_explicit_error() {
                     after_id: String::new(),
                 },
             );
-            assert!(
-                matches!(result, Err(Error::Database(message)) if message.contains("created_at_ms")),
-                "version={version}, {value}"
-            );
+            let page = result.unwrap();
+            assert!(page.rows.is_empty(), "version={version}, {value}");
+            assert_eq!(page.total_count, 0);
+            assert!(!page.has_more);
+            let diagnostics = crate::notifications::notification_diagnostics_query(
+                &f.db,
+                vrcx_0_contracts::notification_diagnostics::NotificationDiagnosticsQueryInput {
+                    user_id: "usr_pending".into(),
+                },
+            )
+            .unwrap();
+            assert_eq!(diagnostics.by_source.vrchat.total_count, 1);
         }
     }
 }

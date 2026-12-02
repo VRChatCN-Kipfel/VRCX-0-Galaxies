@@ -444,6 +444,7 @@ pub fn builder() -> Builder<tauri::Wry> {
             commands::local::friends::app__friend_profile_bio_list,
             commands::local::notifications::app__notification_list_query,
             commands::local::notifications::app__notification_pending_query,
+            commands::local::notifications::app__notification_diagnostics_query,
             commands::local::notifications::app__notification_add_v1,
             commands::local::notifications::app__notification_v2_expire,
             commands::local::notifications::app__notification_v2_mark_seen,
