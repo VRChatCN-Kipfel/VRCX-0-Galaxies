@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: MPL-2.0
 
 import { Search, X } from 'lucide-react';
-import { useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { useTranslation } from 'react-i18next';
 
 import { cn } from '@/lib/utils';
@@ -27,10 +27,20 @@ export function VrccNotificationFilterCapsule({
     const { t } = useTranslation();
     const [draft, setDraft] = useState(query);
     const [focused, setFocused] = useState(false);
+    const composing = useRef(false);
+    const submittedQuery = useRef(query);
+    useEffect(() => {
+        submittedQuery.current = query;
+    }, [query]);
     const expanded = focused || draft.length > 0;
+    function submitQuery(nextQuery: string) {
+        if (submittedQuery.current === nextQuery) return;
+        submittedQuery.current = nextQuery;
+        onQueryChange(nextQuery);
+    }
     function clearSearch() {
         setDraft('');
-        onQueryChange('');
+        submitQuery('');
     }
     return (
         <div
@@ -49,16 +59,30 @@ export function VrccNotificationFilterCapsule({
                         value={draft}
                         onChange={(event) => {
                             setDraft(event.target.value);
-                            if (!event.target.value.trim()) onQueryChange('');
+                            if (
+                                !composing.current &&
+                                !event.target.value.trim()
+                            )
+                                submitQuery('');
                         }}
                         onFocus={() => setFocused(true)}
-                        onBlur={() => setFocused(false)}
+                        onBlur={() => {
+                            setFocused(false);
+                            if (!composing.current) submitQuery(draft.trim());
+                        }}
+                        onCompositionStart={() => {
+                            composing.current = true;
+                        }}
+                        onCompositionEnd={() => {
+                            composing.current = false;
+                        }}
                         onKeyDown={(event) => {
                             if (
                                 event.key === 'Enter' &&
+                                !composing.current &&
                                 !event.nativeEvent.isComposing
                             )
-                                onQueryChange(draft.trim());
+                                submitQuery(draft.trim());
                             if (event.key === 'Escape') {
                                 event.stopPropagation();
                                 clearSearch();
@@ -81,6 +105,8 @@ export function VrccNotificationFilterCapsule({
                             aria-label={t(
                                 'side_panel.notification_center.vrcc_filter.search_clear'
                             )}
+                            // Keep the input focused so blur cannot submit the old draft first.
+                            onPointerDown={(event) => event.preventDefault()}
                             onClick={clearSearch}
                         >
                             <X className="size-3" />
