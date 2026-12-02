@@ -12,11 +12,11 @@ mod redirect_chain;
 use compression::UploadCompression;
 use redirect_chain::LocationJumpChain;
 
-// This fork brands only telemetry wire versions. An explicitly empty build-time
-// value restores upstream wire versions; runtime environment changes have no effect.
+// Set the suffix at build time, for example Galaxies. Unset or empty leaves
+// the telemetry version unchanged.
 const TELEMETRY_VERSION_SUFFIX: &str = match option_env!("VRCX_0_TELEMETRY_VERSION_SUFFIX") {
     Some(suffix) => suffix,
-    None => "-Galaxies",
+    None => "",
 };
 
 struct WireVersionPayload<'a, T: ?Sized>(&'a T);
@@ -41,6 +41,9 @@ fn append_wire_version_suffix(value: &mut Value, suffix: &str) {
             for (key, value) in fields {
                 if key == "appVersion" {
                     if let Value::String(version) = value {
+                        if !suffix.starts_with('-') {
+                            version.push('-');
+                        }
                         version.push_str(suffix);
                     }
                 } else {
@@ -294,6 +297,13 @@ mod tests {
     use serde_json::json;
     use tokio::io::{AsyncReadExt, AsyncWriteExt};
 
+    fn expected_wire_version(version: &str) -> String {
+        match option_env!("VRCX_0_TELEMETRY_VERSION_SUFFIX") {
+            None | Some("") => version.to_owned(),
+            Some(suffix) => format!("{version}-{}", suffix.strip_prefix('-').unwrap_or(suffix)),
+        }
+    }
+
     #[tokio::test]
     async fn telemetry_post_brands_only_wire_versions() {
         let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
@@ -356,8 +366,8 @@ mod tests {
             .expect("local telemetry server did not finish")
             .unwrap();
         let mut expected = original.clone();
-        expected["appVersion"] = json!(format!("2.35.0{TELEMETRY_VERSION_SUFFIX}"));
-        expected["errors"][0]["appVersion"] = json!(format!("2.34.0{TELEMETRY_VERSION_SUFFIX}"));
+        expected["appVersion"] = json!(expected_wire_version("2.35.0"));
+        expected["errors"][0]["appVersion"] = json!(expected_wire_version("2.34.0"));
         assert_eq!(actual, expected);
         assert_eq!(original["appVersion"], "2.35.0");
     }
@@ -838,12 +848,14 @@ mod tests {
             "errors": [{"appVersion": null}, {"count": 1}],
             "config": {"themeMode": "dark"}
         });
-        let mut actual = original.clone();
-        append_wire_version_suffix(&mut actual, "-Galaxies");
         let mut expected = original.clone();
         expected["appVersion"] = json!("2.35.0-Galaxies");
         expected["details"][0]["appVersion"] = json!("2.34.0-Galaxies");
-        assert_eq!(actual, expected);
+        for suffix in ["Galaxies", "-Galaxies"] {
+            let mut actual = original.clone();
+            append_wire_version_suffix(&mut actual, suffix);
+            assert_eq!(actual, expected);
+        }
         assert_eq!(original["appVersion"], "2.35.0");
     }
 
@@ -863,7 +875,7 @@ mod tests {
             json!(null),
         ] {
             let mut actual = original.clone();
-            append_wire_version_suffix(&mut actual, "-Galaxies");
+            append_wire_version_suffix(&mut actual, "Galaxies");
             assert_eq!(actual, original);
         }
     }
@@ -872,10 +884,7 @@ mod tests {
     fn wire_wrapper_uses_the_compile_time_suffix_without_mutating_input() {
         let original = json!({"appVersion": "2.35.0-beta.1", "signedIn": false});
         let actual = serde_json::to_value(WireVersionPayload(&original)).unwrap();
-        assert_eq!(
-            actual["appVersion"],
-            format!("2.35.0-beta.1{TELEMETRY_VERSION_SUFFIX}")
-        );
+        assert_eq!(actual["appVersion"], expected_wire_version("2.35.0-beta.1"));
         assert_eq!(actual["signedIn"], false);
         assert_eq!(original["appVersion"], "2.35.0-beta.1");
     }
