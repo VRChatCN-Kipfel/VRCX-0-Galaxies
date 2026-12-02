@@ -311,6 +311,48 @@ it('applies only scoped successful deltas, retains deleted raw cursor and prunes
     expect(result.current.rows.length).toBeLessThanOrEqual(250);
 });
 
+it('keeps old pending revision rows outside queried history without loading pending or changing global counts', async () => {
+    const historyRows = makeRows(2);
+    const pending: NotificationRow = {
+        id: 'old_pending',
+        type: 'invite',
+        version: 1,
+        seen: false,
+        createdAt: at
+    };
+    database(historyRows);
+    mocks.storeQuery.mockResolvedValue([pending]);
+    await loadStore();
+    const counts = {
+        unseenCount: useVrcNotificationStore.getState().unseenCount,
+        pendingInviteCount:
+            useVrcNotificationStore.getState().pendingInviteCount,
+        vrccUnseenCount: useVrcNotificationStore.getState().vrccUnseenCount
+    };
+    // V1 invites remain actionable but do not contribute to unseen counts.
+    expect(counts).toEqual({
+        unseenCount: 0,
+        pendingInviteCount: 1,
+        vrccUnseenCount: 0
+    });
+    mocks.pendingQuery.mockClear();
+    const { result } = renderHook(() => {
+        const revision = useVrcNotificationStore((state) => state.rows);
+        return useVrchatNotificationHistory('usr_test', true, revision);
+    });
+    await waitFor(() => expect(result.current.status).toBe('ready'));
+    expect(result.current.rows).toEqual(historyRows);
+    expect(result.current.rawOldestId).toBe(historyRows.at(-1)!.id);
+    expect(mocks.query).toHaveBeenCalledWith({
+        userId: 'usr_test',
+        before: undefined,
+        limit: 50
+    });
+    expect(mocks.pendingQuery).not.toHaveBeenCalled();
+    expect(useVrcNotificationStore.getState().rows).toEqual([pending]);
+    expect(useVrcNotificationStore.getState()).toMatchObject(counts);
+});
+
 it('bounds history to 250 and restores evicted newer and older pages without admitting unrelated live rows', async () => {
     const rows = makeRows(501);
     database(rows);
