@@ -429,6 +429,13 @@ pub(crate) fn add_notification_indexes(db: &DatabaseService) -> Result<(), Error
             ) {
                 db.execute_non_query(&sql, &Default::default())?;
             }
+            if suffix != "app_notification_log" {
+                // Preserve TEXT range lookup for invite history alongside ms paging.
+                db.execute_non_query(
+                    &format!("CREATE INDEX IF NOT EXISTS {table}_created_id_idx ON {table} (created_at DESC, id DESC)"),
+                    &Default::default(),
+                )?;
+            }
         }
     }
     Ok(())

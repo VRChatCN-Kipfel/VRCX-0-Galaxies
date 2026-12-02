@@ -27,6 +27,14 @@ pub fn ensure_realtime_tables(db: &DatabaseService, user_prefix: &str) -> Result
             for sql in notification_time_index_statements(&table, suffix == "notifications_v2") {
                 db.execute_non_query(&sql, &Default::default())?;
             }
+            if suffix != "app_notification_log" {
+                // Invite history still filters the original TEXT timestamp. Reuse the
+                // legacy name so upgraded databases do not get a duplicate index.
+                db.execute_non_query(
+                    &format!("CREATE INDEX IF NOT EXISTS {table}_created_id_idx ON {table} (created_at DESC, id DESC)"),
+                    &Default::default(),
+                )?;
+            }
         }
         Ok(())
     })
@@ -120,6 +128,132 @@ pub(crate) fn notification_time_index_statements(table: &str, v2: bool) -> Vec<S
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn invite_text_indexes_cover_new_legacy_and_maintenance_tables() -> Result<(), Error> {
+        let nonce = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .unwrap()
+            .as_nanos();
+        let directory = std::env::temp_dir().join(format!("vrcx-invite-text-index-{nonce}"));
+        std::fs::create_dir_all(&directory)?;
+        let result = (|| {
+            let db = DatabaseService::new(&directory.join("test.sqlite3"))?;
+            // New account, legacy tables missing indexes, and an upgraded account
+            // that already retains the old TEXT indexes all use the same names.
+            for prefix in ["usrnew", "usrold", "usrretained", "usrmaintenance"] {
+                if prefix != "usrnew" {
+                    for suffix in ["notifications", "notifications_v2", "app_notification_log"] {
+                        let table = format!("{prefix}_{suffix}");
+                        db.execute_non_query(
+                            &format!("CREATE TABLE {table} (id TEXT PRIMARY KEY, created_at TEXT, seen INTEGER, expired INTEGER, type TEXT, sender_user_id TEXT, sender_username TEXT, receiver_user_id TEXT)"),
+                            &Default::default(),
+                        )?;
+                        if prefix == "usrretained" && suffix != "app_notification_log" {
+                            db.execute_non_query(
+                                &format!("CREATE INDEX {table}_created_id_idx ON {table} (created_at DESC, id DESC)"),
+                                &Default::default(),
+                            )?;
+                        }
+                    }
+                }
+                if prefix == "usrmaintenance" {
+                    crate::database::schema::add_notification_indexes(&db)?;
+                    crate::database::schema::add_notification_indexes(&db)?;
+                } else {
+                    ensure_realtime_tables(&db, prefix)?;
+                    ensure_realtime_tables(&db, prefix)?;
+                }
+                for suffix in ["notifications", "notifications_v2"] {
+                    let table = format!("{prefix}_{suffix}");
+                    let indexes = db.execute(
+                        &format!("SELECT name FROM sqlite_schema WHERE type = 'index' AND tbl_name = '{table}' AND name = '{table}_created_id_idx'"),
+                        &Default::default(),
+                    )?;
+                    assert_eq!(indexes.len(), 1);
+                    let definition = db.execute(
+                        &format!(
+                            "SELECT sql FROM sqlite_schema WHERE name = '{table}_created_id_idx'"
+                        ),
+                        &Default::default(),
+                    )?;
+                    assert!(definition[0][0]
+                        .as_str()
+                        .unwrap()
+                        .contains("(created_at DESC, id DESC)"));
+                    db.execute_non_query(
+                        &format!("WITH RECURSIVE seq(n) AS (SELECT 1 UNION ALL SELECT n + 1 FROM seq WHERE n < 1000) INSERT INTO {table} (id, created_at, created_at_ms, type, sender_user_id, sender_username) SELECT printf('n%04d', n), strftime('%Y-%m-%dT%H:%M:%S.000Z', '2026-01-01', '+' || n || ' minutes'), 1767225600000 + n * 60000, CASE WHEN n % 10 = 0 THEN 'invite' ELSE 'friendRequest' END, 'usr_other', 'Other' FROM seq"),
+                        &Default::default(),
+                    )?;
+                    let fields = if suffix == "notifications" {
+                        "sender_user_id, sender_username, receiver_user_id, type, created_at"
+                    } else {
+                        "sender_user_id, sender_username, type, created_at"
+                    };
+                    let params = crate::common::ParamsBuilder::new()
+                        .set("from", "2026-01-01T16:00:00.000Z")
+                        .set("to", "2026-01-01T16:40:00.000Z")
+                        .build();
+                    let sql = format!("SELECT {fields} FROM {table} WHERE lower(type) LIKE '%invite%' AND created_at >= @from AND created_at <= @to");
+                    let plan = db.execute(&format!("EXPLAIN QUERY PLAN {sql}"), &params)?;
+                    assert!(
+                        plan.iter().any(|row| row[3]
+                            .as_str()
+                            .is_some_and(|detail| detail.contains("SEARCH")
+                                && detail.contains(&format!("{table}_created_id_idx")))),
+                        "{plan:?}"
+                    );
+                    let indexed = db.execute(&sql, &params)?;
+                    let scanned = db.execute(
+                        &sql.replace(
+                            &format!("FROM {table}"),
+                            &format!("FROM {table} NOT INDEXED"),
+                        ),
+                        &params,
+                    )?;
+                    let sort_rows = |mut rows: Vec<Vec<serde_json::Value>>| {
+                        rows.sort_by_key(|row| serde_json::to_string(row).unwrap());
+                        rows
+                    };
+                    assert_eq!(indexed.len(), 5);
+                    assert_eq!(sort_rows(indexed), sort_rows(scanned));
+                    for (predicate, expected_index) in if suffix == "notifications_v2" {
+                        vec![
+                            ("", "created_ms_id_idx"),
+                            ("seen = 0 AND ", "seen_created_ms_id_idx"),
+                            ("type = 'invite' AND ", "type_created_ms_id_idx"),
+                        ]
+                    } else {
+                        vec![("", "created_ms_id_idx")]
+                    } {
+                        let plan = db.execute(
+                            &format!("EXPLAIN QUERY PLAN SELECT id FROM {table} WHERE {predicate}(created_at_ms, id) < (1767288000000, 'z') ORDER BY created_at_ms DESC, id DESC LIMIT 10"),
+                            &Default::default(),
+                        )?;
+                        assert!(
+                            plan.iter().any(|row| row[3].as_str().is_some_and(
+                                |detail| detail.contains(&format!("{table}_{expected_index}"))
+                            )),
+                            "{plan:?}"
+                        );
+                        assert!(
+                            !plan.iter().any(|row| row[3]
+                                .as_str()
+                                .is_some_and(|detail| detail.contains("TEMP B-TREE"))),
+                            "{plan:?}"
+                        );
+                    }
+                }
+                assert!(db.execute(
+                    &format!("SELECT name FROM sqlite_schema WHERE type = 'index' AND name = '{prefix}_app_notification_log_created_id_idx'"),
+                    &Default::default(),
+                )?.is_empty());
+            }
+            Ok(())
+        })();
+        std::fs::remove_dir_all(directory)?;
+        result
+    }
 
     #[test]
     fn ensure_epoch_add_has_default_but_does_not_rebuild_nullable_columns() -> Result<(), Error> {
