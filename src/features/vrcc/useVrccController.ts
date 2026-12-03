@@ -41,7 +41,6 @@ import {
     type VrccModelBoard,
     type VrccMutuals,
     type VrccMyMap,
-    type VrccNotes,
     type VrccRecentNotifications,
     type VrccStatus,
     type VrccUnread,
@@ -132,13 +131,9 @@ export type VrccTab =
     | 'maps'
     | 'models'
     | 'clubs'
-    | 'notifications'
     | 'mutuals'
     | 'crossings'
     | 'me';
-
-/** 「提醒」页签里看哪一个：最近的提醒，还是通知中心。 */
-export type VrccNotificationsView = 'recent' | 'notes';
 
 type State = {
     tab: VrccTab;
@@ -177,11 +172,6 @@ type State = {
     recent: VrccRecentNotifications | null;
     /** 几处未读数；null 表示还没拿到，或服务器还没有 `me/unread`。 */
     unread: VrccUnread | null;
-    notificationsView: VrccNotificationsView;
-    /** 通知中心；null 表示还没拉过，或服务器还没有 `me/notes`。 */
-    notes: VrccNotes | null;
-    /** 服务器有没有通知中心；还不知道时为 null。 */
-    notesSupported: boolean | null;
     /** 公告和停站；null 表示没拉到，或服务器还没有这个接口。 */
     announcements: VrccAnnouncements | null;
     /** 当前所在地图在榜上的状态；null 表示不显示（未连接、无地图、或被隐藏）。 */
@@ -266,9 +256,6 @@ const initialState: State = {
     modelsAvailable: true,
     recent: null,
     unread: null,
-    notificationsView: 'recent',
-    notes: null,
-    notesSupported: null,
     announcements: null,
     myMap: null,
     mutuals: null,
@@ -302,7 +289,6 @@ const SIGNED_OUT_STATE: Partial<State> = {
     deviceAuth: null,
     recent: null,
     unread: null,
-    notes: null,
     // 「所在地图」「互相连上」「星轨相交」都是**上一个账号**的
     // 个人数据。不清的话，`VrccPage` 只看 `myMap` 是否存在就渲染
     // 卡片，断开后还会继续显示别人的评分和擦肩记录。
@@ -792,12 +778,6 @@ export function useVrccController() {
         [patch]
     );
 
-    /** 通知中心（`me/notes`）。只在玩家切到「通知」时拉，读了不标已读。 */
-    const refreshNotes = useCallback(async () => {
-        const notes = await vrccApi.notes();
-        patch({ notes, notesSupported: notes !== null });
-    }, [patch]);
-
     /**
      * 公告和停站。拿不到不算页面错误：它只是附加信息，停站时个人接口
      * 自己也会报「停站维护中」。
@@ -1230,11 +1210,7 @@ export function useVrccController() {
     /**
      * 切页签。
      *
-     * 切到「提醒」时用 `mark=true` 重拉一次：这是玩家真正在看这个列表的时刻，
-     * 服务器据此把已读同步到账号，网页和手机 App 上的红点会跟着消。
-     * 官方的做法也是「打开最近的提醒」时才 mark。
-     *
-     * 「星轨相交」同理，而且这里**只有**这一条路会传 `mark=true`：
+     * 切到「星轨相交」时标已读，而且这里**只有**这一条路会传 `mark=true`：
      * `load()` 与刷新按钮都传 false。漏掉这一条，玩家永远消不掉红点；
      * 反过来在别处误传 true，等于替玩家把没看过的记录标成看过。
      */
@@ -1251,11 +1227,6 @@ export function useVrccController() {
                 void refreshModels(modelSortRef.current, true);
             }
             if (!state.connection?.connected) return;
-            if (tab === 'notifications') {
-                refreshRecent(true).catch(() => {
-                    // 标记已读失败不该打断看列表；列表内容已经在了。
-                });
-            }
             if (tab === 'mutuals') {
                 // 打开时拉一次：列表可能在上次加载后变了。
                 refreshMutuals().catch((error) => {
@@ -1289,7 +1260,6 @@ export function useVrccController() {
             refreshCrossings,
             refreshModels,
             refreshMutuals,
-            refreshRecent,
             refreshUnread,
             reportError,
             state.connection?.connected
@@ -1341,24 +1311,6 @@ export function useVrccController() {
             });
         },
         [patch, refreshBoards, reportError]
-    );
-
-    /**
-     * 「提醒」页签里切换「最近的提醒 / 通知中心」。
-     *
-     * 通知中心每次切过来都拉一次：它不标已读、玩家在网页上看过会变，而它算
-     * 每天 1000 次的第二份读，只在玩家真的要看时才花。
-     */
-    const setNotificationsView = useCallback(
-        (view: VrccNotificationsView) => {
-            patch({ notificationsView: view });
-            if (view === 'notes' && state.connection?.connected) {
-                refreshNotes().catch((error) => {
-                    reportError(error, 'refreshNotes');
-                });
-            }
-        },
-        [patch, refreshNotes, reportError, state.connection?.connected]
     );
 
     /**
@@ -1569,7 +1521,6 @@ export function useVrccController() {
         refreshModels: () => refreshModels(modelSortRef.current),
         setModelSort,
         setBoardQuery,
-        setNotificationsView,
         refreshMyMap,
         refreshMutuals,
         refreshCrossings,

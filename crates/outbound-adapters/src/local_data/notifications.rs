@@ -5,6 +5,26 @@ use super::LocalDataStore;
 use crate::Result;
 
 impl LocalDataStore {
+    pub fn notification_diagnostics_query(
+        &self,
+        query: vrcx_0_contracts::notification_diagnostics::NotificationDiagnosticsQueryInput,
+    ) -> Result<vrcx_0_contracts::notification_diagnostics::NotificationDiagnosticsQueryOutput>
+    {
+        Ok(
+            vrcx_0_persistence::notifications::notification_diagnostics_query(
+                self.db.as_ref(),
+                query,
+            )?,
+        )
+    }
+
+    pub fn notification_pending_query(
+        &self,
+        query: vrcx_0_contracts::notifications::NotificationPendingQueryInput,
+    ) -> Result<vrcx_0_contracts::notifications::NotificationPendingQueryOutput> {
+        Ok(vrcx_0_persistence::notifications::notification_pending_query(self.db.as_ref(), query)?)
+    }
+
     pub fn notification_add_v1(&self, user_id: String, notification: Value) -> Result<()> {
         Ok(vrcx_0_persistence::notifications::notification_add_v1(
             self.db.as_ref(),

@@ -14,6 +14,7 @@ pub mod favorites;
 pub mod feed;
 pub mod files;
 pub mod friends;
+pub mod galaxies_migrations;
 pub mod game_log;
 pub mod legacy_migration;
 pub mod legacy_vrcx;

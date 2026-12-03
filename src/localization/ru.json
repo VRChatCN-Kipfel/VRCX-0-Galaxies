@@ -1390,18 +1390,45 @@
             "title": "Центр уведомления",
             "view_more": "Посмотрите больше",
             "mark_all_read": "Отметить всё как прочитанное",
+            "mark_current_source_read": "Отметить текущий источник как прочитанный локально",
+            "marking_current_source_read": "Отмечаем текущий источник…",
+            "vrcc_remote_read": "Синхронизировать оповещения как прочитанные",
+            "vrcc_remote_read_hint": "Синхронизирует только недавние оповещения, не историю уведомлений",
             "marking_all_read": "Отмечаем как прочитанные…",
             "mark_read_failed": "Не синхронизировано с VRChat",
             "mark_as_read": "Отметить как прочитанное",
             "more_actions": "Дополнительные действия",
             "join_now": "Присоединяйтесь.",
             "group_action": "Требует действия",
+            "group_pending": "Требует действия",
+            "group_action_history": "История взаимодействий",
             "group_activity": "Вид деятельности",
             "group_system": "Система",
             "tab_friend": "Друг",
             "no_new_notifications": "Никаких новых уведомлений за последние 24 часа",
             "no_unseen_notifications": "Нет непрочитанных уведомлений",
-            "title_with_count": "Уведомления, непрочитанных: {count}"
+            "title_with_count": "Уведомления, непрочитанных: {count}",
+            "loading_older": "Загрузка более старых уведомлений…",
+            "no_more_history": "Более старых уведомлений нет",
+            "source_filter": "Источник уведомлений",
+            "storage_anomaly_warning": "В истории текущего источника обнаружено {count} некорректных сохранённых строк, которые исключены; количество не зависит от условий поиска",
+            "storage_diagnostics_not_refreshed": "Диагностика не обновлена",
+            "storage_diagnostics_retry": "Повторить диагностику",
+            "vrcc_filter": {
+                "label": "Тип уведомлений",
+                "all": "Все",
+                "relationships": "Отношения",
+                "crossings": "Встречи",
+                "maps": "Карты",
+                "feed": "Лента",
+                "other": "Прочие",
+                "empty": "Уведомлений этого типа пока нет",
+                "search": "Поиск уведомлений Orbitune",
+                "search_clear": "Очистить поиск",
+                "search_empty": "Нет подходящих уведомлений",
+                "search_error": "Не удалось выполнить поиск уведомлений. Попробуйте ещё раз",
+                "searching": "Поиск…"
+            }
         },
         "success": {
             "vrchat_launch_request_sent": "Открыто VRChat",
@@ -2209,7 +2236,17 @@
                     "fulfilled": "Twitch Drop получен"
                 },
                 "vrcc": {
-                    "notice": "Notice"
+                    "notice": "Notice",
+                    "cross": "Встречи",
+                    "note": {
+                        "link": "Новый контакт",
+                        "mutual": "Взаимная связь",
+                        "gift": "Подарок",
+                        "invite": "Приглашение",
+                        "yq": "Лента",
+                        "map": "Оценка карты",
+                        "about": "О себе"
+                    }
                 }
             },
             "description": {
@@ -6503,6 +6540,11 @@
                     "label": "Медиа",
                     "description": "Активность воспроизведения видео в текущей сессии.",
                     "example": "Видео"
+                },
+                "externalSource": {
+                    "label": "Orbitune",
+                    "description": "Уведомления с платформы сообщества Orbitune (vrcc.cc).",
+                    "example": "Новая звезда, взаимная связь"
                 }
             },
             "types": {
@@ -6542,7 +6584,8 @@
                 "BlockedOnPlayerLeft": "Заблокированный игрок вышел",
                 "MutedOnPlayerJoined": "Заглушённый игрок присоединился",
                 "MutedOnPlayerLeft": "Вырезанный игрок слева",
-                "VideoPlay": "Видеоигра"
+                "VideoPlay": "Видеоигра",
+                "vrcc_notice": "Уведомление"
             },
             "favorite_groups": {
                 "menu_label": "Избранные группы",
@@ -7343,6 +7386,7 @@
         }
     },
     "notifications": {
+        "vrcc_title": "Orbitune",
         "group_instance_opened": "Создан новый инстанс",
         "group_instance_opened_location": "Создан новый инстанс: {location}",
         "group_instances_opened": "Создано новых инстансов: {count}",
@@ -7997,6 +8041,20 @@
         "room_scan_running": "Идёт проверка общих друзей в этом инстансе. Повторите после завершения."
     },
     "vrcc": {
+        "title": "Orbitune",
+        "notifications": {
+            "empty": "Нет недавних уведомлений"
+        },
+        "current_map": {
+            "open": "Открыть сведения о мире"
+        },
+        "tab": {
+            "maps": "Рейтинг карт",
+            "crossings": "Встречи"
+        },
+        "crossings": {
+            "open_page": "Открыть на vrcc.cc"
+        },
         "scope": {
             "needs": "The {scope} permission is required. Reconnect your $t(vrcc.title) account, or check that the permissions currently held on the Me tab include {scope}."
         }

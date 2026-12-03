@@ -79,6 +79,11 @@ fn set_migration_version(db: &DatabaseService, version: i64) {
         .unwrap();
 }
 
+fn set_current_migration_versions(db: &DatabaseService) {
+    set_migration_version(db, target_migration_version());
+    vrcx_0_persistence::galaxies_migrations::run(db, &NoopProgress).unwrap();
+}
+
 fn install_failing_repair_fixture(db: &DatabaseService) {
     ensure_required_database_schema(db).unwrap();
     let conn = rusqlite::Connection::open(db.db_path()).unwrap();
@@ -118,6 +123,7 @@ fn preflight_reports_current_upgrade_and_newer_spans() {
             set_version(&db, schema_version);
         }
         set_migration_version(&db, migration);
+        vrcx_0_persistence::galaxies_migrations::run(&db, &NoopProgress).unwrap();
 
         let preflight = database_upgrade_preflight(&db).unwrap();
 
@@ -435,7 +441,7 @@ fn preflight_reports_pending_one_time_repairs_until_they_complete() {
     let dir = TestDir::new("database-upgrade-repair-pending");
     let db = dir.database();
     set_version(&db, VRCX0_SCHEMA_VERSION);
-    set_migration_version(&db, target_migration_version());
+    set_current_migration_versions(&db);
     ensure_required_database_schema(&db).unwrap();
 
     let before = database_upgrade_preflight(&db).unwrap();
@@ -458,7 +464,7 @@ fn one_time_repair_marks_expired_legacy_notifications_seen() {
     let dir = TestDir::new("database-upgrade-expired-notification-repair");
     let db = dir.database();
     set_version(&db, VRCX0_SCHEMA_VERSION);
-    set_migration_version(&db, target_migration_version());
+    set_current_migration_versions(&db);
     ensure_required_database_schema(&db).unwrap();
     vrcx_0_persistence::realtime::ensure_realtime_tables(&db, "usrself").unwrap();
     rusqlite::Connection::open(db.db_path())
@@ -487,7 +493,7 @@ fn one_time_repair_uses_its_own_marker_and_retries_non_fatal_failures() {
     let skipped_dir = TestDir::new("database-upgrade-repair-skipped");
     let skipped_db = skipped_dir.database();
     set_version(&skipped_db, VRCX0_SCHEMA_VERSION);
-    set_migration_version(&skipped_db, target_migration_version());
+    set_current_migration_versions(&skipped_db);
     install_failing_repair_fixture(&skipped_db);
     vrcx_0_persistence::config::set_string(&skipped_db, COPRESENCE_DURATION_REPAIR_KEY, "1")
         .unwrap();
@@ -500,7 +506,7 @@ fn one_time_repair_uses_its_own_marker_and_retries_non_fatal_failures() {
     let retry_dir = TestDir::new("database-upgrade-repair-retry");
     let retry_db = retry_dir.database();
     set_version(&retry_db, VRCX0_SCHEMA_VERSION);
-    set_migration_version(&retry_db, target_migration_version());
+    set_current_migration_versions(&retry_db);
     install_failing_repair_fixture(&retry_db);
 
     let retry = run_database_upgrade(&retry_db);
@@ -514,5 +520,92 @@ fn one_time_repair_uses_its_own_marker_and_retries_non_fatal_failures() {
         vrcx_0_persistence::config::get_string(&retry_db, COPRESENCE_DURATION_REPAIR_KEY, "")
             .unwrap(),
         ""
+    );
+}
+
+#[test]
+fn preflight_without_configs_is_read_only() {
+    let dir = TestDir::new("galaxies-readonly-preflight");
+    let db = dir.database();
+    assert_eq!(
+        database_upgrade_preflight(&db).unwrap().status,
+        DatabaseUpgradePreflightStatus::UpgradeRequired
+    );
+    let connection = rusqlite::Connection::open(db.db_path()).unwrap();
+    let count: i64 = connection
+        .query_row(
+            "SELECT COUNT(*) FROM sqlite_schema WHERE name='configs'",
+            [],
+            |row| row.get(0),
+        )
+        .unwrap();
+    assert_eq!(count, 0);
+}
+
+#[test]
+fn galaxies_data_only_upgrade_preserves_other_version_lines_and_is_idempotent() {
+    let dir = TestDir::new("galaxies-data-only");
+    let db = dir.database();
+    set_version(&db, VRCX0_SCHEMA_VERSION);
+    write_upstream_schema_version(&db, UPSTREAM_CLEANUP_SCHEMA_VERSION).unwrap();
+    let before = database_upgrade_preflight(&db).unwrap();
+    assert_eq!(
+        before.status,
+        DatabaseUpgradePreflightStatus::UpgradeRequired
+    );
+    assert_eq!(
+        (before.from_version, before.to_version),
+        (VRCX0_SCHEMA_VERSION, VRCX0_SCHEMA_VERSION)
+    );
+    let result = run_database_upgrade(&db);
+    assert_eq!(
+        result.status,
+        DatabaseUpgradeRunStatus::Upgraded,
+        "{result:?}"
+    );
+    assert_eq!(migration_version(&db).unwrap(), 0);
+    assert_eq!(
+        vrcx_0_persistence::galaxies_migrations::data_version(&db).unwrap(),
+        1
+    );
+    assert_eq!(
+        read_vrcx0_schema_version(&db).unwrap(),
+        VRCX0_SCHEMA_VERSION
+    );
+    assert_eq!(
+        read_upstream_schema_version(&db).unwrap(),
+        UPSTREAM_CLEANUP_SCHEMA_VERSION
+    );
+    assert_eq!(
+        run_database_upgrade(&db).status,
+        DatabaseUpgradeRunStatus::Current
+    );
+}
+
+#[test]
+fn preflight_rejects_future_and_invalid_galaxies_versions_without_resetting_them() {
+    let dir = TestDir::new("galaxies-future-preflight");
+    let db = dir.database();
+    set_version(&db, VRCX0_SCHEMA_VERSION);
+    let key = vrcx_0_persistence::galaxies_migrations::DATA_VERSION_KEY;
+    vrcx_0_persistence::config::set_string(&db, key, "2").unwrap();
+    let future = database_upgrade_preflight(&db).unwrap();
+    assert_eq!(future.status, DatabaseUpgradePreflightStatus::NewerSchema);
+    assert_eq!((future.from_version, future.to_version), (2, 1));
+    assert_eq!(
+        run_database_upgrade(&db).status,
+        DatabaseUpgradeRunStatus::NewerSchema
+    );
+    assert_eq!(
+        vrcx_0_persistence::galaxies_migrations::data_version(&db).unwrap(),
+        2
+    );
+    vrcx_0_persistence::config::set_string(&db, key, "bad").unwrap();
+    assert!(database_upgrade_preflight(&db).is_err());
+    assert_eq!(
+        vrcx_0_persistence::config::get_existing_raw(&db, key)
+            .unwrap()
+            .as_deref(),
+        Some("bad")
     );
 }

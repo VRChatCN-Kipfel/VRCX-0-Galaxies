@@ -330,3 +330,79 @@ fn rejects_unordered_migration_list() {
 
     assert!(matches!(error, Error::Database(_)));
 }
+
+#[test]
+fn galaxies_store_is_independent_and_preview_is_read_only() {
+    for sentinel in [0, 17, 42] {
+        let (_dir, db) = test_db("galaxies-independent");
+        set_migration_version(&db, sentinel);
+        let store = VersionStore::Config(crate::galaxies_migrations::DATA_VERSION_KEY);
+        let migrations = [create_marker_table(1)];
+        assert_eq!(
+            preview_with_store(&db, &migrations, store).unwrap().status,
+            PreviewStatus::Pending
+        );
+        assert!(!table_exists(&db, "configs"));
+        run_with_store(&db, &migrations, &NoopProgress, store).unwrap();
+        assert_eq!(migration_version(&db).unwrap(), sentinel);
+        assert_eq!(crate::galaxies_migrations::data_version(&db).unwrap(), 1);
+        assert!(run_with_store(&db, &migrations, &NoopProgress, store)
+            .unwrap()
+            .applied
+            .is_empty());
+        assert_eq!(
+            crate::config::get_raw(&db, crate::galaxies_migrations::DATA_VERSION_KEY)
+                .unwrap()
+                .as_deref(),
+            Some("1")
+        );
+    }
+}
+
+#[test]
+fn config_store_failure_rolls_back_and_rejects_invalid_markers_and_keys() {
+    let (_dir, db) = test_db("galaxies-invalid");
+    let store = VersionStore::Config(crate::galaxies_migrations::DATA_VERSION_KEY);
+    let broken = create_marker_table(1).verify(|_, _| Err(Error::InvalidData("injected".into())));
+    assert!(run_with_store(&db, &[broken], &NoopProgress, store).is_err());
+    assert!(!table_exists(&db, "marker_1"));
+    assert!(!table_exists(&db, "configs"));
+    for key in [
+        "vrcx_0_galaxies_dataversion",
+        "config:",
+        "config:Upper",
+        "config:bad'key",
+    ] {
+        assert!(version_with_store(&db, VersionStore::Config(key)).is_err());
+    }
+    for value in ["", "-1", "abc", "1.0", "9223372036854775808", " 1"] {
+        crate::config::set_string(&db, crate::galaxies_migrations::DATA_VERSION_KEY, value)
+            .unwrap();
+        assert!(version_with_store(&db, store).is_err(), "{value}");
+    }
+    crate::config::set_string(&db, crate::galaxies_migrations::DATA_VERSION_KEY, "2").unwrap();
+    assert_eq!(
+        preview_with_store(&db, &[create_marker_table(1)], store)
+            .unwrap()
+            .status,
+        PreviewStatus::NewerSchema
+    );
+    assert!(run_with_store(&db, &[create_marker_table(1)], &NoopProgress, store).is_err());
+    assert_eq!(version_with_store(&db, store).unwrap(), 2);
+    exec(&db, "UPDATE configs SET value=NULL");
+    assert!(version_with_store(&db, store).is_err());
+}
+
+#[test]
+fn config_marker_write_failure_rolls_back_migration_steps() {
+    let (_dir, db) = test_db("galaxies-marker-write-failure");
+    exec(
+        &db,
+        "CREATE TABLE configs (key TEXT PRIMARY KEY, value TEXT)",
+    );
+    exec(&db, "CREATE TRIGGER reject_marker BEFORE INSERT ON configs BEGIN SELECT RAISE(ABORT, 'injected marker failure'); END");
+    let store = VersionStore::Config(crate::galaxies_migrations::DATA_VERSION_KEY);
+    assert!(run_with_store(&db, &[create_marker_table(1)], &NoopProgress, store).is_err());
+    assert!(!table_exists(&db, "marker_1"));
+    assert_eq!(version_with_store(&db, store).unwrap(), 0);
+}

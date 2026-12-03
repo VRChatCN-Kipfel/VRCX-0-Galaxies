@@ -26,6 +26,7 @@ import {
     isVrccNotification,
     isVrccNotificationLink
 } from '@/shared/utils/vrccNotification';
+import { resolveVrccNotificationEvent } from '@/shared/utils/vrccNotificationEvent';
 
 import { getNotificationBodyText } from './notificationViewModel';
 
@@ -47,7 +48,9 @@ export function getNotificationMessage(
     t: TFunction
 ) {
     return [
-        notification?.title,
+        // 站外行的 `title` 就是服务名（「星遇同频」），而来源已经是那一栏了：
+        // 拼进来会让每条正文都以同一个词开头（实测就是这个现象）。
+        isVrccNotification(notification) ? '' : notification?.title,
         getNotificationBodyText(notification, t),
         notification?.details?.inviteMessage,
         notification?.details?.requestMessage,
@@ -203,13 +206,51 @@ export function buildCachedInstanceMap(
     return map;
 }
 
+/** 只允许星遇主站的 HTTPS 地址；不接受认证信息或非默认端口。 */
+export function getSafeVrccNotificationUrl(value: unknown): string | null {
+    if (typeof value !== 'string' || !value.trim()) return null;
+    try {
+        const url = new URL(value.trim());
+        if (
+            url.protocol !== 'https:' ||
+            url.hostname !== 'vrcc.cc' ||
+            url.username ||
+            url.password ||
+            url.port
+        ) {
+            return null;
+        }
+        return url.href;
+    } catch {
+        return null;
+    }
+}
+
+function openVrccExternalTarget(
+    notification: NotificationRow | null | undefined
+) {
+    const vrcc = notification?.details?.vrcc;
+    const url = isRecord(vrcc) ? getSafeVrccNotificationUrl(vrcc.url) : null;
+    openExternalLink(url ?? 'https://vrcc.cc/match', { directAccess: true });
+}
+
 function openNotificationLink(link: unknown) {
     const value = String(link || '').trim();
     if (!value) {
         return false;
     }
     if (isVrccNotificationLink(value)) {
-        openVrccNotificationCenter();
+        // `vrcc:map:<wrld>` 落到 VRCX-0 自己的世界卡片：星遇的地图提醒本来就是
+        // 「给这张图打个分」，在应用里看到世界详情比跳浏览器有用。
+        const vrccWorld = value.startsWith('vrcc:map:')
+            ? value.slice('vrcc:map:'.length).trim()
+            : '';
+        if (/^wrld_[^\s:]+$/.test(vrccWorld)) {
+            openWorldDialog({ worldId: vrccWorld });
+            return true;
+        }
+        // 其余来源链接不重新打开当前抽屉，避免没有落点的点击循环。
+        openVrccExternalTarget(null);
         return true;
     }
     if (value.startsWith('user:')) {
@@ -247,6 +288,23 @@ export function openSender(
     notification: NotificationRow | null | undefined,
     t: TFunction
 ) {
+    if (isVrccNotification(notification)) {
+        if (resolveVrccNotificationEvent(notification).kind === 'cross') {
+            openVrccNotificationCenter('crossings');
+            return;
+        }
+        // 地图保留应用内世界详情；其他通知只认经验证的来源 URL，
+        // 不用历史发送者或任意 link 推断玩家/浏览器落点。
+        const mapLink = String(notification?.link || '').trim();
+        if (/^vrcc:map:wrld_[^\s:]+$/.test(mapLink)) {
+            openNotificationLink(mapLink);
+        } else if (resolveVrccNotificationEvent(notification).kind === 'map') {
+            openVrccNotificationCenter('maps');
+        } else {
+            openVrccExternalTarget(notification);
+        }
+        return;
+    }
     const userId = String(notification?.senderUserId || '').trim();
     const type = String(notification?.type || '');
     if (

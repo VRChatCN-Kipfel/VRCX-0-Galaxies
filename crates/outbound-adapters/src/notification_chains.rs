@@ -237,10 +237,15 @@ impl NotificationChainActions for LocalNotificationChainActions<'_> {
             vrcx_0_persistence::notifications::NotificationListQueryInput {
                 user_id: self.mutation.scope().current_user_id.clone(),
                 search: String::new(),
+                source: String::new(),
                 filters: vec!["boop".into()],
                 per_table_limit: BOOP_DISMISS_QUERY_LIMIT,
                 limit: BOOP_DISMISS_QUERY_LIMIT,
                 include_unseen: false,
+                before_created_at: String::new(),
+                before_id: String::new(),
+                after_created_at: String::new(),
+                after_id: String::new(),
             },
         )?
         .into_iter()

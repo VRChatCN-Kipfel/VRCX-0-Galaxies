@@ -1,11 +1,25 @@
 import type { TFunction } from 'i18next';
-import { ReplyIcon } from 'lucide-react';
+import {
+    ExternalLinkIcon,
+    ReplyIcon,
+    LinkIcon,
+    UsersRoundIcon,
+    GiftIcon,
+    TicketIcon,
+    MessageCircleIcon,
+    GlobeIcon,
+    BadgeCheckIcon,
+    BellIcon,
+    RouteIcon
+} from 'lucide-react';
 import { describe, expect, it, vi } from 'vitest';
 
 import type { NotificationRow } from '@/repositories/notificationPersistenceRepository';
 
 import {
     buildOrderedActions,
+    getDiscIcon,
+    usesAvatar,
     type NotificationRowActionHandlers
 } from './notificationRowActions';
 
@@ -35,7 +49,70 @@ function buildActions(
     });
 }
 
+describe('vrcc event icons', () => {
+    it('uses a route icon for the exact legacy crossing template', () => {
+        expect(
+            getDiscIcon({
+                type: 'vrcc.notice',
+                message: '刚刚有一颗星和你星轨相交。'
+            })
+        ).toBe(RouteIcon);
+    });
+    it.each([
+        ['link', LinkIcon],
+        ['mutual', UsersRoundIcon],
+        ['gift', GiftIcon],
+        ['invite', TicketIcon],
+        ['yq', MessageCircleIcon],
+        ['map', GlobeIcon],
+        ['about', BadgeCheckIcon]
+    ])('uses an event icon, not a player avatar, for %s', (kind, Icon) => {
+        const row = { type: `vrcc.note.${kind}` };
+        expect(getDiscIcon(row)).toBe(Icon);
+        expect(usesAvatar(row)).toBe(false);
+    });
+    it('does not infer an event from generic message text', () => {
+        expect(getDiscIcon({ type: 'vrcc.notice', message: '星轨相交' })).toBe(
+            BellIcon
+        );
+        expect(getDiscIcon({ type: 'vrcc.note.future' })).toBe(BellIcon);
+    });
+});
+
 describe('buildOrderedActions', () => {
+    it.each([
+        ['vrcc:map:wrld_test', 'vrcc.current_map.open'],
+        ['vrcc:post:12', 'vrcc.crossings.open_page'],
+        ['vrcc:notifications', 'vrcc.crossings.open_page']
+    ])('offers only the supported source target for %s', (link, label) => {
+        const actions = buildActions(
+            { type: 'vrcc.notice', link },
+            createHandlers()
+        );
+        expect(actions.map(({ key, label: text }) => [key, text])).toEqual([
+            ['open-vrcc-target', label]
+        ]);
+    });
+    it('distinguishes external browser actions from internal crossings and maps', () => {
+        const generic = buildActions(
+            { type: 'vrcc.notice', link: 'vrcc:notifications' },
+            createHandlers()
+        )[0];
+        expect(generic.Icon).toBe(ExternalLinkIcon);
+        expect(generic.label).toBe('vrcc.crossings.open_page');
+        const crossing = buildActions(
+            { type: 'vrcc.notice', message: '刚刚有一颗星和你星轨相交。' },
+            createHandlers()
+        )[0];
+        expect(crossing.Icon).toBe(RouteIcon);
+        expect(crossing.label).toBe('vrcc.tab.crossings');
+        const map = buildActions(
+            { type: 'vrcc.note.map' },
+            createHandlers()
+        )[0];
+        expect(map.Icon).toBe(GlobeIcon);
+        expect(map.label).toBe('vrcc.tab.maps');
+    });
     it('labels the friend request hide as ignore and keeps mark seen beside it', () => {
         const handlers = createHandlers();
         const notification: NotificationRow = {

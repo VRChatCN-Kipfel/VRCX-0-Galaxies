@@ -1229,7 +1229,7 @@
             },
             "entry": {
                 "title": "它在哪",
-                "description": "侧边栏里有星遇同频自己的入口。右边那个数字是它四个页签加起来的未读数，连上之后才会出现。"
+                "description": "侧栏数字是星遇远端未读总数，连接后显示。"
             },
             "connect": {
                 "title": "先连接一次",
@@ -1238,8 +1238,8 @@
                 "connected_description": "右边显示「已连接」，说明这一步你已经做完了。点「下一步」继续往下看。"
             },
             "tabs": {
-                "title": "四个页签",
-                "description": "地图榜是公开数据，不连接也能看；提醒和其余几项要用令牌。没有权限的页签会直接不显示，不会摆一个点不动的入口。"
+                "title": "页面页签",
+                "description": "地图、模型和社团无需连接。个人页签按权限显示。"
             },
             "board": {
                 "title": "榜单本身",
@@ -1263,16 +1263,16 @@
             },
             "reopen": "重看使用导览",
             "notif_views": {
-                "title": "两种视图",
-                "description": "「最近」是站方推送给你最近发生的事，新的在前；「通知」是站上那张通知表本身，只读。来回切换不会把任何一条标成已读。"
+                "title": "统一通知中心",
+                "description": "星遇提醒和通知都在这里。来源可切换为星遇或 VRChat。"
             },
             "unread": {
-                "title": "这一排红点",
-                "description": "每个数字都是站上的红点：连向你的、星轨相交、私聊、通知。点一下会在浏览器里打开 vrcc.cc 对应的一页——回复在那里做。星轨相交在站上被关掉时不出现。"
+                "title": "提醒入口",
+                "description": "连向我和私聊打开网页；星轨相交打开本页。通知打开统一抽屉。数字沿用站点未读数。"
             },
             "notif_open": {
-                "title": "每一行都能打开原文",
-                "description": "点任意一行，会在浏览器里打开 vrcc.cc 上对应的那一条。本应用是这份列表的阅读器，不是站点的替代品——回复、同意这些动作仍然在站上完成。"
+                "title": "筛选提醒",
+                "description": "按类型筛选，或搜索文字。点条目的操作查看原文或地图。"
             },
             "mutuals": {
                 "title": "已经互相连上的人",
@@ -1694,18 +1694,45 @@
             "title": "通知中心",
             "view_more": "查看更多",
             "mark_all_read": "全部标记已读",
+            "mark_current_source_read": "将当前来源标为本地已读",
+            "marking_current_source_read": "正在标记当前来源…",
+            "vrcc_remote_read": "同步提醒为已读",
+            "vrcc_remote_read_hint": "仅同步最近提醒，不包括通知记录",
             "marking_all_read": "正在标记已读…",
             "mark_read_failed": "未能同步到 VRChat",
             "mark_as_read": "标记已读",
             "more_actions": "更多操作",
             "join_now": "立即加入",
             "group_action": "待处理",
+            "group_pending": "需要处理",
+            "group_action_history": "交互记录",
             "group_activity": "活动",
             "group_system": "系统",
             "tab_friend": "好友",
             "no_new_notifications": "最近 24 小时内没有新通知",
             "no_unseen_notifications": "没有未读通知",
-            "title_with_count": "通知，{count} 条未读"
+            "title_with_count": "通知，{count} 条未读",
+            "loading_older": "正在加载更早的通知…",
+            "no_more_history": "没有更早的通知了",
+            "source_filter": "通知来源",
+            "storage_anomaly_warning": "当前来源历史中有{count}条异常存储行，已排除；数量不按搜索条件统计",
+            "storage_diagnostics_not_refreshed": "诊断未刷新",
+            "storage_diagnostics_retry": "重试诊断",
+            "vrcc_filter": {
+                "label": "通知类型",
+                "all": "全部",
+                "relationships": "关系",
+                "crossings": "交汇",
+                "maps": "地图",
+                "feed": "星友圈",
+                "other": "其他",
+                "empty": "此类型暂无通知",
+                "search": "搜索星遇通知",
+                "search_clear": "清除搜索",
+                "search_empty": "没有匹配的通知",
+                "search_error": "通知搜索失败，请重试",
+                "searching": "正在搜索…"
+            }
         },
         "success": {
             "vrchat_launch_request_sent": "已在 VRChat 中打开",
@@ -2500,7 +2527,17 @@
                     "fulfilled": "Twitch Drop 已发放"
                 },
                 "vrcc": {
-                    "notice": "提醒"
+                    "notice": "提醒",
+                    "cross": "星轨相交",
+                    "note": {
+                        "link": "有人连了你",
+                        "mutual": "互相连上",
+                        "gift": "礼物",
+                        "invite": "邀请",
+                        "yq": "星友圈",
+                        "map": "地图评分",
+                        "about": "关于我"
+                    }
                 }
             },
             "description": {
@@ -6872,6 +6909,11 @@
                     "label": "媒体",
                     "description": "当前会话中的视频播放活动。",
                     "example": "视频"
+                },
+                "externalSource": {
+                    "label": "星遇同频",
+                    "description": "来自星遇同频（vrcc.cc）的提醒。",
+                    "example": "有人连了你、互相连上"
                 }
             },
             "types": {
@@ -6911,7 +6953,8 @@
                 "BlockedOnPlayerLeft": "已屏蔽玩家离开",
                 "MutedOnPlayerJoined": "已静音玩家加入",
                 "MutedOnPlayerLeft": "已静音玩家离开",
-                "VideoPlay": "视频播放"
+                "VideoPlay": "视频播放",
+                "vrcc_notice": "提醒"
             },
             "favorite_groups": {
                 "menu_label": "收藏分组",
@@ -7772,6 +7815,7 @@
         "instance_closed_location": "房间已关闭：{location}",
         "event_title": "事件",
         "external_title": "外部应用",
+        "vrcc_title": "星遇同频",
         "video_play_title": "视频播放",
         "tracker_title": "追踪器",
         "tracker_disconnected": "已断开",

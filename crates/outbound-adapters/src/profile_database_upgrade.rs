@@ -157,8 +157,13 @@ pub fn database_upgrade_preflight(db: &DatabaseService) -> Result<DatabaseUpgrad
         });
     }
 
-    let schema_version = read_vrcx0_schema_version(db)?;
+    let schema_version = existing_config_value(db, "config:vrcx_0_databaseversion")?
+        .unwrap_or_default()
+        .trim()
+        .parse::<i64>()
+        .unwrap_or(0);
     let migrations = migration_preview(db)?;
+    let galaxies = vrcx_0_persistence::galaxies_migrations::preview(db)?;
     let (from_version, to_version) = if schema_version <= VRCX0_SCHEMA_VERSION
         && migrations.status == PreviewStatus::NewerSchema
     {
@@ -166,11 +171,23 @@ pub fn database_upgrade_preflight(db: &DatabaseService) -> Result<DatabaseUpgrad
     } else {
         (schema_version, VRCX0_SCHEMA_VERSION)
     };
+    let (from_version, to_version) = if schema_version <= VRCX0_SCHEMA_VERSION
+        && migrations.status != PreviewStatus::NewerSchema
+        && galaxies.status == PreviewStatus::NewerSchema
+    {
+        (galaxies.current_version, galaxies.target_version)
+    } else {
+        (from_version, to_version)
+    };
     let status = if schema_version > VRCX0_SCHEMA_VERSION
         || migrations.status == PreviewStatus::NewerSchema
+        || galaxies.status == PreviewStatus::NewerSchema
     {
         DatabaseUpgradePreflightStatus::NewerSchema
-    } else if schema_version < VRCX0_SCHEMA_VERSION || migrations.status == PreviewStatus::Pending {
+    } else if schema_version < VRCX0_SCHEMA_VERSION
+        || migrations.status == PreviewStatus::Pending
+        || galaxies.status == PreviewStatus::Pending
+    {
         DatabaseUpgradePreflightStatus::UpgradeRequired
     } else {
         DatabaseUpgradePreflightStatus::Current
@@ -401,6 +418,37 @@ fn run_database_upgrade_inner(
             error,
         )
     })?;
+
+    report_stage(
+        db,
+        on_progress,
+        DatabaseUpgradeStage::SchemaMigrations,
+        "run_galaxies_data_migrations",
+    );
+    vrcx_0_persistence::galaxies_migrations::run(db, &NoopProgress).map_err(|error| {
+        UpgradeFailure::during_upgrade(
+            from_version,
+            DatabaseUpgradeStage::SchemaMigrations,
+            "run_galaxies_data_migrations",
+            error,
+        )
+    })?;
+    let galaxies = vrcx_0_persistence::galaxies_migrations::preview(db).map_err(|error| {
+        UpgradeFailure::during_upgrade(
+            from_version,
+            DatabaseUpgradeStage::SchemaMigrations,
+            "verify_galaxies_data_version",
+            error,
+        )
+    })?;
+    if galaxies.status != PreviewStatus::Current {
+        return Err(UpgradeFailure::during_upgrade(
+            from_version,
+            DatabaseUpgradeStage::SchemaMigrations,
+            "verify_galaxies_data_version",
+            Error::Custom("Galaxies data migration did not reach its target version.".into()),
+        ));
+    }
 
     run_optional_task(
         db,
@@ -645,12 +693,20 @@ pub(super) fn log_database_upgrade_failure(
     );
 }
 
+/// Unlike the public config repository, this inspection never creates configs.
+fn existing_config_value(
+    db: &DatabaseService,
+    key: &str,
+) -> Result<Option<String>, vrcx_0_persistence::Error> {
+    vrcx_0_persistence::config::get_existing_raw(db, key)
+}
+
 fn pending_data_repairs(
     db: &DatabaseService,
 ) -> Result<Vec<(&'static str, DatabaseMaintenanceTask)>, vrcx_0_persistence::Error> {
     let mut pending = Vec::new();
     for &(key, task) in ONE_TIME_DATA_REPAIRS {
-        if vrcx_0_persistence::config::get_string(db, key, "")? != "1" {
+        if existing_config_value(db, key)?.as_deref() != Some("1") {
             pending.push((key, task));
         }
     }

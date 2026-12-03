@@ -1390,18 +1390,45 @@
             "title": "Centrum oznámení",
             "view_more": "Zobrazit více",
             "mark_all_read": "Označit vše jako přečtené",
+            "mark_current_source_read": "Označit aktuální zdroj jako přečtený místně",
+            "marking_current_source_read": "Označování aktuálního zdroje…",
+            "vrcc_remote_read": "Synchronizovat upozornění jako přečtená",
+            "vrcc_remote_read_hint": "Synchronizuje pouze nedávná upozornění, ne historii oznámení",
             "marking_all_read": "Označování jako přečtené…",
             "mark_read_failed": "Nesynchronizováno s VRChatem",
             "mark_as_read": "Označit jako přečtené",
             "more_actions": "Další akce",
             "join_now": "Připojit se nyní",
             "group_action": "Vyžaduje akci",
+            "group_pending": "Vyžaduje akci",
+            "group_action_history": "Historie interakcí",
             "group_activity": "Aktivita",
             "group_system": "Systém",
             "tab_friend": "Přítel",
             "no_new_notifications": "Za posledních 24 hodin žádná nová oznámení",
             "no_unseen_notifications": "Žádná nepřečtená oznámení",
-            "title_with_count": "Oznámení, nepřečtená: {count}"
+            "title_with_count": "Oznámení, nepřečtená: {count}",
+            "loading_older": "Načítání starších oznámení…",
+            "no_more_history": "Žádná starší oznámení",
+            "source_filter": "Zdroj oznámení",
+            "storage_anomaly_warning": "Historie aktuálního zdroje obsahuje {count} neplatných uložených řádků, které byly vyloučeny; počet nezávisí na podmínkách vyhledávání",
+            "storage_diagnostics_not_refreshed": "Diagnostika nebyla obnovena",
+            "storage_diagnostics_retry": "Zkusit diagnostiku znovu",
+            "vrcc_filter": {
+                "label": "Typ oznámení",
+                "all": "Vše",
+                "relationships": "Vztahy",
+                "crossings": "Setkání",
+                "maps": "Mapy",
+                "feed": "Kanál",
+                "other": "Ostatní",
+                "empty": "Žádná oznámení tohoto typu",
+                "search": "Hledat oznámení Orbitune",
+                "search_clear": "Vymazat hledání",
+                "search_empty": "Žádná odpovídající oznámení",
+                "search_error": "Hledání oznámení se nezdařilo, zkuste to znovu",
+                "searching": "Hledání…"
+            }
         },
         "success": {
             "vrchat_launch_request_sent": "Otevřeno ve VRChat",
@@ -2211,7 +2238,17 @@
                     "fulfilled": "Twitch Drop přijat"
                 },
                 "vrcc": {
-                    "notice": "Notice"
+                    "notice": "Notice",
+                    "cross": "Setkání",
+                    "note": {
+                        "link": "Nové propojení",
+                        "mutual": "Vzájemné propojení",
+                        "gift": "Dar",
+                        "invite": "Pozvánka",
+                        "yq": "Kanál",
+                        "map": "Hodnocení mapy",
+                        "about": "O mně"
+                    }
                 }
             },
             "description": {
@@ -6509,6 +6546,11 @@
                     "label": "Média",
                     "description": "Přehrávání videa v aktuální relaci.",
                     "example": "Video"
+                },
+                "externalSource": {
+                    "label": "Orbitune",
+                    "description": "Oznámení z komunitní platformy Orbitune (vrcc.cc).",
+                    "example": "Nová hvězda, vzájemné propojení"
                 }
             },
             "types": {
@@ -6548,7 +6590,8 @@
                 "BlockedOnPlayerLeft": "Zablokovaný hráč odešel",
                 "MutedOnPlayerJoined": "Ztlumený hráč se připojil",
                 "MutedOnPlayerLeft": "Ztlumený hráč odešel",
-                "VideoPlay": "Přehrávání videa"
+                "VideoPlay": "Přehrávání videa",
+                "vrcc_notice": "Oznámení"
             },
             "favorite_groups": {
                 "menu_label": "Oblíbené skupiny",
@@ -7349,6 +7392,7 @@
         }
     },
     "notifications": {
+        "vrcc_title": "Orbitune",
         "group_instance_opened": "Vytvořena nová instance",
         "group_instance_opened_location": "Vytvořena nová instance: {location}",
         "group_instances_opened": "Vytvořeno nových instancí: {count}",
@@ -8003,6 +8047,20 @@
         "room_scan_running": "Probíhá zjišťování společných přátel v této instanci. Zkuste to po dokončení znovu."
     },
     "vrcc": {
+        "title": "Orbitune",
+        "notifications": {
+            "empty": "Žádná nedávná oznámení"
+        },
+        "current_map": {
+            "open": "Otevřít podrobnosti světa"
+        },
+        "tab": {
+            "maps": "Žebříček map",
+            "crossings": "Setkání"
+        },
+        "crossings": {
+            "open_page": "Otevřít na vrcc.cc"
+        },
         "scope": {
             "needs": "The {scope} permission is required. Reconnect your $t(vrcc.title) account, or check that the permissions currently held on the Me tab include {scope}."
         }

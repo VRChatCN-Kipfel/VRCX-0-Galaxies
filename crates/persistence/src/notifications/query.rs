@@ -2,24 +2,37 @@ use std::collections::HashMap;
 
 use chrono::{DateTime, Utc};
 use serde_json::{json, Value};
+use vrcx_0_contracts::vrcc_notification_source::VRCC_NOTIFICATION_SOURCE;
 use vrcx_0_core::notification_group::{notification_group_key, NotificationGroupFacts};
-use vrcx_0_core::text::contains_lowercase_query_case_insensitive;
 
 use crate::common::{
     add_list_params, normalize_text, now_iso, parse_json_value, strict_row_i64, strict_row_string,
-    value_as_string, DbParams, ParamsBuilder,
+    DbParams, ParamsBuilder,
 };
 use crate::database::DatabaseService;
 use crate::realtime::{ensure_realtime_tables, normalize_user_table_prefix};
 use crate::Error;
 
+use super::key::notification_valid_key_sql;
 use super::schema::{APP_NOTIFICATION_COLUMNS, NOTIFICATION_V1_COLUMNS, NOTIFICATION_V2_COLUMNS};
+use super::source::{VRCC_NOTIFICATION_SOURCE_SQL, VRCHAT_NOTIFICATION_SOURCE_SQL};
 use super::types::*;
 
 fn notification_select_sql(table: &str, columns: &[&str], where_sql: &str, limit: bool) -> String {
+    notification_ordered_select_sql(table, columns, where_sql, limit, false)
+}
+
+fn notification_ordered_select_sql(
+    table: &str,
+    columns: &[&str],
+    where_sql: &str,
+    limit: bool,
+    after: bool,
+) -> String {
     let limit_sql = if limit { " LIMIT @limit" } else { "" };
+    let direction = if after { "ASC" } else { "DESC" };
     format!(
-        "SELECT {} FROM {table}{where_sql} ORDER BY created_at DESC, id DESC{limit_sql}",
+        "SELECT {} FROM {table}{where_sql} ORDER BY created_at_ms {direction}, id {direction}{limit_sql}",
         columns.join(", ")
     )
 }
@@ -37,6 +50,7 @@ fn notification_filter_params(
     filters: &[String],
     search: &str,
     search_columns: &[&str],
+    cursor: Option<(i64, &str, bool)>,
 ) -> (String, DbParams) {
     let mut params = HashMap::new();
     let mut clauses = Vec::new();
@@ -52,15 +66,40 @@ fn notification_filter_params(
 
     let search = normalize_text(search).to_lowercase();
     if !search.is_empty() {
+        // LIKE 的通配符和转义符按字面匹配；保留既有 SQLite LOWER 大小写规则。
+        let search = search
+            .replace('\\', "\\\\")
+            .replace('%', "\\%")
+            .replace('_', "\\_");
         params.insert("@search_like".into(), Value::String(format!("%{search}%")));
         clauses.push(format!(
             "({})",
             search_columns
                 .iter()
-                .map(|column| format!("LOWER(COALESCE({column}, '')) LIKE @search_like"))
+                .map(|column| format!(
+                    "LOWER(COALESCE({column}, '')) LIKE @search_like ESCAPE '\\'"
+                ))
                 .collect::<Vec<_>>()
                 .join(" OR ")
         ));
+    }
+
+    if let Some((created_at_ms, id, after)) = cursor {
+        let id = id.trim();
+        let direction = if after { "after" } else { "before" };
+        let operator = if after { ">" } else { "<" };
+        let time_param = format!("@{direction}_created_at_ms");
+        let id_param = format!("@{direction}_id");
+        params.insert(time_param.clone(), Value::from(created_at_ms));
+        if id.is_empty() {
+            // A time-only cursor skips the entire millisecond, by contract.
+            clauses.push(format!("created_at_ms {operator} {time_param}"));
+        } else {
+            params.insert(id_param.clone(), Value::String(id.to_string()));
+            clauses.push(format!(
+                "(created_at_ms, id) {operator} ({time_param}, {id_param})"
+            ));
+        }
     }
 
     if clauses.is_empty() {
@@ -70,13 +109,12 @@ fn notification_filter_params(
     }
 }
 
+#[cfg(test)]
 fn notification_date_millis(value: &str) -> i64 {
-    DateTime::parse_from_rfc3339(value)
-        .map(|date| date.timestamp_millis())
-        .unwrap_or(0)
+    super::notification_epoch_ms(value)
 }
 
-fn notification_expires_at_expired(value: &str, now: DateTime<Utc>) -> bool {
+pub(super) fn notification_expires_at_expired(value: &str, now: DateTime<Utc>) -> bool {
     if value.trim().is_empty() {
         return false;
     }
@@ -85,37 +123,10 @@ fn notification_expires_at_expired(value: &str, now: DateTime<Utc>) -> bool {
         .unwrap_or(false)
 }
 
-fn notification_value_text(value: &Value, key: &str) -> String {
-    value
-        .as_object()
-        .and_then(|object| object.get(key))
-        .map(value_as_string)
-        .unwrap_or_default()
-}
-
-fn notification_matches_search(notification: &NotificationListItemOutput, search: &str) -> bool {
-    let search = normalize_text(search).to_lowercase();
-    if search.is_empty() {
-        return true;
-    }
-
-    [
-        notification.r#type.clone(),
-        notification.sender_username.clone(),
-        notification.sender_user_id.clone(),
-        notification.title.clone(),
-        notification.message.clone(),
-        notification.link_text.clone(),
-        notification.link.clone(),
-        notification_value_text(&notification.details, "worldName"),
-        notification_value_text(&notification.details, "worldId"),
-        notification_value_text(&notification.details, "inviteMessage"),
-        notification_value_text(&notification.details, "requestMessage"),
-        notification_value_text(&notification.details, "responseMessage"),
-        notification_value_text(&notification.data, "groupName"),
-    ]
-    .iter()
-    .any(|value| contains_lowercase_query_case_insensitive(value, &search))
+// 固定 JSON 字段只搜索解码后的值，不搜索键、图片 URL 或未知载荷。
+// 历史数据可能不是合法 JSON；先替换为对象，避免 json_extract 报错。
+fn notification_json_search_field(column: &str, key: &str) -> String {
+    format!("json_extract(CASE WHEN json_valid({column}) THEN {column} ELSE '{{}}' END, '$.{key}')")
 }
 
 fn notification_matches_filters(
@@ -140,7 +151,9 @@ fn with_group_key(mut notification: NotificationListItemOutput) -> NotificationL
     notification
 }
 
-fn notification_v1_list_item(row: NotificationV1RowOutput) -> NotificationListItemOutput {
+pub(super) fn notification_v1_list_item(
+    row: NotificationV1RowOutput,
+) -> NotificationListItemOutput {
     let details = json!({
         "worldId": row.world_id,
         "worldName": row.world_name,
@@ -153,6 +166,7 @@ fn notification_v1_list_item(row: NotificationV1RowOutput) -> NotificationListIt
         id: row.id,
         version: 1,
         created_at: row.created_at.clone(),
+        cursor_created_at: vrcx_0_core::time::notification_cursor_created_at(&row.created_at),
         created_at_legacy: row.created_at,
         updated_at: String::new(),
         expires_at: String::new(),
@@ -175,7 +189,7 @@ fn notification_v1_list_item(row: NotificationV1RowOutput) -> NotificationListIt
     })
 }
 
-fn notification_v2_list_item(
+pub(super) fn notification_v2_list_item(
     row: NotificationV2RowOutput,
     now: DateTime<Utc>,
 ) -> NotificationListItemOutput {
@@ -188,6 +202,7 @@ fn notification_v2_list_item(
         id: row.id,
         version: 2,
         created_at: row.created_at.clone(),
+        cursor_created_at: vrcx_0_core::time::notification_cursor_created_at(&row.created_at),
         created_at_legacy: row.created_at,
         updated_at: row.updated_at,
         expires_at,
@@ -218,19 +233,98 @@ fn notification_v2_list_item(
     })
 }
 
+// List-only projection: shared columns also drive writes and pending's fixed slices.
+fn notification_list_select_sql(
+    table: &str,
+    columns: &[&str],
+    where_sql: &str,
+    limit: bool,
+    after: bool,
+) -> String {
+    let columns = [columns, &["created_at_ms"]].concat();
+    let join = if where_sql.is_empty() {
+        " WHERE "
+    } else {
+        " AND "
+    };
+    let mut where_sql = format!("{where_sql}{join}{}", notification_valid_key_sql());
+    // An invalid winning version is excluded, not replaced by an older stored version.
+    // Only invalid higher versions are blocked here; preserve existing valid-row source/search rules.
+    let higher_tables = if let Some(prefix) = table.strip_suffix("_app_notification_log") {
+        vec![
+            format!("{prefix}_notifications"),
+            format!("{prefix}_notifications_v2"),
+        ]
+    } else if let Some(prefix) = table.strip_suffix("_notifications") {
+        vec![format!("{prefix}_notifications_v2")]
+    } else {
+        Vec::new()
+    };
+    let higher_valid_key =
+        notification_valid_key_sql().replace("created_at_ms", "higher.created_at_ms");
+    for higher_table in higher_tables {
+        where_sql.push_str(&format!(" AND NOT EXISTS (SELECT 1 FROM {higher_table} higher WHERE higher.id = {table}.id AND NOT {higher_valid_key})"));
+    }
+    notification_ordered_select_sql(table, &columns, &where_sql, limit, after)
+}
+
+pub(super) fn notification_db_key(row: &[Value], index: usize) -> Result<i64, Error> {
+    row.get(index).and_then(Value::as_i64).ok_or_else(|| {
+        Error::Database(format!(
+            "notification created_at_ms column {index} must be a non-NULL stored integer"
+        ))
+    })
+}
+
+pub(super) fn notification_db_cursor(created_at_ms: i64) -> Result<String, Error> {
+    if !(vrcx_0_core::time::NOTIFICATION_CURSOR_MIN_MS
+        ..=vrcx_0_core::time::NOTIFICATION_CURSOR_MAX_MS)
+        .contains(&created_at_ms)
+    {
+        return Err(Error::Database(
+            "notification created_at_ms is outside the cursor timestamp range".into(),
+        ));
+    }
+    let date = DateTime::<Utc>::from_timestamp_millis(created_at_ms).ok_or_else(|| {
+        Error::Database("notification created_at_ms is outside the cursor timestamp range".into())
+    })?;
+    let cursor = vrcx_0_core::time::iso_millis(date);
+    if super::parse_notification_epoch_ms(&cursor) != Some(created_at_ms) {
+        return Err(Error::Database(
+            "notification created_at_ms cannot round-trip through an RFC3339 cursor".into(),
+        ));
+    }
+    Ok(cursor)
+}
+
+struct KeyedNotification {
+    created_at_ms: i64,
+    item: NotificationListItemOutput,
+}
+
+impl KeyedNotification {
+    fn new(created_at_ms: i64, mut item: NotificationListItemOutput) -> Result<Self, Error> {
+        item.cursor_created_at = notification_db_cursor(created_at_ms)?;
+        Ok(Self {
+            created_at_ms,
+            item,
+        })
+    }
+}
+
 fn notification_push_dedup(
-    deduped: &mut HashMap<String, NotificationListItemOutput>,
-    notification: NotificationListItemOutput,
+    deduped: &mut HashMap<String, KeyedNotification>,
+    notification: KeyedNotification,
 ) {
-    if notification.id.trim().is_empty() {
+    if notification.item.id.trim().is_empty() {
         return;
     }
     let should_replace = deduped
-        .get(&notification.id)
-        .map(|existing| notification.version >= existing.version)
+        .get(&notification.item.id)
+        .map(|existing| notification.item.version >= existing.item.version)
         .unwrap_or(true);
     if should_replace {
-        deduped.insert(notification.id.clone(), notification);
+        deduped.insert(notification.item.id.clone(), notification);
     }
 }
 
@@ -310,7 +404,8 @@ pub fn notification_rows_query(
 /// v1 表用 `type = 'friendRequest'` 只认好友请求，v2 表却此前不设任何过滤，
 /// 于是任何写进 v2 的未读行都会点亮托盘。站外提醒（星遇同频）属于「读一眼
 /// 就好」的信息，不是待办，不该把托盘图标变成常亮的状态灯。
-pub const UNSEEN_ACTION_EXCLUDED_ID_PREFIXES: &[&str] = &["vrcc_"];
+pub const UNSEEN_ACTION_EXCLUDED_ID_PREFIXES: &[&str] =
+    &[VRCC_NOTIFICATION_SOURCE.id_prefixes.notice];
 
 pub fn notification_has_unseen_action_required(
     db: &DatabaseService,
@@ -327,8 +422,8 @@ pub fn notification_has_unseen_action_required(
 /// 哪些 id 前缀。
 ///
 /// 排除按 **id 前缀** 而非 type：调用方不必知道表里有哪些业务类型，只需要
-/// 说清哪些来源不算待办。空字符串会被丢弃——`NOT LIKE '%'` 会匹配所有行，
-/// 等于把托盘永久关死。
+/// 说清哪些来源不算待办。前缀按字面匹配，不把 `_` 或 `%` 当作通配符。
+/// 空字符串会被丢弃，避免排除所有行、把托盘永久关死。
 pub fn notification_has_unseen_action_required_excluding(
     db: &DatabaseService,
     user_id: impl AsRef<str>,
@@ -350,7 +445,9 @@ pub fn notification_has_unseen_action_required_excluding(
         .enumerate()
     {
         // 每个前缀各占一个绑定参数，前缀本身永远不进 SQL 文本。
-        exclusion_clause.push_str(&format!(" AND id NOT LIKE @excluded{index} || '%'"));
+        exclusion_clause.push_str(&format!(
+            " AND substr(id, 1, length(@excluded{index})) <> @excluded{index}"
+        ));
         params = params.set(&format!("excluded{index}"), *prefix);
     }
 
@@ -371,10 +468,73 @@ pub fn notification_has_unseen_action_required_excluding(
         .map(|value| value.unwrap_or(false))
 }
 
+fn append_notification_source_condition(
+    where_sql: &mut String,
+    params: &mut DbParams,
+    condition: &str,
+) {
+    if !condition.is_empty() {
+        params.insert(
+            "@vrcc_type_prefix".into(),
+            Value::String(VRCC_NOTIFICATION_SOURCE.type_prefix.into()),
+        );
+        where_sql.push_str(if where_sql.is_empty() {
+            " WHERE "
+        } else {
+            " AND "
+        });
+        where_sql.push_str(condition);
+    }
+}
+
 fn query_notification_list(
     db: &DatabaseService,
     query: NotificationListQueryInput,
 ) -> Result<Vec<NotificationListItemOutput>, Error> {
+    let source_condition = match query.source.as_str() {
+        "" => "",
+        "vrchat" => VRCHAT_NOTIFICATION_SOURCE_SQL,
+        "vrcc" => VRCC_NOTIFICATION_SOURCE_SQL,
+        _ => return Err(Error::InvalidData("unknown notification source".into())),
+    };
+    let after = !query.after_created_at.trim().is_empty();
+    let has_after = after || !query.after_id.trim().is_empty();
+    let has_before =
+        !query.before_created_at.trim().is_empty() || !query.before_id.trim().is_empty();
+    if has_after && has_before {
+        return Err(Error::InvalidData(
+            "notification after and before cursors cannot be combined".into(),
+        ));
+    }
+    if has_after && !after {
+        return Err(Error::InvalidData(
+            "notification after_id requires after_created_at".into(),
+        ));
+    }
+    if (after || !query.before_created_at.trim().is_empty()) && query.include_unseen {
+        return Err(Error::InvalidData(
+            "notification before or after cursor cannot include unseen expansion".into(),
+        ));
+    }
+    let cursor_text = if after {
+        query.after_created_at.trim()
+    } else {
+        query.before_created_at.trim()
+    };
+    let cursor_ms = if cursor_text.is_empty() {
+        if !query.before_id.trim().is_empty() {
+            return Err(Error::InvalidData(
+                "notification before_id requires before_created_at".into(),
+            ));
+        }
+        None
+    } else {
+        Some(
+            super::parse_notification_epoch_ms(cursor_text).ok_or_else(|| {
+                Error::InvalidData("notification cursor requires a valid RFC3339 timestamp".into())
+            })?,
+        )
+    };
     let user_id = normalize_text(query.user_id);
     if user_id.is_empty() {
         return Ok(Vec::new());
@@ -388,6 +548,12 @@ fn query_notification_list(
         500
     };
     let final_limit = if query.limit > 0 { query.limit } else { 500 };
+    // 每表候选窗口必须覆盖最终页，避免单表有更多记录却返回短页伪终止。
+    if per_table_limit < final_limit {
+        return Err(Error::InvalidData(format!(
+            "notification resolved perTableLimit ({per_table_limit}) must be at least finalLimit ({final_limit})"
+        )));
+    }
     let search = normalize_text(query.search);
     let now = Utc::now();
 
@@ -409,56 +575,125 @@ fn query_notification_list(
         "title",
         "message",
         "link_text",
-        "link",
-        "data",
-        "details",
     ];
-    let (v1_where_sql, mut v1_params) =
-        notification_filter_params(&query.filters, &search, &v1_search_columns);
-    let (v2_where_sql, mut v2_params) =
-        notification_filter_params(&query.filters, &search, &v2_search_columns);
-    let (app_where_sql, mut app_params) = notification_filter_params(
+    let json_search_fields = [
+        ("details", "worldName"),
+        ("details", "worldId"),
+        ("details", "inviteMessage"),
+        ("details", "requestMessage"),
+        ("details", "responseMessage"),
+        ("data", "groupName"),
+    ]
+    .map(|(column, key)| notification_json_search_field(column, key));
+    let v2_search_columns = v2_search_columns
+        .into_iter()
+        .chain(json_search_fields.iter().map(String::as_str))
+        .collect::<Vec<_>>();
+    // 三张表都在 SQL 限页前应用游标；after 必须 ASC 取紧邻页，不能从最新扫描。
+    let cursor = cursor_ms.map(|ms| {
+        (
+            ms,
+            if after {
+                query.after_id.as_str()
+            } else {
+                query.before_id.as_str()
+            },
+            after,
+        )
+    });
+    let (mut v1_where_sql, mut v1_params) =
+        notification_filter_params(&query.filters, &search, &v1_search_columns, cursor);
+    let (mut v2_where_sql, mut v2_params) =
+        notification_filter_params(&query.filters, &search, &v2_search_columns, cursor);
+    let (mut app_where_sql, mut app_params) = notification_filter_params(
         &query.filters,
         &search,
         &["type", "subject_id", "subject_name"],
+        cursor,
     );
+    for (where_sql, params) in [
+        (&mut v1_where_sql, &mut v1_params),
+        (&mut v2_where_sql, &mut v2_params),
+        (&mut app_where_sql, &mut app_params),
+    ] {
+        append_notification_source_condition(where_sql, params, source_condition);
+    }
     v1_params.insert("@limit".into(), Value::from(per_table_limit));
     v2_params.insert("@limit".into(), Value::from(per_table_limit));
     app_params.insert("@limit".into(), Value::from(per_table_limit));
 
     let v1_rows = db
         .execute(
-            &notification_select_sql(
+            &notification_list_select_sql(
                 &format!("{user_prefix}_notifications"),
                 NOTIFICATION_V1_COLUMNS,
                 &v1_where_sql,
                 true,
+                after,
             ),
             &v1_params,
         )?
         .into_iter()
-        .map(|row| notification_v1_from_row(&row))
+        .map(|row| {
+            let key = notification_db_key(&row, NOTIFICATION_V1_COLUMNS.len())?;
+            KeyedNotification::new(
+                key,
+                notification_v1_list_item(notification_v1_from_row(&row)?),
+            )
+        })
         .collect::<Result<Vec<_>, _>>()?;
     let v2_rows = db
         .execute(
-            &notification_select_sql(
+            &notification_list_select_sql(
                 &format!("{user_prefix}_notifications_v2"),
                 NOTIFICATION_V2_COLUMNS,
                 &v2_where_sql,
                 true,
+                after,
             ),
             &v2_params,
         )?
         .into_iter()
-        .map(|row| notification_v2_from_row(&row))
+        .map(|row| {
+            let key = notification_db_key(&row, NOTIFICATION_V2_COLUMNS.len())?;
+            KeyedNotification::new(
+                key,
+                notification_v2_list_item(notification_v2_from_row(&row)?, now),
+            )
+        })
         .collect::<Result<Vec<_>, _>>()?;
     let unseen_v2_rows = if query.include_unseen {
+        // 未读扩展没有历史游标/每表限页，但必须使用与主查询相同的搜索合同。
+        let (mut where_sql, mut params) =
+            notification_filter_params(&query.filters, &search, &v2_search_columns, None);
+        append_notification_source_condition(&mut where_sql, &mut params, source_condition);
+        let join = if where_sql.is_empty() {
+            " WHERE "
+        } else {
+            " AND "
+        };
+        let where_sql = format!(
+            "{where_sql}{join}seen = 0 AND (expires_at IS NULL OR expires_at = '' OR expires_at > @now)"
+        );
+        params.insert("@now".into(), Value::String(now_iso()));
         db.execute(
-            &notification_unseen_v2_select_sql(&format!("{user_prefix}_notifications_v2")),
-            &ParamsBuilder::new().set("now", now_iso()).build(),
+            &notification_list_select_sql(
+                &format!("{user_prefix}_notifications_v2"),
+                NOTIFICATION_V2_COLUMNS,
+                &where_sql,
+                false,
+                false,
+            ),
+            &params,
         )?
         .into_iter()
-        .map(|row| notification_v2_from_row(&row))
+        .map(|row| {
+            let key = notification_db_key(&row, NOTIFICATION_V2_COLUMNS.len())?;
+            KeyedNotification::new(
+                key,
+                notification_v2_list_item(notification_v2_from_row(&row)?, now),
+            )
+        })
         .collect::<Result<Vec<_>, _>>()?
     } else {
         Vec::new()
@@ -466,44 +701,53 @@ fn query_notification_list(
 
     let app_rows = db
         .execute(
-            &notification_select_sql(
+            &notification_list_select_sql(
                 &format!("{user_prefix}_app_notification_log"),
                 APP_NOTIFICATION_COLUMNS,
                 &app_where_sql,
                 true,
+                after,
             ),
             &app_params,
         )?
         .into_iter()
-        .map(|row| app_notification_from_row(&row))
+        .map(|row| {
+            let key = notification_db_key(&row, APP_NOTIFICATION_COLUMNS.len())?;
+            KeyedNotification::new(key, app_notification_from_row(&row)?.list_item())
+        })
         .collect::<Result<Vec<_>, _>>()?;
 
     let mut deduped = HashMap::new();
-    for row in app_rows {
-        notification_push_dedup(&mut deduped, row.list_item());
-    }
-    for row in v1_rows {
-        notification_push_dedup(&mut deduped, notification_v1_list_item(row));
-    }
-    for row in v2_rows {
-        notification_push_dedup(&mut deduped, notification_v2_list_item(row, now));
-    }
-    for row in unseen_v2_rows {
-        notification_push_dedup(&mut deduped, notification_v2_list_item(row, now));
+    for row in app_rows
+        .into_iter()
+        .chain(v1_rows)
+        .chain(v2_rows)
+        .chain(unseen_v2_rows)
+    {
+        notification_push_dedup(&mut deduped, row);
     }
 
     let mut notifications = deduped
         .into_values()
-        .filter(|notification| notification_matches_filters(notification, &query.filters))
-        .filter(|notification| notification_matches_search(notification, &search))
+        .filter(|notification| notification_matches_filters(&notification.item, &query.filters))
         .collect::<Vec<_>>();
     notifications.sort_by(|left, right| {
-        notification_date_millis(&right.created_at)
-            .cmp(&notification_date_millis(&left.created_at))
-            .then_with(|| right.id.cmp(&left.id))
+        right
+            .created_at_ms
+            .cmp(&left.created_at_ms)
+            .then_with(|| right.item.id.cmp(&left.item.id))
     });
-    notifications.truncate(final_limit as usize);
-    Ok(notifications)
+    if after {
+        // 已倒序合并，最近游标的是尾部；先保留紧邻的 limit 行再倒序返回。
+        let remove = notifications.len().saturating_sub(final_limit as usize);
+        notifications.drain(..remove);
+    } else {
+        notifications.truncate(final_limit as usize);
+    }
+    Ok(notifications
+        .into_iter()
+        .map(|notification| notification.item)
+        .collect())
 }
 
 pub fn notification_list_query(
@@ -526,7 +770,7 @@ fn app_notification_from_row(row: &[Value]) -> Result<AppNotification, Error> {
     })
 }
 
-fn notification_v1_from_row(row: &[Value]) -> Result<NotificationV1RowOutput, Error> {
+pub(super) fn notification_v1_from_row(row: &[Value]) -> Result<NotificationV1RowOutput, Error> {
     Ok(NotificationV1RowOutput {
         id: strict_row_string(row, 0)?,
         created_at: strict_row_string(row, 1)?,
@@ -546,7 +790,7 @@ fn notification_v1_from_row(row: &[Value]) -> Result<NotificationV1RowOutput, Er
         seen: strict_row_i64(row, 15)?,
     })
 }
-fn notification_v2_from_row(row: &[Value]) -> Result<NotificationV2RowOutput, Error> {
+pub(super) fn notification_v2_from_row(row: &[Value]) -> Result<NotificationV2RowOutput, Error> {
     Ok(NotificationV2RowOutput {
         id: strict_row_string(row, 0)?,
         created_at: strict_row_string(row, 1)?,
@@ -646,6 +890,39 @@ mod tests {
     }
 
     #[test]
+    fn database_key_decode_and_cursor_are_strict_and_round_trip() {
+        for value in [Value::Null, json!("123"), json!(1.5), json!(true)] {
+            assert!(notification_db_key(&[value], 0).is_err());
+        }
+        assert!(notification_db_key(&[], 0).is_err());
+        for key in [
+            -62_167_219_200_000,
+            -1,
+            0,
+            1,
+            1_775_260_800_123,
+            253_402_300_799_999,
+        ] {
+            assert_eq!(notification_db_key(&[json!(key)], 0).unwrap(), key);
+            let cursor = notification_db_cursor(key).unwrap();
+            assert_eq!(
+                super::super::parse_notification_epoch_ms(&cursor),
+                Some(key)
+            );
+        }
+        assert!(notification_db_cursor(i64::MAX).is_err());
+        assert!(notification_db_cursor(i64::MIN).is_err());
+        assert!(notification_db_cursor(-62_167_219_200_001).is_err());
+        assert!(notification_db_cursor(253_402_300_800_000).is_err());
+        // Chrono supports expanded years, but RFC3339 cursors do not.
+        let expanded = Utc
+            .with_ymd_and_hms(10000, 1, 1, 0, 0, 0)
+            .unwrap()
+            .timestamp_millis();
+        assert!(notification_db_cursor(expanded).is_err());
+    }
+
+    #[test]
     fn parses_notification_dates_and_expiration_boundaries() {
         let now = Utc.with_ymd_and_hms(2026, 6, 22, 10, 30, 0).unwrap();
 
@@ -721,15 +998,8 @@ mod tests {
     }
 
     #[test]
-    fn matches_notification_search_and_filters_across_projected_fields() {
+    fn matches_notification_filters_across_projected_fields() {
         let item = notification_v2_list_item(v2_row(), Utc::now());
-
-        assert!(notification_matches_search(&item, ""));
-        assert!(notification_matches_search(&item, "sender two"));
-        assert!(notification_matches_search(&item, "wrld_2"));
-        assert!(notification_matches_search(&item, "second world"));
-        assert!(notification_matches_search(&item, "group alpha"));
-        assert!(!notification_matches_search(&item, "missing text"));
 
         assert!(notification_matches_filters(&item, &[]));
         assert!(notification_matches_filters(
@@ -740,24 +1010,5 @@ mod tests {
             &item,
             &["friendRequest".into()]
         ));
-    }
-
-    #[test]
-    fn extracts_text_from_json_values_for_known_keys() {
-        let value = json!({
-            "worldName": "World",
-            "count": 7,
-            "enabled": true,
-            "missing": null
-        });
-
-        assert_eq!(notification_value_text(&value, "worldName"), "World");
-        assert_eq!(notification_value_text(&value, "count"), "7");
-        assert_eq!(notification_value_text(&value, "enabled"), "true");
-        assert_eq!(notification_value_text(&value, "missing"), "");
-        assert_eq!(
-            notification_value_text(&json!("not-object"), "worldName"),
-            ""
-        );
     }
 }

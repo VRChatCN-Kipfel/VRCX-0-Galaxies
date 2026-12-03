@@ -124,7 +124,7 @@ pub use notification_actions::{
     mark_notifications_seen_batch, NotificationLocalRead, NotificationMarkSeenActions,
     NotificationMarkSeenBatchInput, NotificationMarkSeenBatchItem, NotificationMarkSeenBatchResult,
     NotificationMarkSeenEffect, NotificationMarkSeenItemResult, NotificationMarkSeenItemState,
-    NotificationRemoteActionError, NOTIFICATION_MARK_SEEN_MAX_ITEMS,
+    NotificationMarkSeenLocation, NotificationRemoteActionError, NOTIFICATION_MARK_SEEN_MAX_ITEMS,
 };
 pub use notification_chains::{
     accept_request_invite_notification, dismiss_boop_notifications, hide_and_expire_notification,

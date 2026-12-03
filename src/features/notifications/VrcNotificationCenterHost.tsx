@@ -1,5 +1,5 @@
 import { BellIcon, CheckCheckIcon, RefreshCcwIcon, XIcon } from 'lucide-react';
-import { useState } from 'react';
+import { useEffect, useState } from 'react';
 import { useTranslation } from 'react-i18next';
 
 import { InviteMessageDialog } from '@/components/dialogs/InviteMessageDialog';
@@ -16,10 +16,15 @@ import { userFacingErrorMessage } from '@/lib/errorDisplay';
 import { preserveAppTitleBarOnOpenChange } from '@/lib/overlayTitlebar';
 import { cn } from '@/lib/utils';
 import { openWorldDialog } from '@/services/dialogService';
+import { markAllNotificationsSeenWithFeedback } from '@/services/notificationMarkAllSeenService';
 import { toast } from '@/services/toastService';
+import {
+    markVrccRecentRead,
+    syncVrccNotesIfDue
+} from '@/services/vrccNotificationService';
 import { useShellStore } from '@/state/shellStore';
 import {
-    selectCanMarkAllSeen,
+    selectCanMarkAllSeenForSource,
     useVrcNotificationStore
 } from '@/state/vrcNotificationStore';
 import { Badge } from '@/ui/shadcn/badge';
@@ -58,9 +63,31 @@ export function VrcNotificationCenterHost() {
         (state) => state.windowDisplayMode === 'sidebar'
     );
     const isCenterOpen = useVrcNotificationStore((state) => state.isCenterOpen);
+    const centerSource = useVrcNotificationStore((state) => state.centerSource);
+    const [vrccBusy, setVrccBusy] = useState(false);
+    async function runVrccAction(action: () => Promise<void>) {
+        setVrccBusy(true);
+        try {
+            await action();
+        } catch (error) {
+            toast.add({
+                type: 'error',
+                title: userFacingErrorMessage(
+                    error,
+                    t(
+                        'host.vrc_notification_center.toast.failed_to_refresh_notifications'
+                    )
+                )
+            });
+        } finally {
+            setVrccBusy(false);
+        }
+    }
     const categories = useVrcNotificationStore((state) => state.categories);
     const unseenCount = useVrcNotificationStore((state) => state.unseenCount);
-    const canMarkAllSeen = useVrcNotificationStore(selectCanMarkAllSeen);
+    const canMarkAllSeen = useVrcNotificationStore((state) =>
+        selectCanMarkAllSeenForSource(state, state.centerSource)
+    );
     const markAllSeenDone = useVrcNotificationStore(
         (state) => state.markAllSeenProgress?.done ?? null
     );
@@ -69,8 +96,8 @@ export function VrcNotificationCenterHost() {
     );
     const isMarkingAllSeen = markAllSeenDone !== null;
     const markAllSeenLabel = isMarkingAllSeen
-        ? t('side_panel.notification_center.marking_all_read')
-        : t('side_panel.notification_center.mark_all_read');
+        ? t('side_panel.notification_center.marking_current_source_read')
+        : t('side_panel.notification_center.mark_current_source_read');
     const loadStatus = useVrcNotificationStore((state) => state.loadStatus);
     const detail = useVrcNotificationStore((state) => state.detail);
     const setCenterOpen = useVrcNotificationStore(
@@ -88,7 +115,6 @@ export function VrcNotificationCenterHost() {
         acceptRequestInvite,
         deleteNotification,
         hideNotification,
-        markAllSeen,
         markSeen,
         pendingNotificationKeys,
         sendBoopReply,
@@ -106,8 +132,30 @@ export function VrcNotificationCenterHost() {
     });
 
     function markAllRead() {
-        void markAllSeen();
+        void markAllNotificationsSeenWithFeedback(
+            t(
+                'host.vrc_notification_center.toast.failed_to_mark_notifications_as_seen'
+            ),
+            centerSource
+        );
     }
+
+    /**
+     * 抽屉一打开就把星遇的通知中心拉一次。
+     *
+     * 五分钟前端节流在 `syncVrccNotesIfDue` 里面，后端也已有接口限流。
+     * 完整路径读取 recent（每日 1000 次）、notes（独立每日 1000 次）及 unread
+     * （独立每日 1500 次），实际发送还受缓存、限流和错误影响。
+     * 同步结束后重读本地通知表；手动刷新跳过前端节流，但不跳过后端限流。
+     */
+    useEffect(() => {
+        if (!isCenterOpen) {
+            return;
+        }
+        void syncVrccNotesIfDue().catch((error) =>
+            console.warn('[vrcc] notification sync failed:', error)
+        );
+    }, [isCenterOpen]);
 
     function handleOpenChange(open: boolean) {
         if (!open) {
@@ -212,9 +260,20 @@ export function VrcNotificationCenterHost() {
                                                     'view.notification.refresh_tooltip'
                                                 )}
                                                 disabled={
-                                                    loadStatus === 'running'
+                                                    loadStatus === 'running' ||
+                                                    vrccBusy
                                                 }
                                                 onClick={() => {
+                                                    if (
+                                                        centerSource === 'vrcc'
+                                                    ) {
+                                                        void runVrccAction(() =>
+                                                            syncVrccNotesIfDue(
+                                                                true
+                                                            )
+                                                        );
+                                                        return;
+                                                    }
                                                     refreshForCurrentUser().catch(
                                                         (error: unknown) => {
                                                             toast.add({
@@ -285,6 +344,28 @@ export function VrcNotificationCenterHost() {
                     <NotificationActionPendingContext
                         value={pendingNotificationKeys}
                     >
+                        {centerSource === 'vrcc' ? (
+                            <div className="flex shrink-0 items-center justify-end gap-2 px-4 py-1 text-xs">
+                                <span className="text-muted-foreground">
+                                    {t(
+                                        'side_panel.notification_center.vrcc_remote_read_hint'
+                                    )}
+                                </span>
+                                <Button
+                                    type="button"
+                                    variant="ghost"
+                                    size="xs"
+                                    disabled={vrccBusy}
+                                    onClick={() =>
+                                        void runVrccAction(markVrccRecentRead)
+                                    }
+                                >
+                                    {t(
+                                        'side_panel.notification_center.vrcc_remote_read'
+                                    )}
+                                </Button>
+                            </div>
+                        ) : null}
                         <NotificationDrawerList
                             categories={categories}
                             currentUserId={currentUserId ?? undefined}

@@ -21,6 +21,7 @@ import { getDismissResponse } from '@/shared/utils/notificationResponse';
 import {
     isNotificationExpired,
     isUnseenNotification,
+    shouldMarkSeenRemotely,
     RECENT_WINDOW_MS
 } from '@/shared/utils/notificationSeen';
 import { isRecord } from '@/shared/utils/record';
@@ -51,14 +52,23 @@ type NotificationStateSnapshot = {
     rows: NotificationRow[];
     categories: NotificationCategories;
     unseenCount: number;
+    /**
+     * 其中属于站外来源（星遇同频）的未读数。
+     *
+     * 拆出来是为了分栏报数：`VRChat (n)` 要 `unseenCount - vrccUnseenCount`，
+     * `VRCC (m)` 要它自己。`unseenCount` 仍然是**总数**（应用内角标用）。
+     */
+    vrccUnseenCount: number;
     pendingInviteCount: number;
     detail: string;
 };
 type NotificationDerivedState = Pick<
     NotificationStateSnapshot,
-    'categories' | 'unseenCount' | 'pendingInviteCount'
+    'categories' | 'unseenCount' | 'vrccUnseenCount' | 'pendingInviteCount'
 >;
 const NOTIFICATION_ROWS_MAX_ENTRIES = 2000;
+/** 「加载更早」每页几条。50 行大约一屏半，触底时刚好补得上。 */
+const NOTIFICATION_HISTORY_PAGE_SIZE = 50;
 
 const NOTIFICATION_DETAILS_PATCH_KEYS = [
     'worldName',
@@ -115,11 +125,37 @@ type RuntimeAuthSnapshot = {
     currentUserId?: string | null;
     currentUserEndpoint?: string;
 };
-type NotificationOperationScope = {
+export type NotificationOperationScope = {
     currentUserId: string;
     currentUserEndpoint: string;
     generation: number;
 };
+export type NotificationRowMutation = {
+    scope: NotificationOperationScope;
+    ids: string[];
+    kind: 'seen' | 'expired' | 'deleted';
+};
+const notificationRowMutationListeners = new Set<
+    (mutation: NotificationRowMutation) => void
+>();
+export function subscribeNotificationRowMutations(
+    listener: (mutation: NotificationRowMutation) => void
+) {
+    notificationRowMutationListeners.add(listener);
+    return () => {
+        notificationRowMutationListeners.delete(listener);
+    };
+}
+function publishNotificationRowMutation(
+    kind: NotificationRowMutation['kind'],
+    ids: string[],
+    scope = captureNotificationScope()
+) {
+    if (!scope || !isCurrentNotificationScope(scope) || !ids.length) return;
+    for (const listener of notificationRowMutationListeners)
+        listener({ kind, ids, scope });
+}
+
 export type MarkAllSeenProgress = {
     total: number;
     done: number;
@@ -130,6 +166,16 @@ export type MarkAllSeenRowState = 'queued' | 'active' | 'failed' | null;
 export type MarkAllSeenResult = {
     failedCount: number;
 };
+/**
+ * 「加载更早」的状态。
+ *
+ * - `idle`：还能继续翻；
+ * - `loading`：这一页正在读；
+ * - `done`：已经翻到底（库里没有更早的了），不再发请求。
+ */
+export type NotificationHistoryStatus = 'idle' | 'loading' | 'done';
+export type NotificationCenterSource = 'vrchat' | 'vrcc';
+export type NotificationMarkAllSource = NotificationCenterSource | 'all';
 export type MarkNotificationReadResult = {
     remoteFailed: boolean;
     message: string;
@@ -138,24 +184,39 @@ type VrcNotificationStore = {
     rows: NotificationRow[];
     categories: NotificationCategories;
     unseenCount: number;
+    /** `unseenCount` 里属于星遇同频的那部分；分栏报数用。 */
+    vrccUnseenCount: number;
     pendingInviteCount: number;
     isCenterOpen: boolean;
+    centerSource: NotificationCenterSource;
     loadStatus: LoadStatus;
+    historyStatus: NotificationHistoryStatus;
     detail: string;
     markAllSeenProgress: MarkAllSeenProgress | null;
     markAllSeenFailedIds: string[];
     loadForCurrentUser(): Promise<NotificationRow[]>;
     refreshForCurrentUser(): Promise<NotificationRow[]>;
+    /**
+     * @deprecated 抽屉使用独立有界history；此兼容入口只补到store容量上限。
+     * 往前读一页更早的通知，接到 `rows` 尾巴上。
+     *
+     * 返回**新增**的条数（0 表示到底了或这一页全是重复的）。游标取当前最旧
+     * 那一行的 `(created_at, id)`——首屏已经把全部未读都读进来了，所以不存在
+     * 「比游标更早的未读」被漏掉的情况。
+     */
+    loadOlderForCurrentUser(): Promise<number>;
     setCenterOpen(isCenterOpen: boolean): void;
-    openCenter(): void;
+    setCenterSource(source: NotificationCenterSource): void;
+    openCenter(source?: NotificationCenterSource): void;
     upsertNotification(notification: NotificationRow): void;
     patchNotification(id: string, fields: NotificationPatch): void;
     expireNotifications(ids: string | string[]): void;
-    markNotificationsSeen(ids: string | string[]): void;
+    markNotificationsSeen(ids: string | string[], publish?: boolean): void;
+    removeNotification(id: string, scope: NotificationOperationScope): void;
     markNotificationRead(
         notification?: NotificationRow | null
     ): Promise<MarkNotificationReadResult>;
-    markAllSeen(): Promise<MarkAllSeenResult>;
+    markAllSeen(source?: NotificationMarkAllSource): Promise<MarkAllSeenResult>;
     resetVrcNotificationState(): void;
 };
 
@@ -173,9 +234,19 @@ function buildNotificationDerivedState(
     const categories = createEmptyCategories();
     const recentCutoff = Date.now() - RECENT_WINDOW_MS;
     let unseenCount = 0;
+    let vrccUnseenCount = 0;
     let pendingInviteCount = 0;
 
     for (const notification of rows) {
+        // 站外提醒不进 VRChat 的分类桶：它们在自己的来源分栏里渲染。
+        // 但它仍然算应用内角标——「有几件事没看」这件事和来源无关。
+        if (isVrccNotification(notification)) {
+            if (isUnseenNotification(notification)) {
+                unseenCount += 1;
+                vrccUnseenCount += 1;
+            }
+            continue;
+        }
         if (isPendingInvite(notification)) {
             pendingInviteCount += 1;
         }
@@ -196,7 +267,7 @@ function buildNotificationDerivedState(
         }
     }
 
-    return { categories, unseenCount, pendingInviteCount };
+    return { categories, unseenCount, vrccUnseenCount, pendingInviteCount };
 }
 
 function notificationRowsCapacity(currentLength: number): number {
@@ -267,7 +338,7 @@ function getCurrentAuth(): RuntimeAuthSnapshot {
     return useRuntimeStore.getState().auth;
 }
 
-function captureNotificationScope(): NotificationOperationScope | null {
+export function captureNotificationScope(): NotificationOperationScope | null {
     const auth = getCurrentAuth();
     const currentUserId = String(auth.currentUserId || '');
     if (!currentUserId) {
@@ -312,14 +383,16 @@ function notificationMarkSeenBatchItem(
     return {
         id,
         version: Number(notification.version) || 1,
-        type: String(notification.type || '')
+        type: String(notification.type || ''),
+        location: shouldMarkSeenRemotely(notification) ? 'remote' : 'local'
     };
 }
 
 function optimisticReadEffect(
     notification: NotificationRow
 ): NotificationMarkSeenEffect {
-    return isPendingInvite(notification) && Number(notification.version) !== 2
+    return isInviteNotificationType(notification.type) &&
+        (Number(notification.version) || 1) < 2
         ? 'expired'
         : 'seen';
 }
@@ -409,6 +482,17 @@ async function runMarkReadBatch(
     }
     if (isCurrentNotificationScope(scope)) {
         applyReadEffectsToStore(readResultEffects(result.items));
+        // The backend commits all local effects before attempting remote reads.
+        // RemoteFailed therefore still confirms the local seen/expired mutation.
+        for (const kind of ['seen', 'expired'] as const) {
+            publishNotificationRowMutation(
+                kind,
+                result.items
+                    .filter((item) => item.effect === kind)
+                    .map((item) => item.id),
+                scope
+            );
+        }
     }
     return result;
 }
@@ -453,15 +537,59 @@ function withoutFailedIds(failedIds: string[], idSet: Set<string>): string[] {
         : failedIds;
 }
 
+type NotificationRetryState = Partial<
+    Pick<VrcNotificationStore, 'rows' | 'markAllSeenFailedIds'>
+>;
+
+function hasFailedRowsForSource(
+    state: NotificationRetryState,
+    source: NotificationMarkAllSource
+): boolean {
+    const failedIds = new Set(state.markAllSeenFailedIds ?? []);
+    return (state.rows ?? []).some(
+        (row) =>
+            Boolean(row.id && failedIds.has(row.id)) &&
+            (source === 'all' ||
+                (source === 'vrcc'
+                    ? isVrccNotification(row)
+                    : !isVrccNotification(row)))
+    );
+}
+
 export function selectCanMarkAllSeen(
     state: Pick<
         VrcNotificationStore,
         'unseenCount' | 'pendingInviteCount' | 'markAllSeenProgress'
-    >
+    > &
+        NotificationRetryState
 ): boolean {
     return (
         state.markAllSeenProgress === null &&
-        (state.unseenCount > 0 || state.pendingInviteCount > 0)
+        (state.unseenCount > 0 ||
+            state.pendingInviteCount > 0 ||
+            hasFailedRowsForSource(state, 'all'))
+    );
+}
+
+export function selectCanMarkAllSeenForSource(
+    state: Pick<
+        VrcNotificationStore,
+        | 'unseenCount'
+        | 'vrccUnseenCount'
+        | 'pendingInviteCount'
+        | 'markAllSeenProgress'
+    > &
+        NotificationRetryState,
+    source: NotificationMarkAllSource = 'all'
+): boolean {
+    if (source === 'all') return selectCanMarkAllSeen(state);
+    if (state.markAllSeenProgress !== null) return false;
+    return (
+        hasFailedRowsForSource(state, source) ||
+        (source === 'vrcc'
+            ? state.vrccUnseenCount > 0
+            : state.unseenCount > state.vrccUnseenCount ||
+              state.pendingInviteCount > 0)
     );
 }
 
@@ -490,9 +618,12 @@ export const useVrcNotificationStore = create<VrcNotificationStore>(
         rows: [],
         categories: createEmptyCategories(),
         unseenCount: 0,
+        vrccUnseenCount: 0,
         pendingInviteCount: 0,
         isCenterOpen: false,
+        centerSource: 'vrchat',
         loadStatus: 'idle',
+        historyStatus: 'idle',
         detail: '',
         markAllSeenProgress: null,
         markAllSeenFailedIds: [],
@@ -503,6 +634,7 @@ export const useVrcNotificationStore = create<VrcNotificationStore>(
                     rows: [],
                     categories: createEmptyCategories(),
                     unseenCount: 0,
+                    vrccUnseenCount: 0,
                     pendingInviteCount: 0,
                     loadStatus: 'idle',
                     detail: 'No current user session is available.'
@@ -529,7 +661,9 @@ export const useVrcNotificationStore = create<VrcNotificationStore>(
                 }
                 set({
                     ...createNotificationState(rows),
-                    loadStatus: 'ready'
+                    loadStatus: 'ready',
+                    // 整份重新读过：之前翻出来的历史不在 `rows` 里了，翻页状态归零。
+                    historyStatus: 'idle'
                 });
                 notificationRowsRevision += 1;
                 syncShellUnseenCount(true);
@@ -551,12 +685,83 @@ export const useVrcNotificationStore = create<VrcNotificationStore>(
                     rows: [],
                     categories: createEmptyCategories(),
                     unseenCount: 0,
+                    vrccUnseenCount: 0,
                     pendingInviteCount: 0,
                     loadStatus: 'error',
                     detail: message
                 });
                 notificationRowsRevision += 1;
                 syncShellUnseenCount(true);
+                throw error;
+            }
+        },
+        async loadOlderForCurrentUser() {
+            const scope = captureNotificationScope();
+            if (!scope) {
+                return 0;
+            }
+            const state = get();
+            if (
+                state.historyStatus === 'loading' ||
+                state.historyStatus === 'done'
+            ) {
+                return 0;
+            }
+            // 兼容入口不能因不可见的24h历史而无限扩容；抽屉已不消费此路径。
+            if (state.rows.length >= NOTIFICATION_ROWS_MAX_ENTRIES) {
+                set({ historyStatus: 'done' });
+                return 0;
+            }
+            // 行已经是倒序的，尾巴就是最旧那条。首屏把全部未读都读进来了，
+            // 所以「比它更早的未读」不存在，从这个点往前翻不会漏。
+            const oldest = state.rows[state.rows.length - 1];
+            if (!oldest) {
+                set({ historyStatus: 'done' });
+                return 0;
+            }
+            const createdAt = String(
+                oldest.createdAt ?? oldest.created_at ?? ''
+            ).trim();
+            const id = String(oldest.id ?? '').trim();
+            if (!createdAt || !id) {
+                set({ historyStatus: 'done' });
+                return 0;
+            }
+
+            set({ historyStatus: 'loading' });
+            try {
+                const page = applyReadEffects(
+                    await notificationPersistenceRepository.queryNotifications({
+                        userId: scope.currentUserId,
+                        before: { createdAt, id },
+                        limit: NOTIFICATION_HISTORY_PAGE_SIZE
+                    }),
+                    pendingReadEffects
+                );
+                if (!isCurrentNotificationScope(scope)) {
+                    return 0;
+                }
+                const currentRows = get().rows;
+                const merged = mergeLoadedNotificationRows(page, currentRows);
+                const next = createNotificationState(
+                    merged,
+                    get().detail,
+                    notificationRowsCapacity(currentRows.length)
+                );
+                const added = next.rows.length - currentRows.length;
+                set({
+                    ...next,
+                    historyStatus:
+                        added === 0 ||
+                        next.rows.length >= NOTIFICATION_ROWS_MAX_ENTRIES ||
+                        page.length < NOTIFICATION_HISTORY_PAGE_SIZE
+                            ? 'done'
+                            : 'idle'
+                });
+                notificationRowsRevision += 1;
+                return added;
+            } catch (error) {
+                set({ historyStatus: 'idle' });
                 throw error;
             }
         },
@@ -601,7 +806,11 @@ export const useVrcNotificationStore = create<VrcNotificationStore>(
                     .catch(() => {});
             }
         },
-        openCenter() {
+        setCenterSource(centerSource) {
+            set({ centerSource });
+        },
+        openCenter(source) {
+            if (source) get().setCenterSource(source);
             get().setCenterOpen(true);
         },
         upsertNotification(notification: NotificationRow) {
@@ -695,8 +904,27 @@ export const useVrcNotificationStore = create<VrcNotificationStore>(
             });
             notificationRowsRevision += 1;
             syncShellUnseenCount();
+            publishNotificationRowMutation('expired', [...idSet]);
         },
-        markNotificationsSeen(ids) {
+        removeNotification(id, scope) {
+            if (!isCurrentNotificationScope(scope)) return;
+            const ids = normalizeNotificationIds(id);
+            const idSet = new Set(ids);
+            set((state) => ({
+                ...createNotificationStateFromSortedRows(
+                    state.rows.filter((row) => !row.id || !idSet.has(row.id)),
+                    state.detail
+                ),
+                markAllSeenFailedIds: withoutFailedIds(
+                    state.markAllSeenFailedIds,
+                    idSet
+                )
+            }));
+            notificationRowsRevision += 1;
+            syncShellUnseenCount();
+            publishNotificationRowMutation('deleted', ids, scope);
+        },
+        markNotificationsSeen(ids, publish = true) {
             const idSet = new Set(normalizeNotificationIds(ids));
             if (!idSet.size) {
                 return;
@@ -723,6 +951,7 @@ export const useVrcNotificationStore = create<VrcNotificationStore>(
             });
             notificationRowsRevision += 1;
             syncShellUnseenCount();
+            if (publish) publishNotificationRowMutation('seen', [...idSet]);
         },
         async markNotificationRead(notification?: NotificationRow | null) {
             const scope = captureNotificationScope();
@@ -733,14 +962,32 @@ export const useVrcNotificationStore = create<VrcNotificationStore>(
                 !scope ||
                 !notification ||
                 !item ||
-                !canMarkNotificationRead(notification)
+                (!canMarkNotificationRead(notification) &&
+                    !get().markAllSeenFailedIds.includes(item.id))
             ) {
                 return { remoteFailed: false, message: '' };
             }
             const effects = new Map([
                 [item.id, optimisticReadEffect(notification)]
             ]);
-            const result = await runMarkReadBatch(scope, [item], effects);
+            const retrying = get().markAllSeenFailedIds.includes(item.id);
+            let result: Awaited<ReturnType<typeof runMarkReadBatch>>;
+            try {
+                result = await runMarkReadBatch(scope, [item], effects);
+            } catch (error) {
+                if (retrying && isCurrentNotificationScope(scope)) {
+                    set((state) => ({
+                        markAllSeenFailedIds: [
+                            ...withoutFailedIds(
+                                state.markAllSeenFailedIds,
+                                new Set([item.id])
+                            ),
+                            item.id
+                        ]
+                    }));
+                }
+                throw error;
+            }
             const failed = result.items.find(
                 (resultItem) => resultItem.state === 'remoteFailed'
             );
@@ -760,9 +1007,24 @@ export const useVrcNotificationStore = create<VrcNotificationStore>(
                 message: failed?.message || ''
             };
         },
-        async markAllSeen() {
+        async markAllSeen(source = 'all') {
             const scope = captureNotificationScope();
-            const readableRows = get().rows.filter(canMarkNotificationRead);
+            const rows =
+                source === 'all'
+                    ? get().rows
+                    : get().rows.filter((row) =>
+                          source === 'vrcc'
+                              ? isVrccNotification(row)
+                              : !isVrccNotification(row)
+                      );
+            // Local-first remote failures are already seen/expired. Retry from
+            // the store's failure ledger, never from transient progress queues.
+            const retryIds = new Set(get().markAllSeenFailedIds);
+            const readableRows = rows.filter(
+                (row) =>
+                    canMarkNotificationRead(row) ||
+                    Boolean(row.id && retryIds.has(row.id))
+            );
             if (!scope || get().markAllSeenProgress || !readableRows.length) {
                 return { failedCount: 0 };
             }
@@ -773,9 +1035,11 @@ export const useVrcNotificationStore = create<VrcNotificationStore>(
             }[] = [];
             const readRows: NotificationRow[] = [];
             for (const notification of readableRows) {
-                const response = isUnseenNotification(notification)
-                    ? getDismissResponse(notification.responses)
-                    : null;
+                const response =
+                    !retryIds.has(normalizeNotificationId(notification.id)) &&
+                    isUnseenNotification(notification)
+                        ? getDismissResponse(notification.responses)
+                        : null;
                 if (response) {
                     dismissTargets.push({ notification, response });
                 } else {
@@ -803,21 +1067,32 @@ export const useVrcNotificationStore = create<VrcNotificationStore>(
                         : state
                 );
             };
-            set({
+            const attemptedIds = new Set([
+                ...readBatch.items.map((item) => item.id),
+                ...dismissIds
+            ]);
+            set((state) => ({
                 markAllSeenProgress: {
                     total: readBatch.items.length + dismissIds.length,
                     done: 0,
                     activeId: '',
                     queuedIds: dismissIds
                 },
-                markAllSeenFailedIds: []
-            });
+                markAllSeenFailedIds: withoutFailedIds(
+                    state.markAllSeenFailedIds,
+                    attemptedIds
+                )
+            }));
 
             const failedIds: string[] = [];
+            const unresolvedRetryIds = new Set(
+                [...attemptedIds].filter((id) => retryIds.has(id))
+            );
             const collectRemoteFailures = (
                 results: NotificationMarkSeenItemResult[]
             ) => {
                 for (const result of results) {
+                    unresolvedRetryIds.delete(result.id);
                     if (result.state === 'remoteFailed') {
                         failedIds.push(result.id);
                         console.warn(
@@ -894,12 +1169,27 @@ export const useVrcNotificationStore = create<VrcNotificationStore>(
                 if (isCurrentNotificationScope(scope) && dismissIds.length) {
                     await get().loadForCurrentUser();
                 }
+            } catch (error) {
+                // A rejected IPC confirms no remote retry result. Keep prior
+                // failed attempts available instead of reporting a false clear.
+                for (const id of unresolvedRetryIds) {
+                    if (!failedIds.includes(id)) {
+                        failedIds.push(id);
+                    }
+                }
+                throw error;
             } finally {
                 if (isCurrentNotificationScope(scope)) {
-                    set({
+                    set((state) => ({
                         markAllSeenProgress: null,
-                        markAllSeenFailedIds: failedIds
-                    });
+                        markAllSeenFailedIds: [
+                            ...withoutFailedIds(
+                                state.markAllSeenFailedIds,
+                                attemptedIds
+                            ),
+                            ...failedIds
+                        ]
+                    }));
                 }
             }
             return { failedCount: failedIds.length };
@@ -911,9 +1201,12 @@ export const useVrcNotificationStore = create<VrcNotificationStore>(
                 rows: [],
                 categories: createEmptyCategories(),
                 unseenCount: 0,
+                vrccUnseenCount: 0,
                 pendingInviteCount: 0,
                 isCenterOpen: false,
+                centerSource: 'vrchat',
                 loadStatus: 'idle',
+                historyStatus: 'idle',
                 detail: '',
                 markAllSeenProgress: null,
                 markAllSeenFailedIds: []

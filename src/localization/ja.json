@@ -1372,18 +1372,45 @@
             "title": "通知センター",
             "view_more": "さらに表示",
             "mark_all_read": "すべて既読にする",
+            "mark_current_source_read": "現在のソースをローカルで既読にする",
+            "marking_current_source_read": "現在のソースを既読にしています…",
+            "vrcc_remote_read": "通知の既読を同期",
+            "vrcc_remote_read_hint": "最近の通知のみ同期します。通知履歴は含みません",
             "marking_all_read": "既読にしています…",
             "mark_read_failed": "VRChat に同期できませんでした",
             "mark_as_read": "既読にする",
             "more_actions": "その他の操作",
             "join_now": "今すぐ参加",
             "group_action": "要対応",
+            "group_pending": "要対応",
+            "group_action_history": "やり取りの履歴",
             "group_activity": "アクティビティ",
             "group_system": "システム",
             "tab_friend": "フレンド",
             "no_new_notifications": "過去24時間以内に新しい通知はありません",
             "no_unseen_notifications": "未読の通知はありません",
-            "title_with_count": "通知（未読 {count} 件）"
+            "title_with_count": "通知（未読 {count} 件）",
+            "loading_older": "以前の通知を読み込み中…",
+            "no_more_history": "これより古い通知はありません",
+            "source_filter": "通知のソース",
+            "storage_anomaly_warning": "現在のソースの履歴に異常な保存行が{count}件あり、除外されています。この件数は検索条件に基づくものではありません",
+            "storage_diagnostics_not_refreshed": "診断は更新されていません",
+            "storage_diagnostics_retry": "診断を再試行",
+            "vrcc_filter": {
+                "label": "通知の種類",
+                "all": "すべて",
+                "relationships": "関係",
+                "crossings": "すれ違い",
+                "maps": "マップ",
+                "feed": "星友フィード",
+                "other": "その他",
+                "empty": "この種類の通知はありません",
+                "search": "ほしあいの通知を検索",
+                "search_clear": "検索をクリア",
+                "search_empty": "一致する通知はありません",
+                "search_error": "通知の検索に失敗しました。もう一度お試しください",
+                "searching": "検索中…"
+            }
         },
         "success": {
             "vrchat_launch_request_sent": "VRChat で開きました",
@@ -2178,7 +2205,17 @@
                     "fulfilled": "Twitch ドロップの受け取り"
                 },
                 "vrcc": {
-                    "notice": "Notice"
+                    "notice": "Notice",
+                    "cross": "すれ違い",
+                    "note": {
+                        "link": "コネクト",
+                        "mutual": "相互接続",
+                        "gift": "ギフト",
+                        "invite": "招待",
+                        "yq": "星友フィード",
+                        "map": "マップ評価",
+                        "about": "プロフィール"
+                    }
                 }
             },
             "description": {
@@ -6489,6 +6526,11 @@
                     "label": "メディア",
                     "description": "現在のセッションでの動画再生です。",
                     "example": "動画"
+                },
+                "externalSource": {
+                    "label": "ほしあい",
+                    "description": "コミュニティプラットフォーム「ほしあい」（vrcc.cc）からの通知。",
+                    "example": "コネクト、相互接続"
                 }
             },
             "types": {
@@ -6528,7 +6570,8 @@
                 "BlockedOnPlayerLeft": "ブロック中プレイヤー退出",
                 "MutedOnPlayerJoined": "ミュート中プレイヤー参加",
                 "MutedOnPlayerLeft": "ミュート中プレイヤー退出",
-                "VideoPlay": "動画再生"
+                "VideoPlay": "動画再生",
+                "vrcc_notice": "お知らせ"
             },
             "favorite_groups": {
                 "menu_label": "お気に入りグループ",
@@ -7389,6 +7432,7 @@
         "instance_closed_location": "{location} が閉じられました",
         "event_title": "イベント",
         "external_title": "外部アプリ",
+        "vrcc_title": "ほしあい",
         "video_play_title": "動画再生",
         "tracker_title": "トラッカー",
         "tracker_disconnected": "接続が切れました",
@@ -8013,6 +8057,19 @@
     },
     "vrcc": {
         "title": "ほしあい",
+        "notifications": {
+            "empty": "最近の通知はありません"
+        },
+        "current_map": {
+            "open": "ワールド詳細を開く"
+        },
+        "tab": {
+            "maps": "マップランキング",
+            "crossings": "出会い"
+        },
+        "crossings": {
+            "open_page": "vrcc.ccで開く"
+        },
         "scope": {
             "needs": "The {scope} permission is required. Reconnect your $t(vrcc.title) account, or check that the permissions currently held on the Me tab include {scope}."
         }

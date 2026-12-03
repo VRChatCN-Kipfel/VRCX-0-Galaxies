@@ -55,7 +55,10 @@ vi.mock('@/services/shellIntegrationService', () => ({
 import { useRuntimeStore } from './runtimeStore';
 import { useShellStore } from './shellStore';
 import {
+    subscribeNotificationRowMutations,
+    captureNotificationScope,
     selectCanMarkAllSeen,
+    selectCanMarkAllSeenForSource,
     selectMarkAllSeenRowState,
     useVrcNotificationStore
 } from './vrcNotificationStore';
@@ -73,7 +76,12 @@ describe('vrcNotificationStore', () => {
             async ({
                 items
             }: {
-                items: Array<{ id: string; version: number; type: string }>;
+                items: Array<{
+                    id: string;
+                    version: number;
+                    type: string;
+                    location: 'local' | 'remote';
+                }>;
             }) => ({
                 total: items.length,
                 succeeded: items.length,
@@ -105,6 +113,501 @@ describe('vrcNotificationStore', () => {
             currentUserEndpoint: 'https://api.example.test/api/1'
         });
         useVrcNotificationStore.getState().resetVrcNotificationState();
+    });
+
+    it('publishes local read delta only after commit confirmation, including remote failures', async () => {
+        const listener = vi.fn();
+        const unsubscribe = subscribeNotificationRowMutations(listener);
+        try {
+            const row: NotificationRow = {
+                id: 'outside_window_store',
+                type: 'message',
+                version: 2,
+                seen: false
+            };
+            const deferred = createDeferred<unknown>();
+            commandMocks.markSeenBatch.mockReturnValueOnce(deferred.promise);
+            const pending = useVrcNotificationStore
+                .getState()
+                .markNotificationRead(row);
+            expect(listener).not.toHaveBeenCalled();
+            deferred.resolve({
+                failed: 0,
+                lastError: '',
+                items: [{ id: row.id, state: 'succeeded', effect: 'seen' }]
+            });
+            await pending;
+            expect(listener).toHaveBeenCalledWith(
+                expect.objectContaining({ kind: 'seen', ids: [row.id] })
+            );
+            listener.mockClear();
+            notificationRepositoryMock.queryNotifications.mockResolvedValue([]);
+            commandMocks.markSeenBatch.mockResolvedValueOnce({
+                failed: 1,
+                lastError: 'failure',
+                items: [
+                    {
+                        id: row.id,
+                        state: 'remoteFailed',
+                        effect: 'seen',
+                        message: 'failure'
+                    }
+                ]
+            });
+            await expect(
+                useVrcNotificationStore.getState().markNotificationRead(row)
+            ).resolves.toEqual({ remoteFailed: true, message: 'failure' });
+            expect(listener).toHaveBeenCalledWith(
+                expect.objectContaining({ kind: 'seen', ids: [row.id] })
+            );
+            listener.mockClear();
+            commandMocks.markSeenBatch.mockRejectedValueOnce(
+                new Error('local commit failed')
+            );
+            await expect(
+                useVrcNotificationStore.getState().markNotificationRead(row)
+            ).rejects.toThrow('local commit failed');
+            expect(listener).not.toHaveBeenCalled();
+            const scope = captureNotificationScope()!;
+            useRuntimeStore
+                .getState()
+                .setAuthBootstrap({ currentUserId: 'usr_other' });
+            useVrcNotificationStore
+                .getState()
+                .removeNotification('old_id', scope);
+            expect(listener).not.toHaveBeenCalled();
+        } finally {
+            unsubscribe();
+        }
+    });
+
+    it('controls center source, preserves it for generic opening, and resets with session state', () => {
+        const store = useVrcNotificationStore.getState();
+        const refresh = vi
+            .spyOn(store, 'refreshForCurrentUser')
+            .mockResolvedValue([]);
+        try {
+            expect(store.centerSource).toBe('vrchat');
+            store.openCenter('vrcc');
+            expect(useVrcNotificationStore.getState()).toMatchObject({
+                isCenterOpen: true,
+                centerSource: 'vrcc'
+            });
+            store.setCenterOpen(false);
+            store.openCenter();
+            expect(useVrcNotificationStore.getState().centerSource).toBe(
+                'vrcc'
+            );
+            store.setCenterSource('vrchat');
+            expect(useVrcNotificationStore.getState().centerSource).toBe(
+                'vrchat'
+            );
+            store.openCenter('vrcc');
+            store.resetVrcNotificationState();
+            expect(useVrcNotificationStore.getState()).toMatchObject({
+                isCenterOpen: false,
+                centerSource: 'vrchat'
+            });
+        } finally {
+            refresh.mockRestore();
+        }
+    });
+
+    it.each(['vrcc', 'vrchat', 'all', undefined] as const)(
+        'isolates mark-all targets for source %s and keeps the default all',
+        async (source) => {
+            const store = useVrcNotificationStore.getState();
+            const rows: NotificationRow[] = [
+                { id: 'chat', type: 'friendRequest', version: 1, seen: false },
+                { id: 'notice', type: 'vrcc.notice', version: 2, seen: false },
+                { id: 'note', type: 'vrcc.note.gift', version: 2, seen: false },
+                {
+                    id: 'future',
+                    type: 'vrcc.future.kind',
+                    version: 2,
+                    seen: false
+                },
+                { id: 'invite', type: 'invite', version: 2, seen: true }
+            ];
+            rows.forEach((row) => store.upsertNotification(row));
+            notificationRepositoryMock.queryNotifications.mockImplementation(
+                async () => useVrcNotificationStore.getState().rows
+            );
+            const listener = vi.fn();
+            const unsubscribe = subscribeNotificationRowMutations(listener);
+            try {
+                await store.markAllSeen(source);
+                const includesChat = source !== 'vrcc';
+                const includesVrcc = source !== 'vrchat';
+                const expectedIds = [
+                    ...(includesChat ? ['chat', 'invite'] : []),
+                    ...(includesVrcc ? ['notice', 'note', 'future'] : [])
+                ];
+                const items = commandMocks.markSeenBatch.mock.calls[0][0].items;
+                expect(
+                    items.map((item: { id: string }) => item.id).sort()
+                ).toEqual(expectedIds.sort());
+                for (const item of items) {
+                    expect(item.location).toBe(
+                        item.id === 'chat' || item.id === 'invite'
+                            ? 'remote'
+                            : 'local'
+                    );
+                }
+                expect(
+                    items.some(
+                        (item: { id: string; type: string }) =>
+                            item.id === 'invite' && item.type === 'invite'
+                    )
+                ).toBe(includesChat);
+                expect(
+                    notificationActionMocks.sendNotificationButtonResponse
+                ).not.toHaveBeenCalled();
+                expect(listener).toHaveBeenCalledWith(
+                    expect.objectContaining({
+                        kind: 'seen',
+                        ids: expect.arrayContaining(expectedIds)
+                    })
+                );
+                const state = useVrcNotificationStore.getState();
+                expect(state.rows.find((row) => row.id === 'chat')?.seen).toBe(
+                    includesChat
+                );
+                expect(state.rows.find((row) => row.id === 'note')?.seen).toBe(
+                    includesVrcc
+                );
+            } finally {
+                unsubscribe();
+            }
+        }
+    );
+
+    it('enables mark-all only for work in the selected source and keeps global locking', () => {
+        const state = {
+            unseenCount: 2,
+            vrccUnseenCount: 2,
+            pendingInviteCount: 0,
+            markAllSeenProgress: null
+        };
+        expect(selectCanMarkAllSeenForSource(state, 'vrcc')).toBe(true);
+        expect(selectCanMarkAllSeenForSource(state, 'vrchat')).toBe(false);
+        expect(selectCanMarkAllSeenForSource(state)).toBe(true);
+        expect(selectCanMarkAllSeen(state)).toBe(true);
+        expect(
+            selectCanMarkAllSeenForSource(
+                {
+                    ...state,
+                    unseenCount: 0,
+                    vrccUnseenCount: 0,
+                    pendingInviteCount: 1
+                },
+                'vrchat'
+            )
+        ).toBe(true);
+        expect(
+            selectCanMarkAllSeenForSource(
+                {
+                    ...state,
+                    unseenCount: 0,
+                    vrccUnseenCount: 0,
+                    pendingInviteCount: 1
+                },
+                'vrcc'
+            )
+        ).toBe(false);
+        expect(
+            selectCanMarkAllSeenForSource(
+                {
+                    ...state,
+                    markAllSeenProgress: {
+                        total: 1,
+                        done: 0,
+                        activeId: '',
+                        queuedIds: []
+                    }
+                },
+                'vrcc'
+            )
+        ).toBe(false);
+    });
+
+    it.each([
+        ['friendRequest', 1, 'seen'],
+        ['inviteResponse', 2, 'seen'],
+        ['invite', 1, 'expired'],
+        ['requestInvite', 1, 'expired']
+    ] as const)(
+        'retries local-first %s failures with a second read IPC through bulk and single paths',
+        async (type, version, effect) => {
+            const row: NotificationRow = {
+                id: 'retry_read',
+                type,
+                version,
+                seen: false
+            };
+            const store = useVrcNotificationStore.getState();
+            store.upsertNotification(row);
+            const failure = {
+                total: 1,
+                succeeded: 0,
+                failed: 1,
+                items: [
+                    {
+                        id: row.id,
+                        state: 'remoteFailed',
+                        effect,
+                        message: 'HTTP 500'
+                    }
+                ],
+                lastError: 'HTTP 500'
+            };
+            commandMocks.markSeenBatch.mockResolvedValueOnce(failure);
+            await expect(store.markAllSeen('vrchat')).resolves.toEqual({
+                failedCount: 1
+            });
+            let state = useVrcNotificationStore.getState();
+            expect(state.rows[0]).toMatchObject({
+                seen: true,
+                ...(effect === 'expired' ? { expired: true } : {})
+            });
+            expect(state.unseenCount).toBe(0);
+            expect(state.pendingInviteCount).toBe(0);
+            expect(selectCanMarkAllSeenForSource(state, 'vrchat')).toBe(true);
+            expect(selectCanMarkAllSeenForSource(state, 'vrcc')).toBe(false);
+            expect(selectCanMarkAllSeen(state)).toBe(true);
+
+            // Retry is derived from failed IDs, not progress.queuedIds (already null).
+            expect(state.markAllSeenProgress).toBeNull();
+            await expect(store.markAllSeen('vrchat')).resolves.toEqual({
+                failedCount: 0
+            });
+            expect(commandMocks.markSeenBatch).toHaveBeenCalledTimes(2);
+            expect(commandMocks.markSeenBatch.mock.calls[1][0]).toEqual(
+                commandMocks.markSeenBatch.mock.calls[0][0]
+            );
+            expect(
+                useVrcNotificationStore.getState().markAllSeenFailedIds
+            ).toEqual([]);
+            expect(
+                selectCanMarkAllSeen(useVrcNotificationStore.getState())
+            ).toBe(false);
+
+            // A single-row retry must accept the actual already-read/expired store row.
+            useVrcNotificationStore.setState({
+                markAllSeenFailedIds: [row.id!]
+            });
+            commandMocks.markSeenBatch.mockResolvedValueOnce(failure);
+            await expect(
+                store.markNotificationRead(
+                    useVrcNotificationStore.getState().rows[0]
+                )
+            ).resolves.toEqual({ remoteFailed: true, message: 'HTTP 500' });
+            state = useVrcNotificationStore.getState();
+            expect(state.markAllSeenFailedIds).toEqual([row.id]);
+            await expect(
+                store.markNotificationRead(state.rows[0])
+            ).resolves.toEqual({ remoteFailed: false, message: '' });
+            expect(commandMocks.markSeenBatch).toHaveBeenCalledTimes(4);
+            expect(commandMocks.markSeenBatch.mock.calls[3][0]).toEqual(
+                commandMocks.markSeenBatch.mock.calls[0][0]
+            );
+            expect(
+                useVrcNotificationStore.getState().markAllSeenFailedIds
+            ).toEqual([]);
+            expect(
+                notificationActionMocks.sendNotificationButtonResponse
+            ).not.toHaveBeenCalled();
+        }
+    );
+
+    it('preserves other-source failures at retry start and finish and locks both sources', async () => {
+        const store = useVrcNotificationStore.getState();
+        store.upsertNotification({
+            id: 'chat_failed',
+            type: 'inviteResponse',
+            version: 2,
+            seen: true
+        });
+        store.upsertNotification({
+            id: 'vrcc_failed',
+            type: 'vrcc.notice',
+            version: 2,
+            seen: true
+        });
+        useVrcNotificationStore.setState({
+            markAllSeenFailedIds: ['chat_failed', 'vrcc_failed']
+        });
+        const deferred = createDeferred<unknown>();
+        commandMocks.markSeenBatch.mockReturnValueOnce(deferred.promise);
+        const retry = store.markAllSeen('vrchat');
+        let state = useVrcNotificationStore.getState();
+        expect(state.markAllSeenFailedIds).toEqual(['vrcc_failed']);
+        expect(selectCanMarkAllSeenForSource(state, 'vrcc')).toBe(false);
+        expect(selectCanMarkAllSeenForSource(state, 'vrchat')).toBe(false);
+        expect(selectCanMarkAllSeen(state)).toBe(false);
+        await expect(store.markAllSeen('vrcc')).resolves.toEqual({
+            failedCount: 0
+        });
+        expect(commandMocks.markSeenBatch).toHaveBeenCalledTimes(1);
+        expect(
+            commandMocks.markSeenBatch.mock.calls[0][0].items.map(
+                (item: { id: string }) => item.id
+            )
+        ).toEqual(['chat_failed']);
+        deferred.resolve({
+            items: [
+                {
+                    id: 'chat_failed',
+                    state: 'remoteFailed',
+                    effect: 'seen',
+                    message: 'retry failed'
+                }
+            ]
+        });
+        await expect(retry).resolves.toEqual({ failedCount: 1 });
+        expect(useVrcNotificationStore.getState().markAllSeenFailedIds).toEqual(
+            ['vrcc_failed', 'chat_failed']
+        );
+        await store.markAllSeen('vrcc');
+        state = useVrcNotificationStore.getState();
+        expect(
+            commandMocks.markSeenBatch.mock.calls[1][0].items.map(
+                (item: { id: string }) => item.id
+            )
+        ).toEqual(['vrcc_failed']);
+        expect(state.markAllSeenFailedIds).toEqual(['chat_failed']);
+        expect(selectCanMarkAllSeenForSource(state, 'vrcc')).toBe(false);
+        expect(selectCanMarkAllSeenForSource(state, 'vrchat')).toBe(true);
+        await store.markAllSeen('vrchat');
+        expect(useVrcNotificationStore.getState().markAllSeenFailedIds).toEqual(
+            []
+        );
+    });
+
+    it('retries failed dismissal fallback with read IPC without resending a business dismiss', async () => {
+        const row: NotificationRow = {
+            id: 'dismiss_retry',
+            type: 'inviteResponse',
+            version: 2,
+            seen: false,
+            responses: [{ type: 'delete', icon: 'check', text: 'Dismiss' }]
+        };
+        const store = useVrcNotificationStore.getState();
+        store.upsertNotification(row);
+        notificationActionMocks.sendNotificationButtonResponse.mockRejectedValueOnce(
+            new Error('dismiss failed')
+        );
+        commandMocks.markSeenBatch.mockResolvedValueOnce({
+            items: [
+                {
+                    id: row.id,
+                    state: 'remoteFailed',
+                    effect: 'seen',
+                    message: 'read failed'
+                }
+            ]
+        });
+        notificationRepositoryMock.queryNotifications.mockImplementation(
+            async () => useVrcNotificationStore.getState().rows
+        );
+        await expect(store.markAllSeen('vrchat')).resolves.toEqual({
+            failedCount: 1
+        });
+        expect(useVrcNotificationStore.getState().rows[0].seen).toBe(true);
+        // Even a refreshed unread row with responses must retry read, never business dismiss.
+        store.upsertNotification(row);
+        await expect(store.markAllSeen('vrchat')).resolves.toEqual({
+            failedCount: 0
+        });
+        expect(commandMocks.markSeenBatch).toHaveBeenCalledTimes(2);
+        expect(commandMocks.markSeenBatch.mock.calls[1][0]).toEqual(
+            commandMocks.markSeenBatch.mock.calls[0][0]
+        );
+        expect(
+            notificationActionMocks.sendNotificationButtonResponse
+        ).toHaveBeenCalledTimes(1);
+        expect(useVrcNotificationStore.getState().markAllSeenFailedIds).toEqual(
+            []
+        );
+        expect(useVrcNotificationStore.getState().rows[0].seen).toBe(true);
+    });
+
+    it.each(['bulk', 'single'] as const)(
+        'retains existing failed IDs when the %s retry IPC rejects',
+        async (path) => {
+            const store = useVrcNotificationStore.getState();
+            const row: NotificationRow = {
+                id: 'ipc_retry',
+                type: 'invite',
+                version: 1,
+                seen: true,
+                expired: true
+            };
+            store.upsertNotification(row);
+            store.upsertNotification({
+                id: 'other_failure',
+                type: 'vrcc.notice',
+                version: 2,
+                seen: true
+            });
+            useVrcNotificationStore.setState({
+                markAllSeenFailedIds: ['ipc_retry', 'other_failure']
+            });
+            notificationRepositoryMock.queryNotifications.mockImplementation(
+                async () => useVrcNotificationStore.getState().rows
+            );
+            commandMocks.markSeenBatch.mockRejectedValueOnce(
+                new Error('IPC retry failed')
+            );
+            await expect(
+                path === 'bulk'
+                    ? store.markAllSeen('vrchat')
+                    : store.markNotificationRead(row)
+            ).rejects.toThrow('IPC retry failed');
+            const state = useVrcNotificationStore.getState();
+            expect(state.markAllSeenFailedIds.sort()).toEqual([
+                'ipc_retry',
+                'other_failure'
+            ]);
+            expect(state.markAllSeenProgress).toBeNull();
+            expect(
+                state.rows.find((entry) => entry.id === row.id)
+            ).toMatchObject({ seen: true, expired: true });
+            expect(selectCanMarkAllSeenForSource(state, 'vrchat')).toBe(true);
+            await store.markAllSeen('vrchat');
+            expect(commandMocks.markSeenBatch).toHaveBeenCalledTimes(2);
+            expect(
+                useVrcNotificationStore.getState().markAllSeenFailedIds
+            ).toEqual(['other_failure']);
+        }
+    );
+
+    it('applies v1 invite expiration optimistically on an already-expired failed retry', async () => {
+        const store = useVrcNotificationStore.getState();
+        store.upsertNotification({
+            id: 'expired_retry',
+            type: 'invite',
+            version: 1,
+            seen: false,
+            expired: true
+        });
+        useVrcNotificationStore.setState({
+            markAllSeenFailedIds: ['expired_retry']
+        });
+        const deferred = createDeferred<unknown>();
+        commandMocks.markSeenBatch.mockReturnValueOnce(deferred.promise);
+        const retry = store.markAllSeen('vrchat');
+        expect(useVrcNotificationStore.getState().rows[0]).toMatchObject({
+            seen: true,
+            expired: true,
+            expiresAt: expect.any(String)
+        });
+        deferred.resolve({
+            items: [
+                { id: 'expired_retry', state: 'succeeded', effect: 'expired' }
+            ]
+        });
+        await retry;
     });
 
     async function loadRowsAtCap() {
@@ -367,7 +870,8 @@ describe('vrcNotificationStore', () => {
                 {
                     id: 'notif_friend_request',
                     version: 1,
-                    type: 'friendRequest'
+                    type: 'friendRequest',
+                    location: 'remote'
                 }
             ]
         });
@@ -397,7 +901,8 @@ describe('vrcNotificationStore', () => {
                 {
                     id: 'notif_friend_request',
                     version: 1,
-                    type: 'friendRequest'
+                    type: 'friendRequest',
+                    location: 'remote'
                 }
             ]
         });
@@ -445,7 +950,8 @@ describe('vrcNotificationStore', () => {
                 {
                     id: friendRequest.id,
                     version: 1,
-                    type: 'friendRequest'
+                    type: 'friendRequest',
+                    location: 'remote'
                 }
             ]
         });
@@ -515,7 +1021,14 @@ describe('vrcNotificationStore', () => {
         await useVrcNotificationStore.getState().markNotificationRead(invite);
 
         expect(commandMocks.markSeenBatch).toHaveBeenCalledWith({
-            items: [{ id: 'notif_invite', version: 1, type: 'invite' }]
+            items: [
+                {
+                    id: 'notif_invite',
+                    version: 1,
+                    type: 'invite',
+                    location: 'remote'
+                }
+            ]
         });
         expect(useVrcNotificationStore.getState()).toMatchObject({
             pendingInviteCount: 0
@@ -651,6 +1164,64 @@ describe('vrcNotificationStore', () => {
         });
     });
 
+    describe.each([
+        'vrcc.notice',
+        'vrcc.note.link',
+        'vrcc.note.mutual',
+        'vrcc.note.gift',
+        'vrcc.note.invite',
+        'vrcc.note.yq',
+        'vrcc.note.map',
+        'vrcc.note.about',
+        'vrcc.future.source'
+    ])('%s local read routing', (type) => {
+        it.each(['single', 'all'])(
+            'marks read through the %s path without remote routing',
+            async (path) => {
+                const notification = {
+                    id: 'notif_vrcc_local',
+                    type,
+                    version: 2,
+                    seen: false,
+                    created_at: '2020-01-01T00:00:00.000Z'
+                };
+                useVrcNotificationStore
+                    .getState()
+                    .upsertNotification(notification);
+
+                if (path === 'single') {
+                    await useVrcNotificationStore
+                        .getState()
+                        .markNotificationRead(notification);
+                } else {
+                    await useVrcNotificationStore.getState().markAllSeen();
+                }
+
+                expect(commandMocks.markSeenBatch).toHaveBeenCalledTimes(1);
+                expect(commandMocks.markSeenBatch).toHaveBeenCalledWith({
+                    items: [
+                        {
+                            id: notification.id,
+                            version: 2,
+                            type,
+                            location: 'local'
+                        }
+                    ]
+                });
+                expect(
+                    useVrcNotificationStore.getState().rows[0]
+                ).toMatchObject({
+                    id: notification.id,
+                    seen: true
+                });
+                expect(useVrcNotificationStore.getState().unseenCount).toBe(0);
+                expect(
+                    notificationActionMocks.sendNotificationButtonResponse
+                ).not.toHaveBeenCalled();
+            }
+        );
+    });
+
     it('marks system v2 notifications read after mark-all-seen', async () => {
         const systemNotification = {
             id: 'notif_system',
@@ -676,7 +1247,8 @@ describe('vrcNotificationStore', () => {
                 {
                     id: 'notif_system',
                     version: 2,
-                    type: 'event.announcement'
+                    type: 'event.announcement',
+                    location: 'local'
                 }
             ]
         });
@@ -726,7 +1298,8 @@ describe('vrcNotificationStore', () => {
                 {
                     id: 'notif_plain',
                     version: 2,
-                    type: 'event.announcement'
+                    type: 'event.announcement',
+                    location: 'local'
                 }
             ]
         });
@@ -801,13 +1374,14 @@ describe('vrcNotificationStore', () => {
                 {
                     id: 'notif_activity',
                     version: 2,
-                    type: 'inviteResponse'
+                    type: 'inviteResponse',
+                    location: 'remote'
                 }
             ]
         });
     });
 
-    it('marks system and activity notifications on VRChat in one batch', async () => {
+    it('routes system reads locally and activity reads remotely in one batch', async () => {
         const systemNotification = {
             id: 'notif_group_announcement',
             type: 'group.announcement',
@@ -838,12 +1412,14 @@ describe('vrcNotificationStore', () => {
                 {
                     id: 'notif_group_announcement',
                     version: 2,
-                    type: 'group.announcement'
+                    type: 'group.announcement',
+                    location: 'local'
                 },
                 {
                     id: 'notif_activity',
                     version: 2,
-                    type: 'inviteResponse'
+                    type: 'inviteResponse',
+                    location: 'remote'
                 }
             ]
         });
@@ -1037,7 +1613,8 @@ describe('vrcNotificationStore', () => {
                 {
                     id: announcement.id,
                     version: 2,
-                    type: 'group.announcement'
+                    type: 'group.announcement',
+                    location: 'local'
                 }
             ]
         });
@@ -1099,5 +1676,115 @@ describe('vrcNotificationStore', () => {
 
         expect(useVrcNotificationStore.getState().unseenCount).toBe(1);
         expect(useShellStore.getState().vrcUnseenNotificationCount).toBe(0);
+    });
+
+    /**
+     * 站外提醒不进 VRChat 的分类桶（那是它自己分栏的地盘），
+     * 但仍然算应用内总数——「有几件事没看」和来源无关。
+     */
+    it('keeps out-of-app rows out of the VRChat buckets while still counting them', async () => {
+        notificationRepositoryMock.queryNotifications.mockResolvedValue([
+            {
+                id: 'not_friend',
+                type: 'friendRequest',
+                version: 2,
+                seen: false,
+                created_at: new Date().toISOString()
+            },
+            {
+                id: 'vrcc_9',
+                type: 'vrcc.notice',
+                version: 2,
+                seen: false,
+                created_at: new Date().toISOString()
+            }
+        ]);
+
+        await useVrcNotificationStore.getState().loadForCurrentUser();
+
+        const state = useVrcNotificationStore.getState();
+        expect(state.unseenCount).toBe(2);
+        expect(state.vrccUnseenCount).toBe(1);
+        expect(state.categories.friend.unseen.map((row) => row.id)).toEqual([
+            'not_friend'
+        ]);
+        expect(state.categories.other.unseen).toHaveLength(0);
+    });
+
+    /**
+     * 「加载更早」的接线：游标取当前最旧那一行的 `(created_at, id)`，
+     * 读回来的一页接到尾巴上，短页即到底。
+     */
+    it('bounds the legacy history entry and preserves the 24h buckets', async () => {
+        await loadRowsAtCap();
+        const calls =
+            notificationRepositoryMock.queryNotifications.mock.calls.length;
+        await expect(
+            useVrcNotificationStore.getState().loadOlderForCurrentUser()
+        ).resolves.toBe(0);
+        expect(
+            notificationRepositoryMock.queryNotifications
+        ).toHaveBeenCalledTimes(calls);
+        expect(useVrcNotificationStore.getState().rows).toHaveLength(2000);
+        expect(
+            useVrcNotificationStore.getState().categories.friend.recent
+        ).toEqual([]);
+        expect(useVrcNotificationStore.getState().historyStatus).toBe('done');
+    });
+
+    it('pages older notifications from the oldest row and stops at a short page', async () => {
+        const row = (id: string, createdAt: string): NotificationRow => ({
+            id,
+            type: 'inviteResponse',
+            version: 2,
+            seen: true,
+            created_at: createdAt
+        });
+
+        notificationRepositoryMock.queryNotifications
+            .mockResolvedValueOnce([
+                row('n4', '2026-04-04T00:00:01.000Z'),
+                row('n3', '2026-04-04T00:00:00.000Z')
+            ])
+            .mockResolvedValueOnce([
+                row('n2', '2026-04-04T00:00:00.000Z'),
+                row('n1', '2026-04-03T00:00:00.000Z')
+            ]);
+
+        await useVrcNotificationStore.getState().loadForCurrentUser();
+        expect(
+            useVrcNotificationStore.getState().rows.map((entry) => entry.id)
+        ).toEqual(['n4', 'n3']);
+
+        const added = await useVrcNotificationStore
+            .getState()
+            .loadOlderForCurrentUser();
+
+        expect(added).toBe(2);
+        expect(
+            notificationRepositoryMock.queryNotifications
+        ).toHaveBeenLastCalledWith(
+            expect.objectContaining({
+                before: {
+                    createdAt: '2026-04-04T00:00:00.000Z',
+                    id: 'n3'
+                },
+                limit: 50
+            })
+        );
+        expect(
+            useVrcNotificationStore.getState().rows.map((entry) => entry.id)
+        ).toEqual(['n4', 'n3', 'n2', 'n1']);
+
+        // 两行 < 每页 50 → 到底了；再调不该再发请求。
+        expect(useVrcNotificationStore.getState().historyStatus).toBe('done');
+        const calls =
+            notificationRepositoryMock.queryNotifications.mock.calls.length;
+        await expect(
+            useVrcNotificationStore.getState().loadOlderForCurrentUser()
+        ).resolves.toBe(0);
+        expect(
+            notificationRepositoryMock.queryNotifications.mock.calls.length
+        ).toBe(calls);
     });
 });

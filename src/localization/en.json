@@ -1231,7 +1231,7 @@
             },
             "entry": {
                 "title": "Where it lives",
-                "description": "Orbitune has its own entry in the sidebar. The number on the right is how many things are unread across all of its tabs; it only appears once you are connected."
+                "description": "The sidebar shows the remote Orbitune unread total after connecting."
             },
             "connect": {
                 "title": "Connect once",
@@ -1240,8 +1240,8 @@
                 "connected_description": "You see the connected badge on the right — so this step is already done. Press Next to continue the tour."
             },
             "tabs": {
-                "title": "Four tabs",
-                "description": "Rankings are public, so this tab works without connecting. Alerts and the rest need the token. Tabs you do not have permission for simply will not appear."
+                "title": "Page tabs",
+                "description": "Worlds, avatars and clubs are public. Personal tabs follow your permissions."
             },
             "board": {
                 "title": "The board itself",
@@ -1265,16 +1265,16 @@
             },
             "reopen": "Replay the tour",
             "notif_views": {
-                "title": "Two views",
-                "description": "Recent lists what the site pushed to you lately, newest first. Notes is the notification list from the site itself, read-only — switching between them does not mark anything as read."
+                "title": "Shared notification center",
+                "description": "Orbitune alerts and notices live here. Switch the source between Orbitune and VRChat."
             },
             "unread": {
-                "title": "The red counts up here",
-                "description": "Each number is a badge from vrcc.cc: inbox, crossings, chats, notices. Click one and that page opens in your browser — replies happen there. Crossings has no count of its own on the site, so it disappears here when the server turns it off."
+                "title": "Alert shortcuts",
+                "description": "Inbox and chats open the website. Crossings opens this page. Notices opens the shared drawer. Counts come from the site."
             },
             "notif_open": {
-                "title": "Every row opens the original",
-                "description": "Click any row and it opens that item on vrcc.cc in your browser. This app is a reader for the list, not a replacement for the site — replying, accepting and the rest still happen there."
+                "title": "Filter alerts",
+                "description": "Filter by type or search text. Use a row action to view the original or world."
             },
             "mutuals": {
                 "title": "People who connected back",
@@ -1698,18 +1698,45 @@
             "title": "Notification Center",
             "view_more": "View More",
             "mark_all_read": "Mark all read",
+            "mark_current_source_read": "Mark current source as read locally",
+            "marking_current_source_read": "Marking current source…",
+            "vrcc_remote_read": "Sync alerts as read",
+            "vrcc_remote_read_hint": "Only syncs recent alerts, not notification history",
             "marking_all_read": "Marking as read…",
             "mark_read_failed": "Couldn't sync to VRChat",
             "mark_as_read": "Mark as read",
             "more_actions": "More actions",
             "join_now": "Join now",
             "group_action": "Needs Action",
+            "group_pending": "Needs Action",
+            "group_action_history": "Interaction History",
             "group_activity": "Activity",
             "group_system": "System",
             "tab_friend": "Friend",
             "no_new_notifications": "No new notifications in the past 24 hours",
             "no_unseen_notifications": "No unread notifications",
-            "title_with_count": "Notifications, {count} unread"
+            "title_with_count": "Notifications, {count} unread",
+            "loading_older": "Loading older notifications…",
+            "no_more_history": "No older notifications",
+            "source_filter": "Notification source",
+            "storage_anomaly_warning": "The current source history contains {count} anomalous stored rows, which have been excluded; this count is not based on search criteria",
+            "storage_diagnostics_not_refreshed": "Diagnostics not refreshed",
+            "storage_diagnostics_retry": "Retry diagnostics",
+            "vrcc_filter": {
+                "label": "Notification type",
+                "all": "All",
+                "relationships": "Relationships",
+                "crossings": "Crossings",
+                "maps": "Maps",
+                "feed": "Feed",
+                "other": "Other",
+                "empty": "No notifications of this type",
+                "search": "Search Orbitune notifications",
+                "search_clear": "Clear search",
+                "search_empty": "No matching notifications",
+                "search_error": "Notification search failed. Please try again",
+                "searching": "Searching…"
+            }
         },
         "success": {
             "vrchat_launch_request_sent": "Opened in VRChat",
@@ -2510,7 +2537,17 @@
                     "fulfilled": "Twitch Drop Fulfilled"
                 },
                 "vrcc": {
-                    "notice": "Notice"
+                    "notice": "Notice",
+                    "cross": "Crossings",
+                    "note": {
+                        "link": "New link",
+                        "mutual": "Mutual link",
+                        "gift": "Gift",
+                        "invite": "Invite",
+                        "yq": "Feed",
+                        "map": "Map rating",
+                        "about": "About me"
+                    }
                 }
             },
             "description": {
@@ -6889,6 +6926,11 @@
                     "label": "Media",
                     "description": "Video playback activity from the current session.",
                     "example": "Video"
+                },
+                "externalSource": {
+                    "label": "Orbitune",
+                    "description": "Notifications from the community platform Orbitune (vrcc.cc).",
+                    "example": "New star, mutual link"
                 }
             },
             "types": {
@@ -6928,7 +6970,8 @@
                 "BlockedOnPlayerLeft": "Blocked Player Left",
                 "MutedOnPlayerJoined": "Muted Player Joined",
                 "MutedOnPlayerLeft": "Muted Player Left",
-                "VideoPlay": "Video Play"
+                "VideoPlay": "Video Play",
+                "vrcc_notice": "Notice"
             },
             "favorite_groups": {
                 "menu_label": "Favorite groups",
@@ -7789,6 +7832,7 @@
         "instance_closed_location": "Instance closed: {location}",
         "event_title": "Event",
         "external_title": "External App",
+        "vrcc_title": "Orbitune",
         "video_play_title": "Video Play",
         "tracker_title": "Tracker",
         "tracker_disconnected": "disconnected",

@@ -18,6 +18,7 @@ const BUSY_STATUS_DO_NOT_DISTURB_CONFIG_KEY: &str = "busyStatusDoNotDisturb";
 
 pub(crate) struct NotificationSettings {
     pub(crate) preferences: NotificationDeliveryPreferences,
+    pub(crate) activity_filters: vrcx_0_application_activity::ActivityFilters,
     pub(crate) locale: OverlayLocale,
     busy_status_do_not_disturb: bool,
     is_game_no_vr: bool,
@@ -27,6 +28,8 @@ impl NotificationSettings {
     fn load(config: &dyn ConfigStore) -> Self {
         Self {
             preferences: load_preferences(config),
+            activity_filters:
+                vrcx_0_application_activity::notification::load_overlay_activity_filters(config),
             locale: load_notification_locale(config),
             busy_status_do_not_disturb: config
                 .get_bool(BUSY_STATUS_DO_NOT_DISTURB_CONFIG_KEY, true)

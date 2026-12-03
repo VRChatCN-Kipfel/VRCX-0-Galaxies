@@ -23,7 +23,28 @@ pub fn write_realtime_batch(
     owner_user_id: &OwnerId,
     batch: &RealtimePersistenceBatch,
 ) -> Result<RealtimeWriteCounts, Error> {
-    if batch.is_empty() {
+    write_realtime_batch_inner(db, owner_user_id, batch, None)
+}
+
+/// Persist rows and a numeric notification read cursor in the same transaction.
+/// A cursor-only batch still updates previously stored rows.
+pub fn write_realtime_batch_with_notification_seen_up_to(
+    db: &DatabaseService,
+    owner_user_id: &OwnerId,
+    batch: &RealtimePersistenceBatch,
+    id_prefix: &str,
+    read: i64,
+) -> Result<RealtimeWriteCounts, Error> {
+    write_realtime_batch_inner(db, owner_user_id, batch, Some((id_prefix, read)))
+}
+
+fn write_realtime_batch_inner(
+    db: &DatabaseService,
+    owner_user_id: &OwnerId,
+    batch: &RealtimePersistenceBatch,
+    seen_up_to: Option<(&str, i64)>,
+) -> Result<RealtimeWriteCounts, Error> {
+    if batch.is_empty() && seen_up_to.is_none() {
         return Ok(RealtimeWriteCounts::default());
     }
 
@@ -89,6 +110,14 @@ pub fn write_realtime_batch(
         }
         for observation in &batch.self_profile_observations {
             counts.add_realtime_rows(observe_self_profile_field(tx, &user_prefix, observation)?);
+        }
+        if let Some((id_prefix, read)) = seen_up_to {
+            counts.add_realtime_rows(crate::notifications::mark_notification_seen_up_to(
+                tx,
+                &user_prefix,
+                id_prefix,
+                read,
+            )?);
         }
         Ok(counts)
     })

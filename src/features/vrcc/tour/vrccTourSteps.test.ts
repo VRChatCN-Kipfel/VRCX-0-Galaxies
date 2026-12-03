@@ -6,6 +6,20 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 // 只关心「哪些步骤会把玩家带回页面级」，不真的渲染界面，
 // 所以把页面/对话框那些副作用整体打桩。
 const openVrccTab = vi.hoisted(() => vi.fn());
+const closeCenter = vi.hoisted(() => vi.fn());
+const openCenter = vi.hoisted(() => vi.fn());
+vi.mock('@/services/vrccNotificationService', () => ({
+    openVrccNotificationCenter: openCenter
+}));
+vi.mock('@/state/vrcNotificationStore', () => ({
+    useVrcNotificationStore: {
+        getState: () => ({
+            setCenterOpen: closeCenter,
+            isCenterOpen: false,
+            centerSource: 'vrchat'
+        })
+    }
+}));
 const closeDialog = vi.hoisted(() => vi.fn());
 const openWorldDialog = vi.hoisted(() => vi.fn());
 
@@ -120,13 +134,42 @@ describe('页面级步骤会先回到页面', () => {
         const { buildVrccTour } = await import('./vrccTourSteps');
         const steps = buildVrccTour();
 
-        const notifStep = findStep(steps, '[data-tour="vrcc-notif-header"]');
+        const notifStep = findStep(
+            steps,
+            '[data-tour="vrcc-notification-shortcuts"]'
+        );
 
         closeDialog.mockClear();
         openVrccTab.mockClear();
         notifStep.prepareNext?.();
         expect(closeDialog).toHaveBeenCalled();
-        expect(openVrccTab).toHaveBeenCalledWith('notifications');
+        expect(openVrccTab).toHaveBeenCalledWith('maps');
+        expect(closeCenter).toHaveBeenCalledWith(false);
+    });
+
+    it('三步提醒导览使用真实入口与抽屉锚点，不静默跳过', async () => {
+        const { buildVrccTour } = await import('./vrccTourSteps');
+        const steps = buildVrccTour();
+        for (const anchor of [
+            'vrcc-notification-shortcuts',
+            'notification-center-source',
+            'notification-center-filters'
+        ]) {
+            const step = findStep(steps, `[data-tour="${anchor}"]`);
+            expect(step.skipIfMissing).toBeFalsy();
+            expect(step.prepare).toBeTruthy();
+        }
+        for (const anchor of [
+            'notification-center-source',
+            'notification-center-filters'
+        ]) {
+            openCenter.mockClear();
+            findStep(steps, `[data-tour="${anchor}"]`).prepare?.();
+            expect(openCenter).toHaveBeenCalledOnce();
+        }
+        closeCenter.mockClear();
+        findStep(steps, '[data-tour="vrcc-mutuals-list"]').prepare?.();
+        expect(closeCenter).toHaveBeenCalledWith(false);
     });
 
     it('详情已经开着时不再关掉重开', async () => {
@@ -298,9 +341,7 @@ describe('页面级步骤会先回到页面', () => {
             'world-vrcc-rating-card': null,
             'world-vrcc-overview': null,
             'world-vrcc-rating': null,
-            'vrcc-notif-header': 'notifications',
-            'vrcc-unread-counts': 'notifications',
-            'vrcc-notif-list': 'notifications',
+            'vrcc-notification-shortcuts': 'maps',
             'vrcc-mutuals-list': 'mutuals',
             'vrcc-community': 'mutuals',
             'vrcc-crossings-list': 'crossings',

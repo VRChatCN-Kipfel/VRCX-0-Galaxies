@@ -386,6 +386,15 @@ export const commands = {
     /**  通知中心。读了不标已读。服务器还没有 `me/notes` 时返回 `null`。 */
     appVrccNotes: () => __TAURI_INVOKE<VrccNotes | null>('app__vrcc_notes'),
     /**
+     *  拉一次 `me/notes` 并写进通知中心，返回写成功的条数。
+     *
+     *  **由玩家打开抽屉触发**，带前端节流：`me/notes` 属于「第一份读」（每天
+     *  1000 次），后台轮询会直接把额度吃完。写库之后前端要自己重读一次通知
+     *  中心——这条命令不发 `vrccNoticesChanged`，因为它只服务于「刚打开抽屉」
+     *  这一个动作。
+     */
+    appVrccNotesSync: () => __TAURI_INVOKE<number>('app__vrcc_notes_sync'),
+    /**
      *  当前所在地图在地图榜上的状态与我自己的评分。
      *
      *  一张地图在榜上的状态与我自己的评分。需要 `maps` 普通权限。
@@ -1283,6 +1292,18 @@ export const commands = {
     appNotificationListQuery: (query: NotificationListQueryInput) =>
         __TAURI_INVOKE<NotificationListItemOutput[]>(
             'app__notification_list_query',
+            { query }
+        ),
+    appNotificationPendingQuery: (query: NotificationPendingQueryInput) =>
+        __TAURI_INVOKE<NotificationPendingQueryOutput>(
+            'app__notification_pending_query',
+            { query }
+        ),
+    appNotificationDiagnosticsQuery: (
+        query: NotificationDiagnosticsQueryInput
+    ) =>
+        __TAURI_INVOKE<NotificationDiagnosticsQueryOutput>(
+            'app__notification_diagnostics_query',
             { query }
         ),
     appNotificationAddV1: (userId: string, notification: JsonValue) =>
@@ -2793,6 +2814,23 @@ export const commands = {
         })
 };
 
+/* Constants */
+export const VRCC_NOTIFICATION_SOURCE = {
+    idPrefixes: { note: 'vrcc_n_', notice: 'vrcc_' },
+    noteTypePrefix: 'vrcc.note.',
+    noteTypes: {
+        about: 'vrcc.note.about',
+        gift: 'vrcc.note.gift',
+        invite: 'vrcc.note.invite',
+        link: 'vrcc.note.link',
+        map: 'vrcc.note.map',
+        mutual: 'vrcc.note.mutual',
+        yq: 'vrcc.note.yq'
+    },
+    noticeType: 'vrcc.notice',
+    typePrefix: 'vrcc.'
+} as const;
+
 /* Types */
 export type ActiveTurn = {
     turnId: string;
@@ -2806,7 +2844,15 @@ export type ActivityCategory =
     | 'profileChange'
     | 'groupSocial'
     | 'systemSafety'
-    | 'media';
+    | 'media'
+    /**
+     *  站外来源：VRChat 之外的一整套提醒（目前是星遇同频 vrcc.cc）。
+     *
+     *  单独一类而不是塞进 `SystemSafety`：那个大类是「系统与安全」，
+     *  星遇的「有人连了你」既不是系统消息也不是安全告警；更重要的是，
+     *  两者共用一条 catalog 行时玩家没法只关掉其中一个。
+     */
+    | 'externalSource';
 
 export type ActivityCompanionOrder = 'minutes' | 'days';
 
@@ -2877,6 +2923,7 @@ export type ActivityKind =
     | 'group.transfer'
     | 'Event'
     | 'External'
+    | 'vrcc.notice'
     | 'BlockedOnPlayerJoined'
     | 'BlockedOnPlayerLeft'
     | 'MutedOnPlayerJoined'
@@ -6726,6 +6773,24 @@ export type NotificationBoopReplyInput = {
     inventoryItemId?: string;
 };
 
+export type NotificationDiagnosticsBySource = {
+    vrchat: NotificationTimestampAnomalyCounts;
+    vrcc: NotificationTimestampAnomalyCounts;
+};
+
+export type NotificationDiagnosticsQueryInput = {
+    userId: string;
+};
+
+export type NotificationDiagnosticsQueryOutput = {
+    /**
+     *  Physical stored rows across all three account notification tables; no ID deduplication.
+     *  Uses the history source predicate, without search, cursor, seen or expiry restrictions.
+     */
+    bySource: NotificationDiagnosticsBySource;
+    queriedAt: string;
+};
+
 export type NotificationDoNotDisturbMode =
     | 'off'
     | 'oneHour'
@@ -6767,6 +6832,8 @@ export type NotificationListItemOutput = {
     id: string;
     version: number;
     createdAt: string;
+    /**  Legal RFC3339 cursor for the millisecond ordering key; display text stays unchanged. */
+    cursorCreatedAt: string;
     created_at: string;
     updatedAt?: string;
     expiresAt?: string;
@@ -6791,10 +6858,40 @@ export type NotificationListItemOutput = {
 export type NotificationListQueryInput = {
     userId: string;
     search?: string;
+    /**  来源筛选：空串为全部，vrchat 为非 vrcc. 类型，vrcc 为 vrcc. 类型。 */
+    source?: string;
     filters?: string[];
     perTableLimit?: number;
     limit?: number;
     includeUnseen?: boolean;
+    /**
+     *  向前翻页的游标：上一页最后一行的时间（RFC3339）。
+     *
+     *  空串表示「没有游标」，从最新一页开始——用空串而不是 `Option`，与
+     *  `search` 等字段保持一致，前端不必区分「没传」和「传了空串」。
+     */
+    beforeCreatedAt?: string;
+    /**
+     *  复合游标的第二段：同一时刻的多行再按 id 倒序切一刀。
+     *
+     *  只给 `before_created_at` 不给 id 时按「严格早于该时刻」切，
+     *  **同一毫秒里的行会在页边界上丢掉**；两者都给才不重不漏。
+     */
+    beforeId?: string;
+    /**
+     *  较新紧邻页的游标：当前窗口第一行的时间（RFC3339）。
+     *
+     *  严格晚于游标，按升序取最近的 limit 条，最终仍按倒序输出。
+     *  空串表示没有 after 游标；不能与任一 before 字段同时给出，
+     *  也不能与 include_unseen = true 同用（未读扩展不属于有界历史页）。
+     */
+    afterCreatedAt?: string;
+    /**
+     *  同时间按 id 严格大于切页；与时间一起给才不重不漏。
+     *
+     *  只给时间时严格晚于该时刻，跳过同时间行；只给 id 将拒绝。
+     */
+    afterId?: string;
 };
 
 export type NotificationMarkSeenBatchInput = {
@@ -6804,6 +6901,7 @@ export type NotificationMarkSeenBatchInput = {
 export type NotificationMarkSeenBatchItem = {
     id: string;
     version: number;
+    location: NotificationMarkSeenLocation;
     type: string;
 };
 
@@ -6826,6 +6924,37 @@ export type NotificationMarkSeenItemResult = {
 };
 
 export type NotificationMarkSeenItemState = 'succeeded' | 'remoteFailed';
+
+export type NotificationMarkSeenLocation = 'remote' | 'local';
+
+export type NotificationPendingCursor = {
+    createdAt: string;
+    id: string;
+};
+
+/**  Dedicated VRChat business-pending page, independent of history/unread expansion. */
+export type NotificationPendingQueryInput = {
+    userId: string;
+    limit?: number;
+    beforeCreatedAt?: string;
+    beforeId?: string;
+    afterCreatedAt?: string;
+    afterId?: string;
+};
+
+export type NotificationPendingQueryOutput = {
+    rows: NotificationListItemOutput[];
+    /**  Entire current pending set, not restricted by the page cursor. */
+    totalCount: number;
+    /**  Whether another page exists in the requested direction. */
+    hasMore: boolean;
+    /**
+     *  Directional continuation: last row for before, first displayed row for after.
+     *  Cursor is absent when that direction has no further records.
+     */
+    nextCursor: NotificationPendingCursor | null;
+    queriedAt: string;
+};
 
 export type NotificationRequestInviteAcceptInput = {
     ownerUserId: OwnerId;
@@ -6855,6 +6984,14 @@ export type NotificationTarget = {
     version?: number;
     type?: string;
     senderUserId?: string;
+};
+
+export type NotificationTimestampAnomalyCounts = {
+    nullCount: number;
+    nonintegerCount: number;
+    outofrangeCount: number;
+    /**  Sum of the three mutually exclusive anomaly categories, not all history rows. */
+    totalCount: number;
 };
 
 export type NotificationWebhookFormat = 'generic' | 'discord';

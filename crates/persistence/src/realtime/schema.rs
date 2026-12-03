@@ -20,6 +20,22 @@ pub fn ensure_realtime_tables(db: &DatabaseService, user_prefix: &str) -> Result
             )?;
         }
         add_column_if_missing(db, &notification_v1_table, "location", "TEXT")?;
+        // Existing rows are backfilled by the versioned migration, never scanned at startup.
+        for suffix in ["notifications", "notifications_v2", "app_notification_log"] {
+            let table = format!("{user_prefix}_{suffix}");
+            add_column_if_missing(db, &table, "created_at_ms", "INTEGER NOT NULL DEFAULT 0")?;
+            for sql in notification_time_index_statements(&table, suffix == "notifications_v2") {
+                db.execute_non_query(&sql, &Default::default())?;
+            }
+            if suffix != "app_notification_log" {
+                // Invite history still filters the original TEXT timestamp. Reuse the
+                // legacy name so upgraded databases do not get a duplicate index.
+                db.execute_non_query(
+                    &format!("CREATE INDEX IF NOT EXISTS {table}_created_id_idx ON {table} (created_at DESC, id DESC)"),
+                    &Default::default(),
+                )?;
+            }
+        }
         Ok(())
     })
 }
@@ -84,18 +100,221 @@ fn realtime_table_statements(user_prefix: &str) -> Vec<String> {
         format!("CREATE TABLE IF NOT EXISTS {user_prefix}_friend_log_history (id INTEGER PRIMARY KEY, created_at TEXT, type TEXT, user_id TEXT, display_name TEXT, previous_display_name TEXT, trust_level TEXT, previous_trust_level TEXT, friend_number INTEGER)"),
         format!("CREATE INDEX IF NOT EXISTS {user_prefix}_friend_log_history_user_id_idx ON {user_prefix}_friend_log_history (user_id)"),
         format!("CREATE INDEX IF NOT EXISTS {user_prefix}_friend_log_history_time_idx ON {user_prefix}_friend_log_history (COALESCE(julianday(created_at), 0) DESC, id DESC)"),
-        format!("CREATE TABLE IF NOT EXISTS {user_prefix}_notifications (id TEXT PRIMARY KEY, created_at TEXT, type TEXT, sender_user_id TEXT, sender_username TEXT, receiver_user_id TEXT, message TEXT, world_id TEXT, world_name TEXT, image_url TEXT, invite_message TEXT, request_message TEXT, response_message TEXT, location TEXT, expired INTEGER, seen INTEGER NOT NULL DEFAULT 0)"),
-        format!("CREATE INDEX IF NOT EXISTS {user_prefix}_notifications_created_id_idx ON {user_prefix}_notifications (created_at DESC, id DESC)"),
-        format!("CREATE TABLE IF NOT EXISTS {user_prefix}_notifications_v2 (id TEXT PRIMARY KEY, created_at TEXT, updated_at TEXT, expires_at TEXT, type TEXT, link TEXT, link_text TEXT, message TEXT, title TEXT, image_url TEXT, seen INTEGER, sender_user_id TEXT, sender_username TEXT, data TEXT, responses TEXT, details TEXT)"),
-        format!("CREATE INDEX IF NOT EXISTS {user_prefix}_notifications_v2_created_id_idx ON {user_prefix}_notifications_v2 (created_at DESC, id DESC)"),
-        format!("CREATE INDEX IF NOT EXISTS {user_prefix}_notifications_v2_seen_created_id_idx ON {user_prefix}_notifications_v2 (seen, created_at DESC, id DESC)"),
-        format!("CREATE INDEX IF NOT EXISTS {user_prefix}_notifications_v2_type_created_id_idx ON {user_prefix}_notifications_v2 (type, created_at DESC, id DESC)"),
-        format!("CREATE TABLE IF NOT EXISTS {user_prefix}_app_notification_log (id TEXT PRIMARY KEY, created_at TEXT NOT NULL, type TEXT NOT NULL, subject_id TEXT NOT NULL DEFAULT '', subject_name TEXT NOT NULL DEFAULT '', image_url TEXT NOT NULL DEFAULT '', message_key TEXT NOT NULL, message_params TEXT NOT NULL DEFAULT '{{}}')"),
-        format!("CREATE INDEX IF NOT EXISTS {user_prefix}_app_notification_log_created_id_idx ON {user_prefix}_app_notification_log (created_at DESC, id DESC)"),
+        format!("CREATE TABLE IF NOT EXISTS {user_prefix}_notifications (id TEXT PRIMARY KEY, created_at TEXT, created_at_ms INTEGER NOT NULL DEFAULT 0, type TEXT, sender_user_id TEXT, sender_username TEXT, receiver_user_id TEXT, message TEXT, world_id TEXT, world_name TEXT, image_url TEXT, invite_message TEXT, request_message TEXT, response_message TEXT, location TEXT, expired INTEGER, seen INTEGER NOT NULL DEFAULT 0)"),
+        format!("CREATE TABLE IF NOT EXISTS {user_prefix}_notifications_v2 (id TEXT PRIMARY KEY, created_at TEXT, created_at_ms INTEGER NOT NULL DEFAULT 0, updated_at TEXT, expires_at TEXT, type TEXT, link TEXT, link_text TEXT, message TEXT, title TEXT, image_url TEXT, seen INTEGER, sender_user_id TEXT, sender_username TEXT, data TEXT, responses TEXT, details TEXT)"),
+        format!("CREATE TABLE IF NOT EXISTS {user_prefix}_app_notification_log (id TEXT PRIMARY KEY, created_at TEXT NOT NULL, created_at_ms INTEGER NOT NULL DEFAULT 0, type TEXT NOT NULL, subject_id TEXT NOT NULL DEFAULT '', subject_name TEXT NOT NULL DEFAULT '', image_url TEXT NOT NULL DEFAULT '', message_key TEXT NOT NULL, message_params TEXT NOT NULL DEFAULT '{{}}')"),
         format!("CREATE TABLE IF NOT EXISTS {user_prefix}_avatar_history (avatar_id TEXT PRIMARY KEY, created_at TEXT, time INTEGER)"),
         // Recorded since 2026-08-26; earlier visits only have the cumulative `_avatar_history.time`.
         format!("CREATE TABLE IF NOT EXISTS {user_prefix}_avatar_wear_log (id INTEGER PRIMARY KEY AUTOINCREMENT, avatar_id TEXT NOT NULL, started_at TEXT NOT NULL, ended_at TEXT NOT NULL, time INTEGER NOT NULL)"),
         format!("CREATE INDEX IF NOT EXISTS {user_prefix}_avatar_wear_log_ended_idx ON {user_prefix}_avatar_wear_log (ended_at)"),
         format!("CREATE INDEX IF NOT EXISTS {user_prefix}_avatar_wear_log_started_idx ON {user_prefix}_avatar_wear_log (started_at)"),
     ]
+}
+
+/// Shared by new-account schema creation, maintenance, and the versioned backfill.
+pub(crate) fn notification_time_index_statements(table: &str, v2: bool) -> Vec<String> {
+    let mut statements = vec![format!(
+        "CREATE INDEX IF NOT EXISTS {table}_created_ms_id_idx ON {table} (created_at_ms DESC, id DESC)"
+    )];
+    if v2 {
+        statements.extend([
+            format!("CREATE INDEX IF NOT EXISTS {table}_seen_created_ms_id_idx ON {table} (seen, created_at_ms DESC, id DESC)"),
+            format!("CREATE INDEX IF NOT EXISTS {table}_type_created_ms_id_idx ON {table} (type, created_at_ms DESC, id DESC)"),
+        ]);
+    }
+    statements
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn invite_text_indexes_cover_new_legacy_and_maintenance_tables() -> Result<(), Error> {
+        let nonce = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .unwrap()
+            .as_nanos();
+        let directory = std::env::temp_dir().join(format!("vrcx-invite-text-index-{nonce}"));
+        std::fs::create_dir_all(&directory)?;
+        let result = (|| {
+            let db = DatabaseService::new(&directory.join("test.sqlite3"))?;
+            // New account, legacy tables missing indexes, and an upgraded account
+            // that already retains the old TEXT indexes all use the same names.
+            for prefix in ["usrnew", "usrold", "usrretained", "usrmaintenance"] {
+                if prefix != "usrnew" {
+                    for suffix in ["notifications", "notifications_v2", "app_notification_log"] {
+                        let table = format!("{prefix}_{suffix}");
+                        db.execute_non_query(
+                            &format!("CREATE TABLE {table} (id TEXT PRIMARY KEY, created_at TEXT, seen INTEGER, expired INTEGER, type TEXT, sender_user_id TEXT, sender_username TEXT, receiver_user_id TEXT)"),
+                            &Default::default(),
+                        )?;
+                        if prefix == "usrretained" && suffix != "app_notification_log" {
+                            db.execute_non_query(
+                                &format!("CREATE INDEX {table}_created_id_idx ON {table} (created_at DESC, id DESC)"),
+                                &Default::default(),
+                            )?;
+                        }
+                    }
+                }
+                if prefix == "usrmaintenance" {
+                    crate::database::schema::add_notification_indexes(&db)?;
+                    crate::database::schema::add_notification_indexes(&db)?;
+                } else {
+                    ensure_realtime_tables(&db, prefix)?;
+                    ensure_realtime_tables(&db, prefix)?;
+                }
+                for suffix in ["notifications", "notifications_v2"] {
+                    let table = format!("{prefix}_{suffix}");
+                    let indexes = db.execute(
+                        &format!("SELECT name FROM sqlite_schema WHERE type = 'index' AND tbl_name = '{table}' AND name = '{table}_created_id_idx'"),
+                        &Default::default(),
+                    )?;
+                    assert_eq!(indexes.len(), 1);
+                    let definition = db.execute(
+                        &format!(
+                            "SELECT sql FROM sqlite_schema WHERE name = '{table}_created_id_idx'"
+                        ),
+                        &Default::default(),
+                    )?;
+                    assert!(definition[0][0]
+                        .as_str()
+                        .unwrap()
+                        .contains("(created_at DESC, id DESC)"));
+                    db.execute_non_query(
+                        &format!("WITH RECURSIVE seq(n) AS (SELECT 1 UNION ALL SELECT n + 1 FROM seq WHERE n < 1000) INSERT INTO {table} (id, created_at, created_at_ms, type, sender_user_id, sender_username) SELECT printf('n%04d', n), strftime('%Y-%m-%dT%H:%M:%S.000Z', '2026-01-01', '+' || n || ' minutes'), 1767225600000 + n * 60000, CASE WHEN n % 10 = 0 THEN 'invite' ELSE 'friendRequest' END, 'usr_other', 'Other' FROM seq"),
+                        &Default::default(),
+                    )?;
+                    let fields = if suffix == "notifications" {
+                        "sender_user_id, sender_username, receiver_user_id, type, created_at"
+                    } else {
+                        "sender_user_id, sender_username, type, created_at"
+                    };
+                    let params = crate::common::ParamsBuilder::new()
+                        .set("from", "2026-01-01T16:00:00.000Z")
+                        .set("to", "2026-01-01T16:40:00.000Z")
+                        .build();
+                    let sql = format!("SELECT {fields} FROM {table} WHERE lower(type) LIKE '%invite%' AND created_at >= @from AND created_at <= @to");
+                    let plan = db.execute(&format!("EXPLAIN QUERY PLAN {sql}"), &params)?;
+                    assert!(
+                        plan.iter().any(|row| row[3]
+                            .as_str()
+                            .is_some_and(|detail| detail.contains("SEARCH")
+                                && detail.contains(&format!("{table}_created_id_idx")))),
+                        "{plan:?}"
+                    );
+                    let indexed = db.execute(&sql, &params)?;
+                    let scanned = db.execute(
+                        &sql.replace(
+                            &format!("FROM {table}"),
+                            &format!("FROM {table} NOT INDEXED"),
+                        ),
+                        &params,
+                    )?;
+                    let sort_rows = |mut rows: Vec<Vec<serde_json::Value>>| {
+                        rows.sort_by_key(|row| serde_json::to_string(row).unwrap());
+                        rows
+                    };
+                    assert_eq!(indexed.len(), 5);
+                    assert_eq!(sort_rows(indexed), sort_rows(scanned));
+                    for (predicate, expected_index) in if suffix == "notifications_v2" {
+                        vec![
+                            ("", "created_ms_id_idx"),
+                            ("seen = 0 AND ", "seen_created_ms_id_idx"),
+                            ("type = 'invite' AND ", "type_created_ms_id_idx"),
+                        ]
+                    } else {
+                        vec![("", "created_ms_id_idx")]
+                    } {
+                        let plan = db.execute(
+                            &format!("EXPLAIN QUERY PLAN SELECT id FROM {table} WHERE {predicate}(created_at_ms, id) < (1767288000000, 'z') ORDER BY created_at_ms DESC, id DESC LIMIT 10"),
+                            &Default::default(),
+                        )?;
+                        assert!(
+                            plan.iter().any(|row| row[3].as_str().is_some_and(
+                                |detail| detail.contains(&format!("{table}_{expected_index}"))
+                            )),
+                            "{plan:?}"
+                        );
+                        assert!(
+                            !plan.iter().any(|row| row[3]
+                                .as_str()
+                                .is_some_and(|detail| detail.contains("TEMP B-TREE"))),
+                            "{plan:?}"
+                        );
+                    }
+                }
+                assert!(db.execute(
+                    &format!("SELECT name FROM sqlite_schema WHERE type = 'index' AND name = '{prefix}_app_notification_log_created_id_idx'"),
+                    &Default::default(),
+                )?.is_empty());
+            }
+            Ok(())
+        })();
+        std::fs::remove_dir_all(directory)?;
+        result
+    }
+
+    #[test]
+    fn ensure_epoch_add_has_default_but_does_not_rebuild_nullable_columns() -> Result<(), Error> {
+        let nonce = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .unwrap()
+            .as_nanos();
+        let directory = std::env::temp_dir().join(format!("vrcx-ensure-epoch-{nonce}"));
+        std::fs::create_dir_all(&directory)?;
+        let result = (|| {
+            let db = DatabaseService::new(&directory.join("test.sqlite3"))?;
+            for (prefix, epoch_column) in
+                [("usrold", ""), ("usrnullable", ", created_at_ms INTEGER")]
+            {
+                for suffix in ["notifications", "notifications_v2", "app_notification_log"] {
+                    let table = format!("{prefix}_{suffix}");
+                    db.execute_non_query(&format!("CREATE TABLE {table} (id TEXT PRIMARY KEY, created_at TEXT, seen INTEGER, expired INTEGER, type TEXT{epoch_column})"), &Default::default())?;
+                    db.execute_non_query(&format!("INSERT INTO {table} (id, created_at) VALUES ('legacy', '2026-04-04T00:00:00Z')"), &Default::default())?;
+                }
+                ensure_realtime_tables(&db, prefix)?;
+                for suffix in ["notifications", "notifications_v2", "app_notification_log"] {
+                    let table = format!("{prefix}_{suffix}");
+                    let columns =
+                        db.execute(&format!("PRAGMA table_info({table})"), &Default::default())?;
+                    let epoch = columns
+                        .iter()
+                        .find(|row| row[1] == "created_at_ms")
+                        .unwrap();
+                    assert_eq!(epoch[2], "INTEGER");
+                    let rows = db.execute(
+                        &format!("SELECT created_at_ms FROM {table}"),
+                        &Default::default(),
+                    )?;
+                    if epoch_column.is_empty() {
+                        assert_eq!(epoch[3], 1);
+                        assert_eq!(epoch[4], "0");
+                        // Ensure adds a sentinel, not a timestamp backfill at startup.
+                        assert_eq!(rows[0][0], 0);
+                        db.execute_non_query(
+                            &format!("INSERT INTO {table} (id) VALUES ('default')"),
+                            &Default::default(),
+                        )?;
+                        assert_eq!(db.execute(&format!("SELECT created_at_ms, typeof(created_at_ms) FROM {table} WHERE id = 'default'"), &Default::default())?[0], vec![serde_json::json!(0), serde_json::json!("integer")]);
+                        assert!(db
+                            .execute_non_query(
+                                &format!(
+                                    "INSERT INTO {table} (id, created_at_ms) VALUES ('null', NULL)"
+                                ),
+                                &Default::default()
+                            )
+                            .is_err());
+                    } else {
+                        assert_eq!(epoch[3], 0);
+                        assert!(epoch[4].is_null());
+                        assert!(rows[0][0].is_null());
+                    }
+                }
+            }
+            Ok(())
+        })();
+        std::fs::remove_dir_all(directory)?;
+        result
+    }
 }

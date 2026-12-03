@@ -1,8 +1,14 @@
 // SPDX-License-Identifier: MPL-2.0
 
+import { commands } from '@/platform/tauri/bindings';
 import { tauriClient } from '@/platform/tauri/client';
-import { openVrccTab } from '@/shared/utils/vrccNavigation';
-import { useVrcNotificationStore } from '@/state/vrcNotificationStore';
+import { reconcileVrccNotificationHistory } from '@/services/notificationHistoryReconcileService';
+import { openVrccTab, type VrccTabTarget } from '@/shared/utils/vrccNavigation';
+import { useRuntimeStore } from '@/state/runtimeStore';
+import {
+    captureNotificationScope,
+    useVrcNotificationStore
+} from '@/state/vrcNotificationStore';
 
 /**
  * 后端把提醒写进通知中心后发出的信号。
@@ -13,17 +19,19 @@ import { useVrcNotificationStore } from '@/state/vrcNotificationStore';
 const VRCC_NOTICES_CHANGED_EVENT = 'vrccNoticesChanged';
 
 /**
- * 跳到星遇同频的「提醒」页。
- *
- * 页签通过查询参数传递，而不是另开一个事件：跳转本来就会带上 search，
- * 页面自己读它即可，少一条跨模块的事件契约。
- *
- * 先收起通知中心抽屉：它是浮层，不随路由关闭，不收起来的话跳过去的页面
- * 会被它盖住——和「查看全部」跳表格页是同样的处理。
+ * 提醒在统一通知中心的星遇来源打开；其他页签仍跳到星遇页面。
+ * 跳页前收起浮层，避免抽屉盖住目标页面。
  */
-export function openVrccNotificationCenter(): void {
-    useVrcNotificationStore.getState().setCenterOpen(false);
-    openVrccTab('notifications');
+export function openVrccNotificationCenter(
+    tab: VrccTabTarget = 'notifications'
+): void {
+    const store = useVrcNotificationStore.getState();
+    if (tab === 'notifications') {
+        store.openCenter('vrcc');
+        return;
+    }
+    store.setCenterOpen(false);
+    openVrccTab(tab);
 }
 
 /**
@@ -47,4 +55,79 @@ export async function bindVrccNotificationCenterEvents(): Promise<() => void> {
                 );
             });
     });
+}
+
+/**
+ * 通知中心同步的前端节流间隔。
+ *
+ * 完整同步依次读取 recent（`Reads`）、notes（`MoreReads`）和 unread。
+ * recent 与 notes 各计入对应的每日 1000 次额度，unread 使用独立的每日 1500 次额度。
+ * 这是请求路径预算；缓存、限流、失败或换账号可能使某次同步不发送全部请求。
+ * 抽屉触发的同步按账号节流五分钟，同账号的在途同步合并。
+ * 手动刷新可跳过五分钟节流，但仍合并在途同步，并遵守后端接口限流。
+ */
+const NOTES_SYNC_INTERVAL_MS = 5 * 60 * 1000;
+const syncTimes = new Map<string, number>();
+const pendingSync = new Map<string, Promise<void>>();
+const remoteReadTasks = new Map<string, Promise<void>>();
+function currentOwner(): string {
+    return useRuntimeStore.getState().auth.currentUserId ?? '';
+}
+
+/**
+ * 打开抽屉时把星遇的通知中心拉一次、写进本地表。
+ *
+ * 不接后台轮询：一天 1440 次的节奏会把 1000 次的额度吃穿。
+ *
+ * **先记时间再发请求**：失败也照样节流。否则一次网络故障会退化成「每开一次
+ * 抽屉打一次」，正好是要避免的那种浪费。
+ *
+ * 没连上星遇时后端直接返回 0（它自己判连接状态），这里不必再问一遍。
+ */
+export async function syncVrccNotesIfDue(force = false): Promise<void> {
+    const owner = currentOwner();
+    if (!owner) return;
+    const pending = pendingSync.get(owner);
+    if (pending) return pending;
+    const now = Date.now();
+    if (!force && now - (syncTimes.get(owner) ?? 0) < NOTES_SYNC_INTERVAL_MS)
+        return;
+    syncTimes.set(owner, now);
+    while (syncTimes.size > 8) syncTimes.delete(syncTimes.keys().next().value!);
+    const task = (async () => {
+        await commands.appVrccNotesSync();
+        if (currentOwner() !== owner) return;
+        await commands.appVrccUnread(true);
+        if (currentOwner() === owner)
+            await useVrcNotificationStore.getState().loadForCurrentUser();
+    })();
+    pendingSync.set(owner, task);
+    try {
+        await task;
+    } finally {
+        if (pendingSync.get(owner) === task) pendingSync.delete(owner);
+    }
+}
+
+/** 明确同步recent的服务端已读游标；不是逐条notes已读接口。 */
+export async function markVrccRecentRead(): Promise<void> {
+    const owner = currentOwner();
+    if (!owner) return;
+    const pending = remoteReadTasks.get(owner);
+    if (pending) return pending;
+    const scope = captureNotificationScope();
+    const task = (async () => {
+        await commands.appVrccRecentNotifications(true);
+        if (scope) reconcileVrccNotificationHistory(scope);
+        if (currentOwner() !== owner) return;
+        await commands.appVrccUnread(true);
+        if (currentOwner() === owner)
+            await useVrcNotificationStore.getState().loadForCurrentUser();
+    })();
+    remoteReadTasks.set(owner, task);
+    try {
+        await task;
+    } finally {
+        if (remoteReadTasks.get(owner) === task) remoteReadTasks.delete(owner);
+    }
 }

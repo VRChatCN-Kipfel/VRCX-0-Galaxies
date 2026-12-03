@@ -9,7 +9,7 @@ use vrcx_0_application_activity::notification::{
 };
 use vrcx_0_application_activity::{
     ActivityActorRelation, ActivityCategory, ActivityContent, ActivityDelivery, ActivityEntry,
-    ActivityText,
+    ActivityFilters, ActivityScope, ActivityText, NotificationSurface,
 };
 use vrcx_0_application_core::RuntimeAuthScope;
 use vrcx_0_i18n::OverlayMessage;
@@ -393,14 +393,14 @@ fn external_notices_ignore_game_state() {
     let mut preferences = NotificationDeliveryPreferences::default();
 
     // 默认偏好下：桌面和浮层都必须发出去。
-    let plan = super::external_notice_plan(&delivery, &preferences);
+    let plan = super::external_notice_plan(&delivery, &preferences, &ActivityFilters::default());
     assert!(plan.desktop, "站外提醒的桌面通知不该被默认吞掉");
     // 浮层通道默认全关（玩家没开 XSOverlay / OVR Toolkit），但 `vr` 本身
     // 不该被 VRChat 是否运行影响——这里钉住 TTS 和 desktop 已足够说明问题。
 
     // 打开两个浮层通道后，即使「游戏没开」，也只由通道开关决定。
     preferences.xs_notifications = true;
-    let plan = super::external_notice_plan(&delivery, &preferences);
+    let plan = super::external_notice_plan(&delivery, &preferences, &ActivityFilters::default());
     assert!(
         plan.xs || !cfg!(any(windows, target_os = "linux")),
         "XSOverlay 开关打开就该发"
@@ -410,7 +410,7 @@ fn external_notices_ignore_game_state() {
     assert!(!plan.tts, "notification_tts=Never 时不该念");
 
     preferences.notification_tts = NotificationDeliveryCondition::Always;
-    let plan = super::external_notice_plan(&delivery, &preferences);
+    let plan = super::external_notice_plan(&delivery, &preferences, &ActivityFilters::default());
     assert!(plan.tts, "玩家要求念就该念");
 }
 
@@ -429,11 +429,130 @@ fn external_plan_respects_the_delivery_itself() {
         ..NotificationDeliveryPreferences::default()
     };
 
-    let plan = super::external_notice_plan(&delivery, &preferences);
+    let plan = super::external_notice_plan(&delivery, &preferences, &ActivityFilters::default());
     assert!(!plan.desktop);
     assert!(!plan.xs);
     assert!(!plan.ovrt);
     assert!(!plan.tts);
+    assert!(!plan.has_local_transport());
+}
+
+fn vrcc_delivery() -> ActivityDelivery {
+    let mut delivery = delivery();
+    delivery.entry.kind = vrcx_0_contracts::activity::ActivityKind::VrccNotice;
+    delivery.desktop = true;
+    delivery.vr = true;
+    delivery.tts = true;
+    delivery
+}
+
+fn external_preferences() -> NotificationDeliveryPreferences {
+    NotificationDeliveryPreferences {
+        xs_notifications: true,
+        ovrt_hud_notifications: true,
+        ovrt_wrist_notifications: true,
+        notification_tts: NotificationDeliveryCondition::Always,
+        ..NotificationDeliveryPreferences::default()
+    }
+}
+
+#[test]
+fn other_external_kinds_keep_their_existing_delivery_policy() {
+    for kind in [
+        vrcx_0_contracts::activity::ActivityKind::External,
+        vrcx_0_contracts::activity::ActivityKind::Event,
+    ] {
+        let mut delivery = vrcc_delivery();
+        delivery.entry.kind = kind;
+        let filters = ActivityFilters::from_json(json!({
+            "desktop": { "types": { kind.key(): { "scope": "off" } } },
+            "vr": { "types": { kind.key(): { "scope": "off" } } },
+            "tts": { "types": { kind.key(): { "scope": "off" } } }
+        }));
+        let plan = super::external_notice_plan(&delivery, &external_preferences(), &filters);
+        assert!(plan.desktop);
+        assert!(plan.xs);
+        assert!(plan.tts);
+    }
+}
+
+#[test]
+fn vrcc_external_plan_uses_catalog_defaults_for_missing_rules() {
+    let mut filters = ActivityFilters::default();
+    for surface in [&mut filters.desktop, &mut filters.vr, &mut filters.tts] {
+        surface.types.remove("vrcc.notice");
+    }
+    let plan = super::external_notice_plan(&vrcc_delivery(), &external_preferences(), &filters);
+    assert!(plan.desktop);
+    assert!(plan.xs);
+    assert!(!plan.tts, "catalog TTS default Off must beat global Always");
+}
+
+#[test]
+fn vrcc_external_plan_applies_each_surface_rule_independently() {
+    let preferences = external_preferences();
+    for (desktop, vr, tts) in [
+        (false, false, false),
+        (true, false, false),
+        (false, true, false),
+        (false, false, true),
+        (true, true, true),
+    ] {
+        let scope = |on| if on { "on" } else { "off" };
+        let filters = ActivityFilters::from_json(json!({
+            "desktop": { "types": { "vrcc.notice": { "scope": scope(desktop) } } },
+            "vr": { "types": { "vrcc.notice": { "scope": scope(vr) } } },
+            "tts": { "types": { "vrcc.notice": { "scope": scope(tts) } } }
+        }));
+        for (surface, on) in [
+            (NotificationSurface::Desktop, desktop),
+            (NotificationSurface::ExternalOverlay, vr),
+            (NotificationSurface::Tts, tts),
+        ] {
+            assert_eq!(
+                filters.rule_for(surface, vrcc_delivery().entry.kind).scope,
+                if on {
+                    ActivityScope::On
+                } else {
+                    ActivityScope::Off
+                }
+            );
+        }
+        let plan = super::external_notice_plan(&vrcc_delivery(), &preferences, &filters);
+        assert_eq!(plan.desktop, desktop);
+        assert_eq!(plan.xs, vr);
+        assert_eq!(plan.ovrt_hud, cfg!(windows) && vr);
+        assert_eq!(plan.ovrt_wrist, cfg!(windows) && vr);
+        assert_eq!(plan.ovrt, cfg!(windows) && vr);
+        assert_eq!(plan.tts, tts);
+    }
+}
+
+#[test]
+fn vrcc_external_rules_do_not_override_global_preferences_or_delivery() {
+    let filters = ActivityFilters::from_json(json!({
+        "desktop": { "types": { "vrcc.notice": { "scope": "on" } } },
+        "vr": { "types": { "vrcc.notice": { "scope": "on" } } },
+        "tts": { "types": { "vrcc.notice": { "scope": "on" } } }
+    }));
+    let plan = super::external_notice_plan(
+        &vrcc_delivery(),
+        &NotificationDeliveryPreferences::default(),
+        &filters,
+    );
+    assert!(
+        plan.desktop,
+        "external desktop keeps its existing game-independent policy"
+    );
+    assert!(!plan.xs);
+    assert!(!plan.ovrt);
+    assert!(!plan.tts);
+
+    let mut delivery = vrcc_delivery();
+    delivery.desktop = false;
+    delivery.vr = false;
+    delivery.tts = false;
+    let plan = super::external_notice_plan(&delivery, &external_preferences(), &filters);
     assert!(!plan.has_local_transport());
 }
 

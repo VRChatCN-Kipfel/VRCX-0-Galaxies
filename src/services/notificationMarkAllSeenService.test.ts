@@ -35,6 +35,7 @@ describe('markAllNotificationsSeenWithFeedback', () => {
         await markAllNotificationsSeenWithFeedback('Failed');
 
         expect(mocks.toastAdd).not.toHaveBeenCalled();
+        expect(mocks.markAllSeen).toHaveBeenCalledWith('all');
     });
 
     it('summarizes rows that stayed local in one warning toast', async () => {
@@ -44,10 +45,28 @@ describe('markAllNotificationsSeenWithFeedback', () => {
 
         expect(mocks.toastAdd).toHaveBeenCalledTimes(1);
         const options: AppToastOptions = mocks.toastAdd.mock.calls[0][0];
-        expect(options).toEqual({
+        expect(options).toMatchObject({
             type: 'warning',
-            title: 'host.vrc_notification_center.toast.mark_all_seen_partially_failed'
+            title: 'host.vrc_notification_center.toast.mark_all_seen_partially_failed',
+            actionProps: {
+                children: 'common.action.retry',
+                onClick: expect.any(Function)
+            }
         });
+    });
+
+    it('keeps the original source when retrying a partial failure', async () => {
+        mocks.markAllSeen
+            .mockResolvedValueOnce({ failedCount: 1 })
+            .mockResolvedValueOnce({ failedCount: 0 });
+        await markAllNotificationsSeenWithFeedback('Failed', 'vrcc');
+        const options: AppToastOptions = mocks.toastAdd.mock.calls[0][0];
+        const retry = options.actionProps?.onClick as () => void;
+        retry();
+        await vi.waitFor(() =>
+            expect(mocks.markAllSeen).toHaveBeenCalledTimes(2)
+        );
+        expect(mocks.markAllSeen.mock.calls).toEqual([['vrcc'], ['vrcc']]);
     });
 
     it('shows the error when mark-all-seen fails outright', async () => {

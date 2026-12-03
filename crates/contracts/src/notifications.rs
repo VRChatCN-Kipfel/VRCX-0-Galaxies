@@ -71,6 +71,9 @@ pub struct NotificationListQueryInput {
     pub user_id: String,
     #[serde(default)]
     pub search: String,
+    /// 来源筛选：空串为全部，vrchat 为非 vrcc. 类型，vrcc 为 vrcc. 类型。
+    #[serde(default)]
+    pub source: String,
     #[serde(default)]
     pub filters: Vec<String>,
     #[serde(default)]
@@ -79,6 +82,72 @@ pub struct NotificationListQueryInput {
     pub limit: i64,
     #[serde(default)]
     pub include_unseen: bool,
+    /// 向前翻页的游标：上一页最后一行的时间（RFC3339）。
+    ///
+    /// 空串表示「没有游标」，从最新一页开始——用空串而不是 `Option`，与
+    /// `search` 等字段保持一致，前端不必区分「没传」和「传了空串」。
+    #[serde(default)]
+    pub before_created_at: String,
+    /// 复合游标的第二段：同一时刻的多行再按 id 倒序切一刀。
+    ///
+    /// 只给 `before_created_at` 不给 id 时按「严格早于该时刻」切，
+    /// **同一毫秒里的行会在页边界上丢掉**；两者都给才不重不漏。
+    #[serde(default)]
+    pub before_id: String,
+    /// 较新紧邻页的游标：当前窗口第一行的时间（RFC3339）。
+    ///
+    /// 严格晚于游标，按升序取最近的 limit 条，最终仍按倒序输出。
+    /// 空串表示没有 after 游标；不能与任一 before 字段同时给出，
+    /// 也不能与 include_unseen = true 同用（未读扩展不属于有界历史页）。
+    #[serde(default)]
+    pub after_created_at: String,
+    /// 同时间按 id 严格大于切页；与时间一起给才不重不漏。
+    ///
+    /// 只给时间时严格晚于该时刻，跳过同时间行；只给 id 将拒绝。
+    #[serde(default)]
+    pub after_id: String,
+}
+
+/// Dedicated VRChat business-pending page, independent of history/unread expansion.
+#[derive(Debug, Deserialize, specta::Type)]
+#[serde(rename_all = "camelCase")]
+pub struct NotificationPendingQueryInput {
+    pub user_id: String,
+    #[serde(default = "notification_pending_default_limit")]
+    pub limit: i64,
+    #[serde(default)]
+    pub before_created_at: String,
+    #[serde(default)]
+    pub before_id: String,
+    #[serde(default)]
+    pub after_created_at: String,
+    #[serde(default)]
+    pub after_id: String,
+}
+
+fn notification_pending_default_limit() -> i64 {
+    50
+}
+
+#[derive(Clone, Debug, Serialize, specta::Type)]
+#[serde(rename_all = "camelCase")]
+pub struct NotificationPendingCursor {
+    pub created_at: String,
+    pub id: String,
+}
+
+#[derive(Debug, Serialize, specta::Type)]
+#[serde(rename_all = "camelCase")]
+pub struct NotificationPendingQueryOutput {
+    pub rows: Vec<NotificationListItemOutput>,
+    /// Entire current pending set, not restricted by the page cursor.
+    pub total_count: i64,
+    /// Whether another page exists in the requested direction.
+    pub has_more: bool,
+    /// Directional continuation: last row for before, first displayed row for after.
+    /// Cursor is absent when that direction has no further records.
+    pub next_cursor: Option<NotificationPendingCursor>,
+    pub queried_at: String,
 }
 
 #[derive(Clone, Debug, Serialize, specta::Type)]
@@ -87,6 +156,8 @@ pub struct NotificationListItemOutput {
     pub id: String,
     pub version: i64,
     pub created_at: String,
+    /// Legal RFC3339 cursor for the millisecond ordering key; display text stays unchanged.
+    pub cursor_created_at: String,
     #[serde(rename = "created_at")]
     pub created_at_legacy: String,
     #[serde(skip_serializing_if = "String::is_empty")]
@@ -144,6 +215,7 @@ impl AppNotification {
             id: self.id.clone(),
             version: 1,
             created_at: self.created_at.clone(),
+            cursor_created_at: vrcx_0_core::time::notification_cursor_created_at(&self.created_at),
             created_at_legacy: self.created_at.clone(),
             updated_at: String::new(),
             expires_at: String::new(),

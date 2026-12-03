@@ -42,7 +42,6 @@ import type { VrccCrossingStar, VrccStarCard } from '../vrccApi';
 import { VrccCrossingsPanel } from './VrccCrossingsPanel';
 import { VrccMapsPanel } from './VrccMapsPanel';
 import { VrccMutualsPanel } from './VrccMutualsPanel';
-import { VrccNotificationsPanel, toAbsolute } from './VrccNotificationsPanel';
 
 afterEach(() => {
     cleanup();
@@ -270,68 +269,6 @@ describe('VrccCrossingsPanel', () => {
             />
         );
         expect(screen.getByText('vrcc.crossings.need_connect')).toBeTruthy();
-    });
-});
-
-function renderNotifications(unread: {
-    inbox?: number;
-    cross?: number | null;
-    chats?: number;
-    notes?: number;
-}) {
-    render(
-        <VrccNotificationsPanel
-            connected
-            recent={{ items: [], read: 0 }}
-            unread={unread}
-            view="recent"
-            notes={null}
-            notesSupported={null}
-            onViewChange={() => {}}
-            onConnect={() => {}}
-            onOpenWorld={() => {}}
-        />
-    );
-}
-
-describe('VrccNotificationsPanel', () => {
-    it('令牌没有 crossings 时不显示「星轨相交」，而不是显示 0', () => {
-        renderNotifications({ inbox: 2, chats: 1, notes: 0 });
-        expect(screen.getByText(/vrcc\.unread\.inbox/)).toBeTruthy();
-        expect(screen.queryByText(/vrcc\.unread\.cross/)).toBeNull();
-    });
-
-    it('有 crossings 时照常显示，0 也显示', () => {
-        renderNotifications({ inbox: 0, cross: 0, chats: 0, notes: 0 });
-        expect(screen.getByText(/vrcc\.unread\.cross/)).toBeTruthy();
-    });
-});
-
-describe('toAbsolute', () => {
-    it('相对路径拼到 vrcc.cc 应用界面下', () => {
-        expect(toAbsolute('/match/?tab=inbox')).toBe(
-            'https://vrcc.cc/match/?tab=inbox'
-        );
-        expect(toAbsolute('match/?tab=inbox')).toBe(
-            'https://vrcc.cc/match/?tab=inbox'
-        );
-    });
-
-    it('绝对地址只接受 https://vrcc.cc，其余一律回落', () => {
-        expect(toAbsolute('https://vrcc.cc/match/?tab=inbox')).toBe(
-            'https://vrcc.cc/match/?tab=inbox'
-        );
-        expect(toAbsolute('http://vrcc.cc/match/')).toBe(
-            'https://vrcc.cc/match'
-        );
-        expect(toAbsolute('https://evil.example/match/')).toBe(
-            'https://vrcc.cc/match'
-        );
-        expect(toAbsolute('https://vrcc.cc.evil.example/')).toBe(
-            'https://vrcc.cc/match'
-        );
-        expect(toAbsolute('not a url')).toBe('https://vrcc.cc/not a url');
-        expect(toAbsolute('')).toBe('https://vrcc.cc/match');
     });
 });
 

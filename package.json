@@ -16,7 +16,7 @@
     },
     "type": "module",
     "scripts": {
-        "generate:tauri-bindings": "cargo run --manifest-path src-tauri/Cargo.toml --features bindings-export --bin export-bindings && oxfmt src/platform/tauri/bindings.ts",
+        "generate:tauri-bindings": "cargo run --manifest-path src-tauri/Cargo.toml --features bindings-export --bin export-bindings && oxfmt src/platform/tauri/bindings.ts src/shared/constants/vrccNotificationSource.ts",
         "prepare": "husky",
         "dev": "vite",
         "tauri": "tauri",

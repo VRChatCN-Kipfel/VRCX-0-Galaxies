@@ -8,10 +8,14 @@ import {
     CheckIcon,
     ExternalLinkIcon,
     GlobeIcon,
+    GiftIcon,
+    TicketIcon,
+    BadgeCheckIcon,
     LinkIcon,
     MessageCircleIcon,
     PersonStandingIcon,
     ReplyIcon,
+    RouteIcon,
     SendIcon,
     ShieldIcon,
     StarIcon,
@@ -26,14 +30,18 @@ import type {
     NotificationResponse,
     NotificationRow
 } from '@/repositories/notificationPersistenceRepository';
+import { VRCC_NOTIFICATION_SOURCE } from '@/shared/constants/vrccNotificationSource';
 import { hasGroupIdPrefix } from '@/shared/constants/vrchatIds';
 import { isInviteNotificationType } from '@/shared/utils/notificationLifecycle';
 import { isUnseenNotification } from '@/shared/utils/notificationSeen';
+import { isVrccNotification } from '@/shared/utils/vrccNotification';
+import { resolveVrccNotificationEvent } from '@/shared/utils/vrccNotificationEvent';
 
 import {
     canDeclineNotification,
     getResponseLabel,
-    isNotificationExpired
+    isNotificationExpired,
+    openSender
 } from './notificationCenterUtils';
 import { getNotificationLinkScheme } from './notificationViewModel';
 
@@ -92,7 +100,27 @@ export function usesAvatar(notification: NotificationRow | null | undefined) {
 export function getDiscIcon(
     notification: NotificationRow | null | undefined
 ): LucideIcon {
-    const type = String(notification?.type || '');
+    const type = String(notification?.type || '').trim();
+    // 只改变显示，不把兼容推断写回类型或动作。
+    if (resolveVrccNotificationEvent(notification).kind === 'cross')
+        return RouteIcon;
+    // 图标描述事件，不表示通知行为者；通用与未知类型保留铃铛。
+    switch (type) {
+        case VRCC_NOTIFICATION_SOURCE.noteTypes.link:
+            return LinkIcon;
+        case VRCC_NOTIFICATION_SOURCE.noteTypes.mutual:
+            return UsersRoundIcon;
+        case VRCC_NOTIFICATION_SOURCE.noteTypes.gift:
+            return GiftIcon;
+        case VRCC_NOTIFICATION_SOURCE.noteTypes.invite:
+            return TicketIcon;
+        case VRCC_NOTIFICATION_SOURCE.noteTypes.yq:
+            return MessageCircleIcon;
+        case VRCC_NOTIFICATION_SOURCE.noteTypes.map:
+            return GlobeIcon;
+        case VRCC_NOTIFICATION_SOURCE.noteTypes.about:
+            return BadgeCheckIcon;
+    }
     if (type === 'event.announcement' || type === 'group.event.created') {
         return CalendarIcon;
     }
@@ -175,6 +203,35 @@ export function buildOrderedActions({
     t: TFunction;
 }): NotificationRowAction[] {
     const type = notification?.type;
+    if (isVrccNotification(notification)) {
+        const kind = resolveVrccNotificationEvent(notification).kind;
+        const worldTarget = /^vrcc:map:wrld_[^\s:]+$/.test(
+            (notification.link ?? '').trim()
+        );
+        const mapTarget = worldTarget || kind === 'map';
+        const crossTarget = kind === 'cross';
+        return [
+            {
+                key: 'open-vrcc-target',
+                label: t(
+                    worldTarget
+                        ? 'vrcc.current_map.open'
+                        : mapTarget
+                          ? 'vrcc.tab.maps'
+                          : crossTarget
+                            ? 'vrcc.tab.crossings'
+                            : 'vrcc.crossings.open_page'
+                ),
+                Icon: mapTarget
+                    ? GlobeIcon
+                    : crossTarget
+                      ? RouteIcon
+                      : ExternalLinkIcon,
+                scope: 'local',
+                onClick: () => openSender(notification, t)
+            }
+        ];
+    }
     const isRemoteSender = notification?.senderUserId !== currentUserId;
     const canReplyToBoop =
         isRemoteSender && type === 'boop' && Boolean(notification.senderUserId);

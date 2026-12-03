@@ -1,5 +1,6 @@
 use serde_json::Value;
 
+use super::version_store::VersionStore;
 use crate::database::DatabaseWriteTransaction;
 use crate::migration::types::{
     Migration, MigrationTx, PendingMigration, Preview, PreviewStatus, ProgressSink, Report, Step,
@@ -18,12 +19,7 @@ impl MigrationTx for DatabaseWriteTransaction<'_> {
 }
 
 pub fn migration_version(db: &DatabaseService) -> Result<i64, Error> {
-    Ok(db
-        .execute("SELECT * FROM pragma_user_version", &Default::default())?
-        .first()
-        .and_then(|row| row.first())
-        .and_then(|value| value.as_i64())
-        .unwrap_or(0))
+    super::version_store::version_with_store(db, VersionStore::Pragma)
 }
 
 fn pending_migrations(
@@ -43,8 +39,16 @@ fn target_version(migrations: &[Migration]) -> i64 {
 }
 
 pub fn preview(db: &DatabaseService, migrations: &[Migration]) -> Result<Preview, Error> {
+    preview_with_store(db, migrations, VersionStore::Pragma)
+}
+
+pub fn preview_with_store(
+    db: &DatabaseService,
+    migrations: &[Migration],
+    store: VersionStore,
+) -> Result<Preview, Error> {
     validate(migrations)?;
-    let current_version = migration_version(db)?;
+    let current_version = super::version_store::version_with_store(db, store)?;
     let target_version = target_version(migrations);
     let pending: Vec<PendingMigration> = pending_migrations(migrations, current_version)
         .map(|migration| PendingMigration {
@@ -72,8 +76,17 @@ pub fn run(
     migrations: &[Migration],
     sink: &dyn ProgressSink,
 ) -> Result<Report, Error> {
+    run_with_store(db, migrations, sink, VersionStore::Pragma)
+}
+
+pub fn run_with_store(
+    db: &DatabaseService,
+    migrations: &[Migration],
+    sink: &dyn ProgressSink,
+    store: VersionStore,
+) -> Result<Report, Error> {
     validate(migrations)?;
-    let from_version = migration_version(db)?;
+    let from_version = super::version_store::version_with_store(db, store)?;
     let target_version = target_version(migrations);
     if from_version > target_version {
         return Err(Error::Database(format!(
@@ -86,7 +99,7 @@ pub fn run(
     let mut applied = Vec::new();
     for (index, migration) in pending.into_iter().enumerate() {
         sink.on_start(migration.version, migration.label, index, total);
-        apply(db, migration)?;
+        apply(db, migration, store)?;
         applied.push(migration.version);
         sink.on_finish(migration.version);
     }
@@ -97,7 +110,7 @@ pub fn run(
     })
 }
 
-fn apply(db: &DatabaseService, migration: &Migration) -> Result<(), Error> {
+fn apply(db: &DatabaseService, migration: &Migration, store: VersionStore) -> Result<(), Error> {
     db.write_transaction(|tx| {
         for (index, step) in migration.steps.iter().enumerate() {
             apply_step(tx, step).map_err(|error| {
@@ -109,8 +122,7 @@ fn apply(db: &DatabaseService, migration: &Migration) -> Result<(), Error> {
                 migration_failure(migration, "failed its verification step", error)
             })?;
         }
-        let version_sql = format!("PRAGMA user_version = {}", migration.version);
-        MigrationTx::execute_non_query(tx, &version_sql).map_err(|error| {
+        store.write(tx, migration.version).map_err(|error| {
             migration_failure(
                 migration,
                 "applied but failed to record its schema version",

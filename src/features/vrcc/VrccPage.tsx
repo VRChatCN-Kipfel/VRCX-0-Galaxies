@@ -2,6 +2,9 @@
 
 import {
     AlertCircle,
+    Bell,
+    Inbox,
+    MessageCircle,
     ExternalLink,
     Megaphone,
     RefreshCw,
@@ -24,6 +27,7 @@ import { formatCompactDateTime } from '@/lib/dateTime';
 import { scopeGrants } from '@/lib/vrccScope';
 import { openExternalLink } from '@/services/shellIntegrationService';
 import { toast } from '@/services/toastService';
+import { openVrccNotificationCenter } from '@/services/vrccNotificationService';
 import { useVrccTourActiveStore } from '@/state/vrccTourActiveStore';
 import { Badge } from '@/ui/shadcn/badge';
 import { Button } from '@/ui/shadcn/button';
@@ -39,7 +43,6 @@ import { VrccMapsPanel } from './components/VrccMapsPanel';
 import { VrccMePanel } from './components/VrccMePanel';
 import { VrccModelsPanel } from './components/VrccModelsPanel';
 import { VrccMutualsPanel } from './components/VrccMutualsPanel';
-import { VrccNotificationsPanel } from './components/VrccNotificationsPanel';
 import { useOpenExternalLink } from './useOpenExternalLink';
 import { useVrccController, type VrccTab } from './useVrccController';
 import {
@@ -65,7 +68,6 @@ const VRCC_TABS: readonly VrccTab[] = [
     'maps',
     'models',
     'clubs',
-    'notifications',
     'mutuals',
     'crossings',
     'me'
@@ -95,9 +97,6 @@ export function VrccPage() {
         boardQuery,
         recent,
         unread,
-        notificationsView,
-        notes,
-        notesSupported,
         announcements,
         myMap,
         mutuals,
@@ -120,7 +119,6 @@ export function VrccPage() {
         refreshModels,
         setModelSort,
         setBoardQuery,
-        setNotificationsView,
         beginDeviceAuth,
         disconnect,
         openWorld,
@@ -162,6 +160,13 @@ export function VrccPage() {
     const crossingsHiddenRef = useRef(crossingsHidden);
     crossingsHiddenRef.current = crossingsHidden;
     useEffect(() => {
+        if (requestedTab === 'notifications') {
+            openVrccNotificationCenter();
+            const remaining = new URLSearchParams(searchParams);
+            remaining.delete('tab');
+            setSearchParams(remaining, { replace: true });
+            return;
+        }
         if (!isVrccTab(requestedTab)) {
             return;
         }
@@ -170,8 +175,7 @@ export function VrccPage() {
         // `?tab=me` 把玩家送到连接卡片前面——早先这里对未连接一律 return，引导
         // 点下去会停在默认页签、参数还留在地址栏里，等哪天连上了才突然跳走。
         //
-        // 其余页签仍然等连接就绪：`setTab` 在未连接时会跳过「提醒」页的已读
-        // 同步，先落过去就是落过去了而同步没发生。
+        // 个人页签等待连接；旧提醒深链已在上面交给统一抽屉。
         const reachableNow =
             connected ||
             requestedTab === 'maps' ||
@@ -265,7 +269,8 @@ export function VrccPage() {
     };
     // 页面级的「打开链接」：走共享 hook，保证点击立刻有状态、成功有回执。
     // 以前成功时静默，玩家只能等浏览器自己跳出来——期间会重复点。
-    const { open: openLinkExternally } = useOpenExternalLink();
+    const { open: openLinkExternally, pending: openLinkPending } =
+        useOpenExternalLink();
     const openLink = (url: string) => {
         // 走系统的 `app__open_link`，不要用 `window.open`：Tauri 的 WebView
         // 会拦掉 `window.open` 且什么都不做，按钮点了没反应。
@@ -399,52 +404,123 @@ export function VrccPage() {
                         onValueChange={(value) => setTab(value as typeof tab)}
                         className="flex min-h-0 flex-1 flex-col"
                     >
-                        <TabsList data-tour="vrcc-tabs" className="shrink-0">
-                            <TabsTrigger value="maps">
-                                {t('vrcc.tab.maps')}
-                            </TabsTrigger>
-                            {/* 模型榜排在「提醒」前面：它和地图榜同属开放数据、
+                        <div className="flex shrink-0 flex-wrap items-center justify-between gap-2">
+                            <TabsList
+                                data-tour="vrcc-tabs"
+                                className="shrink-0"
+                            >
+                                <TabsTrigger value="maps">
+                                    {t('vrcc.tab.maps')}
+                                </TabsTrigger>
+                                {/* 模型榜排在个人内容前面：它和地图榜同属开放数据、
                                 不需要连接，两个浏览型页签放一起，个人内容往后排。 */}
-                            <TabsTrigger value="models">
-                                {t('vrcc.tab.models')}
-                            </TabsTrigger>
-                            {/* 社团列表也是开放数据：不需要连接就能看，排在
+                                <TabsTrigger value="models">
+                                    {t('vrcc.tab.models')}
+                                </TabsTrigger>
+                                {/* 社团列表也是开放数据：不需要连接就能看，排在
                                 个人内容前面。 */}
-                            <TabsTrigger value="clubs">
-                                {t('vrcc.tab.clubs')}
-                            </TabsTrigger>
-                            <TabsTrigger value="notifications">
-                                {t('vrcc.tab.notifications')}
-                                {unreadTotal > 0 && (
-                                    <span className="bg-primary/15 text-primary ml-1.5 rounded-full px-1.5 text-[10px] leading-4">
-                                        {unreadTotal}
-                                    </span>
-                                )}
-                            </TabsTrigger>
-                            <TabsTrigger value="mutuals">
-                                {t('vrcc.tab.mutuals')}
-                            </TabsTrigger>
-                            {/* `hidden` 时**连页签都不出现**：面板自己返回
+                                <TabsTrigger value="clubs">
+                                    {t('vrcc.tab.clubs')}
+                                </TabsTrigger>
+                                <TabsTrigger value="mutuals">
+                                    {t('vrcc.tab.mutuals')}
+                                </TabsTrigger>
+                                {/* `hidden` 时**连页签都不出现**：面板自己返回
                                 null 只藏住了内容，标签还写着「星轨相交」，
                                 等于照样确认了「这个功能存在、只是没给你」。
                                 官方要求的是客户端不显示此模块。 */}
-                            {!crossingsHidden && (
-                                <TabsTrigger value="crossings">
-                                    {t('vrcc.tab.crossings')}
-                                    {/* 红点挂在**自己**的页签上：那几条未读
+                                {!crossingsHidden && (
+                                    <TabsTrigger value="crossings">
+                                        {t('vrcc.tab.crossings')}
+                                        {/* 红点挂在**自己**的页签上：那几条未读
                                         就在这一页里，挂到「提醒」上玩家
                                         点过去会找不到。 */}
-                                    {crossingsUnread > 0 && (
-                                        <span className="bg-primary/15 text-primary ml-1.5 rounded-full px-1.5 text-[10px] leading-4">
-                                            {crossingsUnread}
+                                        {crossingsUnread > 0 && (
+                                            <span className="bg-primary/15 text-primary ml-1.5 rounded-full px-1.5 text-[10px] leading-4">
+                                                {crossingsUnread}
+                                            </span>
+                                        )}
+                                    </TabsTrigger>
+                                )}
+                                <TabsTrigger value="me">
+                                    {t('vrcc.tab.me')}
+                                </TabsTrigger>
+                            </TabsList>
+                            {/* 只保留远端未读数与去路，不再放第二份通知列表。 */}
+                            <div
+                                data-tour="vrcc-notification-shortcuts"
+                                className="bg-muted/20 ml-auto flex max-w-full shrink-0 flex-wrap items-center justify-end gap-1 rounded-lg border px-2 py-1"
+                            >
+                                {connected && unread?.inbox != null && (
+                                    <Button
+                                        variant="ghost"
+                                        size="sm"
+                                        className="h-7 gap-1.5 text-xs"
+                                        disabled={openLinkPending}
+                                        onClick={() =>
+                                            openLink(
+                                                'https://vrcc.cc/match/?tab=inbox'
+                                            )
+                                        }
+                                    >
+                                        <Inbox className="size-3.5" />
+                                        {t('vrcc.unread.inbox')}
+                                        <span className="tabular-nums">
+                                            {unread.inbox}
+                                        </span>
+                                        <ExternalLink className="text-muted-foreground size-3" />
+                                    </Button>
+                                )}
+                                {connected && unread?.chats != null && (
+                                    <Button
+                                        variant="ghost"
+                                        size="sm"
+                                        className="h-7 gap-1.5 text-xs"
+                                        disabled={openLinkPending}
+                                        onClick={() =>
+                                            openLink(
+                                                'https://vrcc.cc/match/?tab=inbox'
+                                            )
+                                        }
+                                    >
+                                        <MessageCircle className="size-3.5" />
+                                        {t('vrcc.unread.chats')}
+                                        <span className="tabular-nums">
+                                            {unread.chats}
+                                        </span>
+                                        <ExternalLink className="text-muted-foreground size-3" />
+                                    </Button>
+                                )}
+                                {!crossingsHidden && unread?.cross != null && (
+                                    <Button
+                                        variant="ghost"
+                                        size="sm"
+                                        className="h-7 gap-1.5 text-xs"
+                                        onClick={() => setTab('crossings')}
+                                    >
+                                        <Star className="size-3.5" />
+                                        {t('vrcc.unread.cross')}
+                                        <span className="tabular-nums">
+                                            {unread.cross}
+                                        </span>
+                                    </Button>
+                                )}
+                                <Button
+                                    variant="ghost"
+                                    size="sm"
+                                    className="h-7 gap-1.5 text-xs"
+                                    onClick={() => openVrccNotificationCenter()}
+                                >
+                                    <Bell className="size-3.5" />
+                                    {t('vrcc.unread.notes')}
+                                    {connected && unread?.notes != null && (
+                                        <span className="tabular-nums">
+                                            {unread.notes}
                                         </span>
                                     )}
-                                </TabsTrigger>
-                            )}
-                            <TabsTrigger value="me">
-                                {t('vrcc.tab.me')}
-                            </TabsTrigger>
-                        </TabsList>
+                                </Button>
+                            </div>
+                        </div>
 
                         <TabsContent value="maps" className="min-h-0 flex-1">
                             {/* 所在地图卡片放在榜单上方：玩家最关心的是
@@ -483,24 +559,6 @@ export function VrccPage() {
 
                         <TabsContent value="clubs" className="min-h-0 flex-1">
                             <VrccClubsPanel connection={connection} />
-                        </TabsContent>
-
-                        <TabsContent
-                            value="notifications"
-                            className="min-h-0 flex-1"
-                        >
-                            <VrccNotificationsPanel
-                                connected={connected}
-                                recent={recent}
-                                unread={unread}
-                                view={notificationsView}
-                                notes={notes}
-                                notesSupported={notesSupported}
-                                crossingsHidden={crossingsHidden}
-                                onViewChange={setNotificationsView}
-                                onConnect={() => setTab('me')}
-                                onOpenWorld={openWorld}
-                            />
                         </TabsContent>
 
                         <TabsContent value="mutuals" className="min-h-0 flex-1">

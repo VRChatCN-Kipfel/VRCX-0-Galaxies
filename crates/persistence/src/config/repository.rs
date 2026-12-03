@@ -86,6 +86,24 @@ pub fn ensure_config_table(db: &DatabaseService) -> Result<(), Error> {
 
 pub fn get_raw(db: &DatabaseService, key: &str) -> Result<Option<String>, Error> {
     ensure_config_table(db)?;
+    read_config_value(db, key)
+}
+
+/// Read an existing value without initializing or changing the database schema.
+pub fn get_existing_raw(db: &DatabaseService, key: &str) -> Result<Option<String>, Error> {
+    if db
+        .execute(
+            "SELECT 1 FROM sqlite_schema WHERE type='table' AND name='configs'",
+            &Default::default(),
+        )?
+        .is_empty()
+    {
+        return Ok(None);
+    }
+    read_config_value(db, key)
+}
+
+fn read_config_value(db: &DatabaseService, key: &str) -> Result<Option<String>, Error> {
     let key = resolve_config_key(key);
     let args = ParamsBuilder::new().set(COL_KEY, key.clone()).build();
 

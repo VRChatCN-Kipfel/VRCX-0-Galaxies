@@ -32,7 +32,10 @@ import { withUploadTimeout } from '@/shared/utils/imageUpload';
 import { parseLocation } from '@/shared/utils/location';
 import { isVrccNotificationLink } from '@/shared/utils/vrccNotification';
 import { useModalStore } from '@/state/modalStore';
-import { useVrcNotificationStore } from '@/state/vrcNotificationStore';
+import {
+    captureNotificationScope,
+    useVrcNotificationStore
+} from '@/state/vrcNotificationStore';
 
 import { getNotificationActionKey } from './notificationActionPending';
 import type {
@@ -260,6 +263,8 @@ export function useNotificationActions({
                         return;
                     }
                 }
+                const scope = captureNotificationScope();
+                if (!scope || scope.currentUserId !== currentUserId) return;
                 await runExclusive(notification, async () => {
                     await notificationPersistenceRepository.deleteNotification({
                         id:
@@ -268,6 +273,12 @@ export function useNotificationActions({
                                 : '',
                         userId: currentUserId
                     });
+                    useVrcNotificationStore
+                        .getState()
+                        .removeNotification(
+                            String(notification.id ?? ''),
+                            scope
+                        );
                     await reload();
                     toast.add({
                         type: 'success',

@@ -2,7 +2,8 @@ import { describe, expect, it } from 'vitest';
 
 import {
     isNotificationExpired,
-    isUnseenNotification
+    isUnseenNotification,
+    shouldMarkSeenRemotely
 } from './notificationSeen';
 
 describe('isNotificationExpired', () => {
@@ -80,5 +81,41 @@ describe('isUnseenNotification', () => {
     it('treats a missing notification as not contributing to the unread count', () => {
         expect(isUnseenNotification(null)).toBe(false);
         expect(isUnseenNotification(undefined)).toBe(false);
+    });
+});
+
+describe('shouldMarkSeenRemotely', () => {
+    it('syncs read state to the server for action/activity notifications, since VRChat tracks their seen status server-side', () => {
+        expect(shouldMarkSeenRemotely({ type: 'friendRequest' })).toBe(true);
+        expect(shouldMarkSeenRemotely({ type: 'inviteResponse' })).toBe(true);
+        expect(shouldMarkSeenRemotely({ type: 'invite' })).toBe(true);
+        expect(shouldMarkSeenRemotely({ type: 'requestInvite' })).toBe(true);
+        expect(shouldMarkSeenRemotely({ type: 'boop' })).toBe(true);
+    });
+
+    it.each([
+        'vrcc.notice',
+        'vrcc.note.link',
+        'vrcc.note.mutual',
+        'vrcc.note.gift',
+        'vrcc.note.invite',
+        'vrcc.note.yq',
+        'vrcc.note.map',
+        'vrcc.note.about',
+        'vrcc.future.source'
+    ])('keeps %s read state local-only', (type) => {
+        expect(shouldMarkSeenRemotely({ type })).toBe(false);
+    });
+
+    it('preserves the existing unknown-system rule for a non-VRCC lookalike', () => {
+        expect(shouldMarkSeenRemotely({ type: 'vrccX.notice' })).toBe(false);
+    });
+
+    it('keeps system notifications local-only, since the server has no seen-state to sync for them', () => {
+        expect(shouldMarkSeenRemotely({ type: 'votekick' })).toBe(false);
+        expect(shouldMarkSeenRemotely({ type: 'event.announcement' })).toBe(
+            false
+        );
+        expect(shouldMarkSeenRemotely(undefined)).toBe(false);
     });
 });

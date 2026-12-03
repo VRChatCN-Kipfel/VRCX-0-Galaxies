@@ -1376,18 +1376,45 @@
             "title": "Centro de notificaciones",
             "view_more": "Ver más",
             "mark_all_read": "Marcar todo como leído",
+            "mark_current_source_read": "Marcar origen actual como leído localmente",
+            "marking_current_source_read": "Marcando origen actual…",
+            "vrcc_remote_read": "Sincronizar alertas como leídas",
+            "vrcc_remote_read_hint": "Solo sincroniza alertas recientes, no el historial de notificaciones",
             "marking_all_read": "Marcando como leídas…",
             "mark_read_failed": "No se sincronizó con VRChat",
             "mark_as_read": "Marcar como leído",
             "more_actions": "Más acciones",
             "join_now": "Unirse ahora",
             "group_action": "Requiere acción",
+            "group_pending": "Requiere acción",
+            "group_action_history": "Historial de interacciones",
             "group_activity": "Actividad",
             "group_system": "Sistema",
             "tab_friend": "Amigo",
             "no_new_notifications": "No hay notificaciones nuevas en las últimas 24 horas",
             "no_unseen_notifications": "No hay notificaciones sin leer",
-            "title_with_count": "Notificaciones, {count} sin leer"
+            "title_with_count": "Notificaciones, {count} sin leer",
+            "loading_older": "Cargando notificaciones anteriores…",
+            "no_more_history": "No hay notificaciones anteriores",
+            "source_filter": "Origen de las notificaciones",
+            "storage_anomaly_warning": "El historial del origen actual contiene {count} filas almacenadas anómalas que se han excluido; el recuento no depende de los criterios de búsqueda",
+            "storage_diagnostics_not_refreshed": "Diagnóstico sin actualizar",
+            "storage_diagnostics_retry": "Reintentar diagnóstico",
+            "vrcc_filter": {
+                "label": "Tipo de notificación",
+                "all": "Todas",
+                "relationships": "Relaciones",
+                "crossings": "Encuentros",
+                "maps": "Mapas",
+                "feed": "Feed",
+                "other": "Otras",
+                "empty": "No hay notificaciones de este tipo",
+                "search": "Buscar notificaciones de Orbitune",
+                "search_clear": "Borrar búsqueda",
+                "search_empty": "No hay notificaciones coincidentes",
+                "search_error": "La búsqueda de notificaciones falló. Inténtalo de nuevo",
+                "searching": "Buscando…"
+            }
         },
         "success": {
             "vrchat_launch_request_sent": "Abierto en VRChat",
@@ -2188,7 +2215,17 @@
                     "fulfilled": "Twitch Drop recibido"
                 },
                 "vrcc": {
-                    "notice": "Notice"
+                    "notice": "Notice",
+                    "cross": "Encuentros",
+                    "note": {
+                        "link": "Nuevo vínculo",
+                        "mutual": "Vínculo mutuo",
+                        "gift": "Regalo",
+                        "invite": "Invitación",
+                        "yq": "Feed",
+                        "map": "Valoración de mapa",
+                        "about": "Sobre mí"
+                    }
                 }
             },
             "description": {
@@ -6519,6 +6556,11 @@
                     "label": "Multimedia",
                     "description": "Actividad de reproducción de vídeo de la sesión actual.",
                     "example": "Vídeo"
+                },
+                "externalSource": {
+                    "label": "Orbitune",
+                    "description": "Notificaciones de la plataforma comunitaria Orbitune (vrcc.cc).",
+                    "example": "Nueva estrella, conexión mutua"
                 }
             },
             "types": {
@@ -6558,7 +6600,8 @@
                 "BlockedOnPlayerLeft": "Jugador bloqueado salió",
                 "MutedOnPlayerJoined": "Jugador silenciado entró",
                 "MutedOnPlayerLeft": "Jugador silenciado salió",
-                "VideoPlay": "Reproducción de vídeo"
+                "VideoPlay": "Reproducción de vídeo",
+                "vrcc_notice": "Aviso"
             },
             "favorite_groups": {
                 "menu_label": "Grupos de favoritos",
@@ -7359,6 +7402,7 @@
         }
     },
     "notifications": {
+        "vrcc_title": "Orbitune",
         "group_instance_opened": "Ha creado una nueva instancia",
         "group_instance_opened_location": "Ha creado una nueva instancia: {location}",
         "group_instances_opened": "Ha creado {count} instancias nuevas",
@@ -8021,6 +8065,20 @@
         "room_scan_running": "Consultando amigos en común de esta instancia. Inténtalo de nuevo cuando termine."
     },
     "vrcc": {
+        "title": "Orbitune",
+        "notifications": {
+            "empty": "No hay notificaciones recientes"
+        },
+        "current_map": {
+            "open": "Abrir detalles del mundo"
+        },
+        "tab": {
+            "maps": "Clasificación de mapas",
+            "crossings": "Encuentros"
+        },
+        "crossings": {
+            "open_page": "Abrir en vrcc.cc"
+        },
         "scope": {
             "needs": "The {scope} permission is required. Reconnect your $t(vrcc.title) account, or check that the permissions currently held on the Me tab include {scope}."
         }

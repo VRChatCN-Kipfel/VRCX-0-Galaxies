@@ -5,6 +5,7 @@ import {
     type NotificationRow
 } from '@/repositories/notificationPersistenceRepository';
 import { convertFileUrlToImageUrl } from '@/services/entityMediaService';
+import { VRCC_NOTIFICATION_SOURCE } from '@/shared/constants/vrccNotificationSource';
 import {
     defaultEmojiName,
     defaultEmojiPreviewUrl
@@ -17,6 +18,39 @@ import {
 import { isRecord } from '@/shared/utils/record';
 
 const NOTIFICATION_TYPE_LABEL_PREFIX = 'view.notification.filters.';
+/** 站外（星遇同频）类型前缀：`vrcc.notice` 与 `vrcc.note.*` 都算。 */
+const VRCC_TYPE_PREFIX = VRCC_NOTIFICATION_SOURCE.typePrefix;
+
+/**
+ * 站外提醒的「发送者」。
+ *
+ * 当前 `/me/notes` 没有行为者身份键，后端不做 mutuals 推断关联。
+ * 以下仅兼容显式提供 `details.vrcc.vrcUser` 的数据；本轮不新增玩家头像获取。
+ *
+ * 没有它（没互连、没公开、或者根本没权限）退回 `kind: 'system'`：显示星遇的
+ * 服务名，绝不伪造一个头像或一个用户 ID。
+ */
+function vrccActor(
+    notification: NotificationRow,
+    typeLabel: string
+): NotificationActor {
+    const details = notification.details as
+        | { vrcc?: { starName?: unknown; vrcUser?: unknown } }
+        | undefined;
+    const vrcUser = String(details?.vrcc?.vrcUser ?? '').trim();
+    // 标题用**类型标签**（「有人连了你」「互相连上」），不再重复服务名：
+    // 来源已经是这一栏了，每行再喊一遍「星遇同频」等于白占一行。
+    // `starName` 目前恒为空（`/me/notes` 不给星号，也就拿不到星名），
+    // 留着是为了将来站方补 `n` 时不用再改这里。
+    const name =
+        String(details?.vrcc?.starName ?? '').trim() ||
+        typeLabel ||
+        firstText(notification.senderUsername, notification.title);
+    if (!vrcUser) {
+        return { kind: 'system', name };
+    }
+    return { kind: 'user', id: vrcUser, name, imageUrl: '' };
+}
 const NOTIFICATION_TYPE_LABEL_KEY_OVERRIDES: Readonly<Record<string, string>> =
     Object.freeze({
         'invite.instance.contentGated': 'inviteInstanceContentGated'
@@ -444,11 +478,13 @@ export function toNotificationViewModel(
         };
     }
 
-    const actor: NotificationActor = isGroupSender(notification)
-        ? groupActor(notification)
-        : text(notification.senderUserId)
-          ? userActor(notification)
-          : { kind: 'system', name: firstText(notification.title) };
+    const actor: NotificationActor = type.startsWith(VRCC_TYPE_PREFIX)
+        ? vrccActor(notification, String(t(notificationTypeLabelKey(type))))
+        : isGroupSender(notification)
+          ? groupActor(notification)
+          : text(notification.senderUserId)
+            ? userActor(notification)
+            : { kind: 'system', name: firstText(notification.title) };
     return {
         ...base,
         template: 'compact',

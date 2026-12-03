@@ -11,11 +11,19 @@ const NOTIFICATION_MARK_SEEN_MAX_RETRIES: usize = 3;
 const NOTIFICATION_MARK_SEEN_BASE_DELAY: Duration = Duration::from_millis(1_000);
 pub const NOTIFICATION_MARK_SEEN_MAX_ITEMS: usize = 1_000;
 
+#[derive(Clone, Copy, Debug, Deserialize, Serialize, PartialEq, Eq, specta::Type)]
+#[serde(rename_all = "camelCase")]
+pub enum NotificationMarkSeenLocation {
+    Remote,
+    Local,
+}
+
 #[derive(Clone, Debug, Deserialize, specta::Type)]
 #[serde(rename_all = "camelCase")]
 pub struct NotificationMarkSeenBatchItem {
     pub id: String,
     pub version: i64,
+    pub location: NotificationMarkSeenLocation,
     #[serde(rename = "type")]
     pub notification_type: String,
 }
@@ -141,9 +149,9 @@ async fn mark_notifications_seen_batch_with_delay(
     let mut failed = 0;
     let mut last_error = None;
     for (item, read) in items.into_iter().zip(reads) {
-        // VRCC rows belong to the local notification log, not the VRChat API.
-        // Still commit them above and return an ordinary seen result for the UI.
-        let (attempts, result) = if item.notification_type == "vrcc.notice" {
+        // The caller owns the local/remote decision; type only determines the read effect.
+        // Every row was already committed locally, including remote rows that may fail.
+        let (attempts, result) = if item.location == NotificationMarkSeenLocation::Local {
             (0, Ok(()))
         } else {
             mark_remote_with_backoff(actions, &item, base_delay).await
@@ -312,9 +320,24 @@ mod tests {
     }
 
     fn item(id: &str, version: i64, notification_type: &str) -> NotificationMarkSeenBatchItem {
+        item_at(
+            id,
+            version,
+            notification_type,
+            NotificationMarkSeenLocation::Remote,
+        )
+    }
+
+    fn item_at(
+        id: &str,
+        version: i64,
+        notification_type: &str,
+        location: NotificationMarkSeenLocation,
+    ) -> NotificationMarkSeenBatchItem {
         NotificationMarkSeenBatchItem {
             id: id.into(),
             version,
+            location,
             notification_type: notification_type.into(),
         }
     }
@@ -377,32 +400,123 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn vrcc_notices_are_committed_locally_without_calling_vrchat() {
-        let actions = FakeActions::new(vec![("vrcc_7", RemoteFailure::Terminal)]);
+    async fn local_vrcc_notes_generic_and_unknown_types_never_call_vrchat() {
+        let actions = FakeActions::new(vec![]);
+        let types = [
+            "vrcc.note.link",
+            "vrcc.note.mutual",
+            "vrcc.note.gift",
+            "vrcc.note.invite",
+            "vrcc.note.yq",
+            "vrcc.note.map",
+            "vrcc.note.about",
+            " vrcc.notice ", // Also the fallback for unknown note kinds.
+            "vrcc.note.future-kind",
+            "vrcc.future-type",
+        ];
+        let items = types
+            .iter()
+            .enumerate()
+            .map(|(index, notification_type)| {
+                item_at(
+                    &format!("vrcc_n_{index}"),
+                    2,
+                    notification_type,
+                    NotificationMarkSeenLocation::Local,
+                )
+            })
+            .collect();
+        let output = run(&actions, items).await;
+
+        assert_eq!(actions.local_reads.lock().unwrap().len(), types.len());
+        assert!(actions.calls.lock().unwrap().is_empty());
+        assert_eq!(output.succeeded, crate::wire_count(types.len()));
+        assert_eq!(output.failed, 0);
+        assert_eq!(output.last_error, None);
+        assert!(output.items.iter().all(|item| {
+            item.attempts == 0
+                && item.state == NotificationMarkSeenItemState::Succeeded
+                && item.effect == NotificationMarkSeenEffect::Seen
+                && item.message.is_empty()
+        }));
+    }
+
+    #[tokio::test]
+    async fn location_not_type_controls_remote_requests_including_local_v1_rows() {
+        let actions = FakeActions::new(vec![]);
         let output = run(
             &actions,
             vec![
-                item("vrcc_7", 2, " vrcc.notice "),
-                item("announcement", 2, "group.announcement"),
+                item_at(
+                    "local-system",
+                    2,
+                    "group.announcement",
+                    NotificationMarkSeenLocation::Local,
+                ),
+                item_at(
+                    "local-friend",
+                    1,
+                    "friendRequest",
+                    NotificationMarkSeenLocation::Local,
+                ),
+                item_at(
+                    "local-invite",
+                    1,
+                    "invite",
+                    NotificationMarkSeenLocation::Local,
+                ),
+                item_at(
+                    "local-request",
+                    1,
+                    "requestInvite",
+                    NotificationMarkSeenLocation::Local,
+                ),
+                item("remote-notice", 2, "vrcc.notice"),
+                item("remote-note", 2, "vrcc.note.invite"),
+                item("remote-unknown", 2, "vrcc.future-type"),
+                item("remote-system", 2, "group.announcement"),
             ],
         )
         .await;
 
-        assert_eq!(actions.local_reads.lock().unwrap().len(), 2);
-        assert_eq!(actions.local_reads.lock().unwrap()[0].id, "vrcc_7");
+        assert_eq!(actions.local_reads.lock().unwrap().len(), 8);
         assert_eq!(
-            actions.local_reads.lock().unwrap()[0].effect,
-            NotificationMarkSeenEffect::Seen
+            *actions.calls.lock().unwrap(),
+            vec![
+                "remote-notice",
+                "remote-note",
+                "remote-unknown",
+                "remote-system"
+            ]
         );
-        assert_eq!(*actions.calls.lock().unwrap(), vec!["announcement"]);
-        assert_eq!(output.succeeded, 2);
+        assert_eq!(output.succeeded, 8);
         assert_eq!(output.failed, 0);
-        assert_eq!(output.items[0].attempts, 0);
-        assert_eq!(
-            output.items[0].state,
-            NotificationMarkSeenItemState::Succeeded
-        );
+        assert!(output.items[..4].iter().all(|item| item.attempts == 0));
+        assert!(output.items[4..].iter().all(|item| item.attempts == 1));
         assert_eq!(output.items[0].effect, NotificationMarkSeenEffect::Seen);
+        assert_eq!(output.items[1].effect, NotificationMarkSeenEffect::Seen);
+        assert_eq!(output.items[2].effect, NotificationMarkSeenEffect::Expired);
+        assert_eq!(output.items[3].effect, NotificationMarkSeenEffect::Expired);
+        assert_eq!(output.items[5].effect, NotificationMarkSeenEffect::Seen);
+    }
+
+    #[test]
+    fn wire_items_require_explicit_location_and_type() {
+        let payload = serde_json::json!({
+            "id": "notice", "version": 2, "location": "local", "type": "vrcc.note.link"
+        });
+        let parsed: NotificationMarkSeenBatchItem =
+            serde_json::from_value(payload.clone()).unwrap();
+        assert_eq!(parsed.location, NotificationMarkSeenLocation::Local);
+        assert_eq!(parsed.notification_type, "vrcc.note.link");
+        for missing in ["location", "type"] {
+            let mut incomplete = payload.clone();
+            incomplete.as_object_mut().unwrap().remove(missing);
+            assert!(serde_json::from_value::<NotificationMarkSeenBatchItem>(incomplete).is_err());
+        }
+        let mut invalid = payload;
+        invalid["location"] = serde_json::json!("inferred");
+        assert!(serde_json::from_value::<NotificationMarkSeenBatchItem>(invalid).is_err());
     }
 
     #[tokio::test]

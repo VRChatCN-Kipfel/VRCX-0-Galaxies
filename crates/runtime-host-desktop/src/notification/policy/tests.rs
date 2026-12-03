@@ -60,6 +60,54 @@ fn policy_with_isolation(
     (dir, config, policy, isolation)
 }
 
+#[test]
+fn vrcc_activity_filters_reload_after_config_changes() {
+    use vrcx_0_application_activity::{ActivityScope, NotificationSurface};
+    let (_dir, config, policy) = policy("vrcc-activity-filters");
+    let scope = |settings: &super::NotificationSettings, surface| {
+        settings
+            .activity_filters
+            .rule_for(surface, ActivityKind::VrccNotice)
+            .scope
+    };
+    let defaults = policy.settings();
+    assert_eq!(
+        scope(&defaults, NotificationSurface::Desktop),
+        ActivityScope::On
+    );
+    assert_eq!(
+        scope(&defaults, NotificationSurface::ExternalOverlay),
+        ActivityScope::On
+    );
+    assert_eq!(
+        scope(&defaults, NotificationSurface::Tts),
+        ActivityScope::Off
+    );
+    for (key, surface) in [
+        (
+            "desktopNotificationActivityFilters",
+            NotificationSurface::Desktop,
+        ),
+        (
+            "vrNotificationActivityFilters",
+            NotificationSurface::ExternalOverlay,
+        ),
+        ("ttsNotificationActivityFilters", NotificationSurface::Tts),
+    ] {
+        for (scope_value, expected) in [("on", ActivityScope::On), ("off", ActivityScope::Off)] {
+            config
+                .set_json(
+                    key,
+                    &serde_json::json!({
+                        "version": 1, "types": { "vrcc.notice": { "scope": scope_value } }
+                    }),
+                )
+                .unwrap();
+            assert_eq!(scope(&policy.settings(), surface), expected);
+        }
+    }
+}
+
 fn desktop_delivery() -> ActivityDelivery {
     ActivityDelivery {
         entry: ActivityEntry {

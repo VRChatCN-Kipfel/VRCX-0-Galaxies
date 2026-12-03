@@ -11,6 +11,7 @@ use crate::realtime::{ensure_realtime_tables, normalize_user_table_prefix};
 use crate::Error;
 use vrcx_0_contracts::notifications::AppNotification;
 use vrcx_0_contracts::realtime::{NotificationExpiration, NotificationV2Update};
+use vrcx_0_contracts::vrcc_notification_source::VRCC_NOTIFICATION_SOURCE;
 use vrcx_0_core::json::JsonExt;
 use vrcx_0_core::text::first_non_empty;
 
@@ -48,6 +49,7 @@ fn notification_v1_params(notification: &Value, force_active: bool) -> Result<Db
     let seen = object_field_bool(notification, "seen") || expired;
     Ok(ParamsBuilder::new()
         .set("id", id)
+        .set("created_at_ms", super::notification_epoch_ms(&created_at))
         .set("created_at", created_at)
         .set("type", notification_type)
         .set(
@@ -98,13 +100,11 @@ fn write_notification_v1(
     replace: bool,
 ) -> Result<(), Error> {
     let table = format!("{user_prefix}_notifications");
+    let columns = [NOTIFICATION_V1_COLUMNS, &["created_at_ms"]].concat();
     let sql = if replace {
-        let insert = insert_or_replace_sql(&table, NOTIFICATION_V1_COLUMNS).replacen(
-            "INSERT OR REPLACE",
-            "INSERT",
-            1,
-        );
-        let updates = NOTIFICATION_V1_COLUMNS
+        let insert =
+            insert_or_replace_sql(&table, &columns).replacen("INSERT OR REPLACE", "INSERT", 1);
+        let updates = columns
             .iter()
             .filter(|column| **column != "id" && **column != "seen")
             .map(|column| format!("{column} = excluded.{column}"))
@@ -115,7 +115,7 @@ fn write_notification_v1(
             .join(", ");
         format!("{insert} ON CONFLICT(id) DO UPDATE SET {updates}")
     } else {
-        insert_or_ignore_sql(&table, NOTIFICATION_V1_COLUMNS)
+        insert_or_ignore_sql(&table, &columns)
     };
     target.execute_non_query(&sql, &params)?;
     Ok(())
@@ -163,6 +163,27 @@ pub fn notification_friend_requests_sync(
     })
 }
 
+/// VRCC 的 recent 比 poll 多 URL；只为这些行合并对象，普通通知仍整体替换。
+fn notification_details_update(table: &str) -> String {
+    format!(
+        "CASE WHEN substr(excluded.id, 1, {id_prefix_len}) = '{id_prefix}' \
+         AND substr(excluded.type, 1, {type_prefix_len}) = '{type_prefix}' \
+         AND json_valid({table}.details) AND json_valid(excluded.details) \
+         THEN CASE WHEN json_type({table}.details) = 'object' \
+                   AND json_type(excluded.details) = 'object' \
+                   THEN json_patch({table}.details, excluded.details) \
+                   ELSE excluded.details END \
+         ELSE excluded.details END",
+        id_prefix = VRCC_NOTIFICATION_SOURCE
+            .id_prefixes
+            .notice
+            .replace('\'', "''"),
+        id_prefix_len = VRCC_NOTIFICATION_SOURCE.id_prefixes.notice.chars().count(),
+        type_prefix = VRCC_NOTIFICATION_SOURCE.type_prefix.replace('\'', "''"),
+        type_prefix_len = VRCC_NOTIFICATION_SOURCE.type_prefix.chars().count(),
+    )
+}
+
 pub fn notification_add_v2(
     db: &DatabaseService,
     user_id: String,
@@ -176,15 +197,15 @@ pub fn notification_add_v2(
     }
 
     let table = format!("{user_prefix}_notifications_v2");
-    let insert = insert_or_replace_sql(&table, NOTIFICATION_V2_COLUMNS).replacen(
-        "INSERT OR REPLACE",
-        "INSERT",
-        1,
-    );
-    let updates = NOTIFICATION_V2_COLUMNS
+    let columns = [NOTIFICATION_V2_COLUMNS, &["created_at_ms"]].concat();
+    let insert = insert_or_replace_sql(&table, &columns).replacen("INSERT OR REPLACE", "INSERT", 1);
+    let updates = columns
         .iter()
         .filter(|column| **column != "id" && **column != "seen")
-        .map(|column| format!("{column} = excluded.{column}"))
+        .map(|column| match *column {
+            "details" => format!("details = {}", notification_details_update(&table)),
+            _ => format!("{column} = excluded.{column}"),
+        })
         .chain(std::iter::once(format!(
             "seen = MAX({table}.seen, excluded.seen)"
         )))
@@ -195,6 +216,13 @@ pub fn notification_add_v2(
         &sql,
         &ParamsBuilder::new()
             .set("id", id)
+            .set(
+                "created_at_ms",
+                super::notification_epoch_ms(&object_field_string(
+                    &notification,
+                    &["createdAt", "created_at"],
+                )),
+            )
             .set(
                 "created_at",
                 object_field_optional_string(&notification, &["createdAt", "created_at"]),
@@ -329,6 +357,19 @@ pub fn notification_mark_seen_up_to(
     }
     let user_prefix = normalize_user_table_prefix(&user_id)?;
     ensure_realtime_tables(db, &user_prefix)?;
+    mark_notification_seen_up_to(db, &user_prefix, &id_prefix, read).map(|_| ())
+}
+
+pub(crate) fn mark_notification_seen_up_to(
+    target: &impl DbWriteTarget,
+    user_prefix: &str,
+    id_prefix: &str,
+    read: i64,
+) -> Result<u64, Error> {
+    let id_prefix = normalize_text(id_prefix);
+    if id_prefix.is_empty() {
+        return Ok(0);
+    }
     let table = format!("{user_prefix}_notifications_v2");
     // `prefix_len` 在 SQL 里出现两次（取前缀、取后缀），所以从长度算偏移，
     // 不在语句里写死前缀的字符数。
@@ -336,17 +377,20 @@ pub fn notification_mark_seen_up_to(
         "UPDATE {table} SET seen = 1 \
          WHERE seen = 0 \
            AND substr(id, 1, @prefix_len) = @prefix \
+           AND length(substr(id, @prefix_len + 1)) > 0 \
+           AND substr(id, @prefix_len + 1) NOT GLOB '*[^0-9]*' \
            AND CAST(substr(id, @prefix_len + 1) AS INTEGER) <= @read"
     );
-    db.execute_non_query(
-        &sql,
-        &ParamsBuilder::new()
-            .set("prefix_len", id_prefix.chars().count() as i64)
-            .set("prefix", id_prefix)
-            .set("read", read)
-            .build(),
-    )?;
-    Ok(())
+    target
+        .execute_non_query(
+            &sql,
+            &ParamsBuilder::new()
+                .set("prefix_len", id_prefix.chars().count() as i64)
+                .set("prefix", id_prefix)
+                .set("read", read)
+                .build(),
+        )
+        .map(affected_count)
 }
 
 pub fn notification_update_expired(
@@ -490,10 +534,18 @@ pub(crate) fn insert_app_notification(
     let affected = tx.execute_non_query(
         &insert_or_ignore_sql(
             &format!("{user_prefix}_app_notification_log"),
-            crate::notifications::APP_NOTIFICATION_COLUMNS,
+            &[
+                crate::notifications::APP_NOTIFICATION_COLUMNS,
+                &["created_at_ms"],
+            ]
+            .concat(),
         ),
         &ParamsBuilder::new()
             .set("id", notification.id.clone())
+            .set(
+                "created_at_ms",
+                super::notification_epoch_ms(&notification.created_at),
+            )
             .set("created_at", notification.created_at.clone())
             .set("type", notification.r#type.clone())
             .set("subject_id", notification.subject_id.clone())
@@ -527,9 +579,10 @@ pub(crate) fn upsert_notification_v1(
         bool_field(notification.get("$isExpired")) || bool_field(notification.get("expired"));
     let seen = bool_field(notification.get("seen")) || expired;
     tx.execute_non_query(
-        &format!("INSERT OR IGNORE INTO {user_prefix}_notifications (id, created_at, type, sender_user_id, sender_username, receiver_user_id, message, world_id, world_name, image_url, invite_message, request_message, response_message, location, expired, seen) VALUES (@id, @created_at, @type, @sender_user_id, @sender_username, @receiver_user_id, @message, @world_id, @world_name, @image_url, @invite_message, @request_message, @response_message, @location, @expired, @seen)"),
+        &format!("INSERT OR IGNORE INTO {user_prefix}_notifications (id, created_at, created_at_ms, type, sender_user_id, sender_username, receiver_user_id, message, world_id, world_name, image_url, invite_message, request_message, response_message, location, expired, seen) VALUES (@id, @created_at, @created_at_ms, @type, @sender_user_id, @sender_username, @receiver_user_id, @message, @world_id, @world_name, @image_url, @invite_message, @request_message, @response_message, @location, @expired, @seen)"),
         &ParamsBuilder::new()
             .set("id", id)
+            .set("created_at_ms", super::notification_epoch_ms(&created_at))
             .set("created_at", created_at)
             .set("type", notification_type)
             .set("sender_user_id", notification.text_field("senderUserId"))
@@ -568,10 +621,12 @@ pub(crate) fn upsert_notification_v2(
             "Notification v2 upsert requires id, createdAt, and type.".into(),
         ));
     }
+    let details_update = notification_details_update(&format!("{user_prefix}_notifications_v2"));
     tx.execute_non_query(
-        &format!("INSERT INTO {user_prefix}_notifications_v2 (id, created_at, updated_at, expires_at, type, link, link_text, message, title, image_url, seen, sender_user_id, sender_username, data, responses, details) VALUES (@id, @created_at, @updated_at, @expires_at, @type, @link, @link_text, @message, @title, @image_url, @seen, @sender_user_id, @sender_username, @data, @responses, @details) ON CONFLICT(id) DO UPDATE SET created_at = excluded.created_at, updated_at = excluded.updated_at, expires_at = excluded.expires_at, type = excluded.type, link = excluded.link, link_text = excluded.link_text, message = excluded.message, title = excluded.title, image_url = excluded.image_url, seen = MAX({user_prefix}_notifications_v2.seen, excluded.seen), sender_user_id = excluded.sender_user_id, sender_username = excluded.sender_username, data = excluded.data, responses = excluded.responses, details = excluded.details"),
+        &format!("INSERT INTO {user_prefix}_notifications_v2 (id, created_at, created_at_ms, updated_at, expires_at, type, link, link_text, message, title, image_url, seen, sender_user_id, sender_username, data, responses, details) VALUES (@id, @created_at, @created_at_ms, @updated_at, @expires_at, @type, @link, @link_text, @message, @title, @image_url, @seen, @sender_user_id, @sender_username, @data, @responses, @details) ON CONFLICT(id) DO UPDATE SET created_at = excluded.created_at, created_at_ms = excluded.created_at_ms, updated_at = excluded.updated_at, expires_at = excluded.expires_at, type = excluded.type, link = excluded.link, link_text = excluded.link_text, message = excluded.message, title = excluded.title, image_url = excluded.image_url, seen = MAX({user_prefix}_notifications_v2.seen, excluded.seen), sender_user_id = excluded.sender_user_id, sender_username = excluded.sender_username, data = excluded.data, responses = excluded.responses, details = {details_update}"),
         &ParamsBuilder::new()
             .set("id", id)
+            .set("created_at_ms", super::notification_epoch_ms(&created_at))
             .set("created_at", created_at)
             .set("updated_at", notification.text_field("updatedAt"))
             .set("expires_at", notification.text_field("expiresAt"))
@@ -647,6 +702,13 @@ pub(crate) fn update_notification_v2(
             assignments.push(format!("{column} = @{column}"));
             params = params.set(column, value.clone());
         }
+    }
+    if let Some(value) = updates.get("createdAt") {
+        assignments.push("created_at_ms = @created_at_ms".to_string());
+        params = params.set(
+            "created_at_ms",
+            super::notification_epoch_ms(value.as_str().unwrap_or("")),
+        );
     }
     if let Some(value) = updates.get("seen") {
         assignments.push("seen = @seen".to_string());

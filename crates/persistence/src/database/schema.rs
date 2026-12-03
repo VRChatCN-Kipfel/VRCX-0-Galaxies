@@ -413,27 +413,25 @@ pub(crate) fn add_v17_global_indexes(db: &DatabaseService) -> Result<(), Error> 
 }
 
 pub(crate) fn add_notification_indexes(db: &DatabaseService) -> Result<(), Error> {
-    for table_name in select_table_names(db, "name GLOB '*_notifications'")? {
-        let table_name = safe_identifier(&table_name, "Table name")?;
-        db.execute_non_query(
-            &format!("CREATE INDEX IF NOT EXISTS {table_name}_created_id_idx ON {table_name} (created_at DESC, id DESC)"),
-            &Default::default(),
-        )?;
-    }
-    for table_name in select_table_names(db, "name GLOB '*_notifications_v2'")? {
-        let table_name = safe_identifier(&table_name, "Table name")?;
-        db.execute_non_query(
-            &format!("CREATE INDEX IF NOT EXISTS {table_name}_created_id_idx ON {table_name} (created_at DESC, id DESC)"),
-            &Default::default(),
-        )?;
-        db.execute_non_query(
-            &format!("CREATE INDEX IF NOT EXISTS {table_name}_seen_created_id_idx ON {table_name} (seen, created_at DESC, id DESC)"),
-            &Default::default(),
-        )?;
-        db.execute_non_query(
-            &format!("CREATE INDEX IF NOT EXISTS {table_name}_type_created_id_idx ON {table_name} (type, created_at DESC, id DESC)"),
-            &Default::default(),
-        )?;
+    for suffix in ["notifications", "notifications_v2", "app_notification_log"] {
+        for table in select_table_names(db, &format!("name GLOB '*_{suffix}'"))? {
+            let table = safe_identifier(&table, "Table name")?;
+            // Cheap schema work can run before the versioned row backfill.
+            add_column_if_missing(db, &table, "created_at_ms", "INTEGER")?;
+            for sql in crate::realtime::notification_time_index_statements(
+                &table,
+                suffix == "notifications_v2",
+            ) {
+                db.execute_non_query(&sql, &Default::default())?;
+            }
+            if suffix != "app_notification_log" {
+                // Preserve TEXT range lookup for invite history alongside ms paging.
+                db.execute_non_query(
+                    &format!("CREATE INDEX IF NOT EXISTS {table}_created_id_idx ON {table} (created_at DESC, id DESC)"),
+                    &Default::default(),
+                )?;
+            }
+        }
     }
     Ok(())
 }

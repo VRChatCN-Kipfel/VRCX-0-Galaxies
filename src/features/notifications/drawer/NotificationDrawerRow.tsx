@@ -12,6 +12,9 @@ import { useMinuteNowMs } from '@/lib/useMinuteNowMs';
 import { cn } from '@/lib/utils';
 import type { NotificationRow } from '@/repositories/notificationPersistenceRepository';
 import { getDismissResponse } from '@/shared/utils/notificationResponse';
+import { shouldMarkSeenRemotely } from '@/shared/utils/notificationSeen';
+import { isVrccNotification } from '@/shared/utils/vrccNotification';
+import { resolveVrccNotificationEvent } from '@/shared/utils/vrccNotificationEvent';
 import {
     selectMarkAllSeenRowState,
     useVrcNotificationStore
@@ -68,6 +71,7 @@ import {
     getNotificationRelativeTime,
     getNotificationTypeLabel
 } from './notificationDrawerRowUtils';
+import { VrccNotificationWorldThumbnail } from './VrccNotificationWorldThumbnail';
 
 const STATUS_JOINME_TINT =
     'color-mix(in srgb, var(--status-joinme) 14%, transparent)';
@@ -113,7 +117,15 @@ export const NotificationDrawerRow = memo(function NotificationDrawerRow({
     const { t } = useTranslation();
     const actionPending = useNotificationActionPending(notification);
     const rawMessage = String(getNotificationMessage(notification, t) || '');
-    const typeLabel = getNotificationTypeLabel(notification, t);
+    const vrccEvent = resolveVrccNotificationEvent(notification);
+    const typeLabel =
+        vrccEvent.kind === 'cross'
+            ? t('view.notification.filters.vrcc.cross')
+            : getNotificationTypeLabel(notification, t);
+    const isVrcc = isVrccNotification(notification);
+    // 无稳定事件类型时直接展示原文，不用「提醒」抢占主标题，也不猜事件。
+    const promoteVrccMessage =
+        isVrcc && !vrccEvent.kind && Boolean(rawMessage.trim());
     const nowMs = useMinuteNowMs();
     const relativeTime = getNotificationRelativeTime(notification, nowMs);
     const absoluteTime =
@@ -132,7 +144,11 @@ export const NotificationDrawerRow = memo(function NotificationDrawerRow({
     const isBroadcast = view.template === 'broadcast';
     const senderName = isBroadcast
         ? view.actor.name || t('view.notification.feed.unknown_sender')
-        : String(getSenderName(notification) || '');
+        : // 站外来源的名字就是服务名（「星遇同频」），而来源已经是这一栏了：
+          // 再写一遍等于每行都以同一个词开头。行首交给类型徽章（提醒 / 有人连了你）。
+          isVrccNotification(notification)
+          ? ''
+          : String(getSenderName(notification) || '');
     const headline = isBroadcast
         ? view.headline || String(notification.title || '').trim()
         : '';
@@ -229,7 +245,14 @@ export const NotificationDrawerRow = memo(function NotificationDrawerRow({
                                 aria-label={senderName || typeLabel}
                                 onClick={() => openSender(notification, t)}
                             >
-                                {showAvatar ? (
+                                {isVrcc &&
+                                /^vrcc:map:wrld_[^\s:]+$/.test(
+                                    notification.link ?? ''
+                                ) ? (
+                                    <VrccNotificationWorldThumbnail
+                                        notification={notification}
+                                    />
+                                ) : showAvatar ? (
                                     <NotificationPersonAvatar
                                         notification={notification}
                                         imageUrl={actorImageUrl}
@@ -269,7 +292,7 @@ export const NotificationDrawerRow = memo(function NotificationDrawerRow({
                                             {senderName}
                                         </button>
                                     ) : null}
-                                    {isBroadcast ? (
+                                    {promoteVrccMessage ? null : isBroadcast ? (
                                         <span className="text-muted-foreground shrink-0 text-xs">
                                             · {typeLabel}
                                         </span>
@@ -342,7 +365,13 @@ export const NotificationDrawerRow = memo(function NotificationDrawerRow({
                                                                 label={t(
                                                                     'side_panel.notification_center.mark_as_read'
                                                                 )}
-                                                                scope="vrchat"
+                                                                scope={
+                                                                    shouldMarkSeenRemotely(
+                                                                        notification
+                                                                    )
+                                                                        ? 'vrchat'
+                                                                        : 'local'
+                                                                }
                                                             />
                                                         </DropdownMenuItem>
                                                     ) : null}
@@ -437,7 +466,13 @@ export const NotificationDrawerRow = memo(function NotificationDrawerRow({
                                         {message ? (
                                             <p
                                                 className={cn(
-                                                    'text-muted-foreground mt-0.5 min-w-0 text-xs text-pretty break-words',
+                                                    'mt-0.5 min-w-0 text-pretty break-words',
+                                                    promoteVrccMessage
+                                                        ? 'text-foreground text-sm'
+                                                        : 'text-muted-foreground text-xs',
+                                                    promoteVrccMessage &&
+                                                        showUnreadDot &&
+                                                        'font-medium',
                                                     isTranslated
                                                         ? 'whitespace-pre-wrap'
                                                         : 'line-clamp-2'

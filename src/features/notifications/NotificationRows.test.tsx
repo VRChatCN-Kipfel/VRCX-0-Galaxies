@@ -11,7 +11,9 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 import type { NotificationRow as NotificationRecord } from '@/repositories/notificationPersistenceRepository';
 import { openGroupDialog, openUserDialog } from '@/services/dialogService';
+import { openExternalLink } from '@/services/entityMediaService';
 import { translateTextDetailed } from '@/services/translationService';
+import { openVrccNotificationCenter } from '@/services/vrccNotificationService';
 import { usePreferencesStore } from '@/state/preferencesStore';
 import { HoverCard } from '@/ui/shadcn/hover-card';
 
@@ -35,6 +37,15 @@ vi.mock('./useNotificationEmojiImage', () => ({
 vi.mock('@/services/dialogService', () => ({
     openUserDialog: vi.fn(),
     openGroupDialog: vi.fn()
+}));
+
+vi.mock('@/services/entityMediaService', async (importOriginal) => ({
+    ...(await importOriginal<typeof import('@/services/entityMediaService')>()),
+    openExternalLink: vi.fn()
+}));
+
+vi.mock('@/services/vrccNotificationService', () => ({
+    openVrccNotificationCenter: vi.fn()
 }));
 
 vi.mock('@/services/translationService', () => ({
@@ -76,7 +87,6 @@ function actionHandlers() {
         onAcceptFriendRequest: vi.fn(),
         onAcceptRequestInvite: vi.fn(),
         onHideNotification: vi.fn(),
-        onIgnoreNotificationLocally: vi.fn(),
         onMarkSeen: vi.fn(),
         onSendInviteResponseWithMessage: vi.fn(),
         onSendNotificationResponse: vi.fn()
@@ -497,7 +507,7 @@ describe('group invite notification rows', () => {
 });
 
 describe('VRCC notification rows', () => {
-    it('keeps its in-app link and marks the read action as local', async () => {
+    it('keeps the source target link and marks the read action as local', async () => {
         renderTextNotification('page', {
             id: 'vrcc_7',
             type: 'vrcc.notice',
@@ -509,11 +519,16 @@ describe('VRCC notification rows', () => {
             seen: false
         });
 
-        expect(
-            screen.getByRole('button', {
-                name: 'view.notification.actions.open_vrcc'
-            })
-        ).toBeTruthy();
+        const sourceLink = screen.getByRole('button', {
+            name: 'vrcc.crossings.open_page'
+        });
+        expect(sourceLink.getAttribute('data-variant')).toBe('link');
+        fireEvent.click(sourceLink);
+        expect(openExternalLink).toHaveBeenCalledExactlyOnceWith(
+            'https://vrcc.cc/match',
+            { directAccess: true }
+        );
+        expect(openVrccNotificationCenter).not.toHaveBeenCalled();
         fireEvent.click(
             screen.getByRole('button', {
                 name: 'side_panel.notification_center.more_actions'
@@ -528,7 +543,110 @@ describe('VRCC notification rows', () => {
             screen.queryByText('view.notification.action_scope.vrchat')
         ).toBeNull();
     });
+
+    describe.each(['page', 'drawer'] as const)(
+        'source targets in the %s',
+        (surface) => {
+            it.each([
+                {
+                    type: 'vrcc.notice',
+                    message: '刚刚有一颗星和你星轨相交。',
+                    label: 'vrcc.tab.crossings',
+                    target: 'crossings'
+                },
+                {
+                    type: 'vrcc.note.map',
+                    message: 'Map reminder',
+                    label: 'vrcc.tab.maps',
+                    target: 'maps'
+                }
+            ])(
+                'opens the precise $target target and keeps read local',
+                async ({ type, message, label, target }) => {
+                    renderTextNotification(surface, {
+                        id: `vrcc_${surface}_${target}`,
+                        version: 2,
+                        type,
+                        message,
+                        link: 'vrcc:notifications',
+                        seen: false
+                    });
+                    const action = screen.getByRole('button', {
+                        name:
+                            surface === 'page'
+                                ? new RegExp(
+                                      `^${label.replaceAll('.', '\\.')} ·`
+                                  )
+                                : label
+                    });
+                    fireEvent.click(action);
+                    expect(
+                        openVrccNotificationCenter
+                    ).toHaveBeenCalledExactlyOnceWith(target);
+                    expect(openExternalLink).not.toHaveBeenCalled();
+                    if (surface === 'page') {
+                        const sourceLink = screen.getByRole('button', {
+                            name: label
+                        });
+                        expect(sourceLink.getAttribute('data-variant')).toBe(
+                            'link'
+                        );
+                        fireEvent.click(sourceLink);
+                        expect(
+                            openVrccNotificationCenter
+                        ).toHaveBeenCalledTimes(2);
+                        expect(
+                            openVrccNotificationCenter
+                        ).toHaveBeenLastCalledWith(target);
+                    }
+                    fireEvent.click(
+                        screen.getByRole('button', {
+                            name: 'side_panel.notification_center.more_actions'
+                        })
+                    );
+                    expect(
+                        await screen.findByRole('menuitem', {
+                            name: /(?:view.notification.action.mark_seen|side_panel.notification_center.mark_as_read).*view.notification.action_scope.local/
+                        })
+                    ).toBeTruthy();
+                    expect(
+                        screen.queryByText(
+                            'view.notification.action_scope.vrchat'
+                        )
+                    ).toBeNull();
+                }
+            );
+        }
+    );
 });
+
+describe.each(['page', 'drawer'] as const)(
+    'system notification read scope in the %s',
+    (surface) => {
+        it('labels ordinary system reads as local rather than VRChat', async () => {
+            renderTextNotification(surface, {
+                id: `system_${surface}`,
+                version: 2,
+                type: 'system',
+                message: 'Local system reminder',
+                seen: false
+            });
+            fireEvent.click(
+                screen.getByRole('button', {
+                    name: 'side_panel.notification_center.more_actions'
+                })
+            );
+            expect(
+                await screen.findByRole('menuitem', {
+                    name: /(?:view.notification.action.mark_seen|side_panel.notification_center.mark_as_read).*view.notification.action_scope.local/
+                })
+            ).toBeTruthy();
+            expect(
+                screen.queryByText('view.notification.action_scope.vrchat')
+            ).toBeNull();
+        });
+    }
+);
 
 describe('friend request notification rows', () => {
     it('renders mark seen as the third action in the notification page row', () => {
