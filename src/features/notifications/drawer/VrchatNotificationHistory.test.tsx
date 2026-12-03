@@ -14,11 +14,16 @@ import {
     queryVrchatNotifications,
     type NotificationRow
 } from '@/repositories/notificationPersistenceRepository';
-import { useRuntimeStore } from '@/state/runtimeStore';
 import {
     captureNotificationScope,
-    useVrcNotificationStore
-} from '@/state/vrcNotificationStore';
+    expireVrcNotifications,
+    loadVrcNotificationsForCurrentUser,
+    markVrcNotificationsSeen,
+    removeVrcNotification,
+    resetVrcNotificationState
+} from '@/services/vrcNotificationService';
+import { useRuntimeStore } from '@/state/runtimeStore';
+import { useVrcNotificationStore } from '@/state/vrcNotificationStore';
 
 import { NotificationDrawerList } from './NotificationDrawerList';
 import { useVrchatNotificationHistory } from './useVrchatNotificationHistory';
@@ -82,7 +87,7 @@ function database(rows: NotificationRow[]) {
 }
 async function loadStore() {
     useRuntimeStore.getState().setAuthBootstrap({ currentUserId: 'usr_test' });
-    await useVrcNotificationStore.getState().loadForCurrentUser();
+    await loadVrcNotificationsForCurrentUser();
 }
 const handlers = {
     onAcceptFriendRequest: vi.fn(),
@@ -110,7 +115,7 @@ afterEach(() => {
     cleanup();
     vi.unstubAllGlobals();
     vi.resetAllMocks();
-    useVrcNotificationStore.getState().resetVrcNotificationState();
+    resetVrcNotificationState();
 });
 
 it('shows seen history older than 24h from actual store-derived empty buckets without changing counts', async () => {
@@ -166,7 +171,7 @@ it('keeps unknown VRChat system history and old pending actions reachable, synci
     ).toBeTruthy();
     expect(useVrcNotificationStore.getState().pendingInviteCount).toBe(1);
     act(() => {
-        useVrcNotificationStore.getState().expireNotifications('pending');
+        expireVrcNotifications('pending');
     });
     expect(screen.queryByText('old pending invite')).toBeNull();
     expect(useVrcNotificationStore.getState().unseenCount).toBe(0);
@@ -251,9 +256,7 @@ it('preserves actual store unseen/source counts and synchronizes in-window seen 
     expect(result.current.rows[0].seen).toBe(false);
     expect(useVrcNotificationStore.getState().unseenCount).toBe(2);
     expect(useVrcNotificationStore.getState().vrccUnseenCount).toBe(1);
-    act(() =>
-        useVrcNotificationStore.getState().markNotificationsSeen('n_0001')
-    );
+    act(() => markVrcNotificationsSeen('n_0001'));
     expect(result.current.rows[0].seen).toBe(true);
     expect(useVrcNotificationStore.getState().unseenCount).toBe(1);
     expect(useVrcNotificationStore.getState().vrccUnseenCount).toBe(1);
@@ -271,17 +274,13 @@ it('applies only scoped successful deltas, retains deleted raw cursor and prunes
     await waitFor(() => expect(result.current.status).toBe('ready'));
     const last = result.current.rows.at(-1)!;
     act(() => {
-        useVrcNotificationStore.getState().removeNotification(String(last.id), {
+        removeVrcNotification(String(last.id), {
             ...scope,
             currentUserEndpoint: 'wrong'
         });
     });
     expect(result.current.rows).toHaveLength(50);
-    act(() =>
-        useVrcNotificationStore
-            .getState()
-            .removeNotification(String(last.id), scope)
-    );
+    act(() => removeVrcNotification(String(last.id), scope));
     expect(result.current.rows).toHaveLength(49);
     expect(result.current.rawOldestId).toBe(last.id);
     await act(async () => {
@@ -292,13 +291,11 @@ it('applies only scoped successful deltas, retains deleted raw cursor and prunes
         before: { id: last.id, createdAt: at },
         limit: 50
     });
-    act(() => useVrcNotificationStore.getState().expireNotifications('n_0251'));
+    act(() => expireVrcNotifications('n_0251'));
     expect(
         result.current.rows.find((row) => row.id === 'n_0251')?.expired
     ).toBe(true);
-    act(() =>
-        useVrcNotificationStore.getState().markNotificationsSeen('n_0250')
-    );
+    act(() => markVrcNotificationsSeen('n_0250'));
     expect(result.current.rows.find((row) => row.id === 'n_0250')?.seen).toBe(
         true
     );

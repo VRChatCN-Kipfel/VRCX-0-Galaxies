@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: MPL-2.0
 
 import { openVrccNotificationCenter } from '@/services/vrccNotificationService';
+import { setVrcNotificationCenterOpen } from '@/services/vrcNotificationService';
 import { openVrccTab, type VrccTabTarget } from '@/shared/utils/vrccNavigation';
 import { useDialogStore } from '@/state/dialogStore';
 import { useVrccUnreadStore } from '@/state/vrccUnreadStore';
@@ -66,7 +67,7 @@ let openedWorld: string | null = null;
 function backToPage(): void {
     openedWorld = null;
     useDialogStore.getState().closeDialog();
-    useVrcNotificationStore.getState().setCenterOpen(false);
+    setVrcNotificationCenterOpen(false);
 }
 
 /**

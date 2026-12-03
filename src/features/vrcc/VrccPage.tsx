@@ -12,7 +12,7 @@ import {
     Unplug,
     X
 } from 'lucide-react';
-import { useEffect, useRef, useState } from 'react';
+import { useEffect, useLayoutEffect, useRef, useState } from 'react';
 import { useTranslation } from 'react-i18next';
 import { useSearchParams } from 'react-router';
 
@@ -158,7 +158,9 @@ export function VrccPage() {
     // 依赖数组会让这个 effect 在星轨相交数据回来时白跑一遍（那时页面已经
     // 落好页签、参数也已经清掉，行为其实不变）。
     const crossingsHiddenRef = useRef(crossingsHidden);
-    crossingsHiddenRef.current = crossingsHidden;
+    useLayoutEffect(() => {
+        crossingsHiddenRef.current = crossingsHidden;
+    }, [crossingsHidden]);
     useEffect(() => {
         if (requestedTab === 'notifications') {
             openVrccNotificationCenter();

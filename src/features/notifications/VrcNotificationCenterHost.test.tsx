@@ -51,6 +51,10 @@ vi.mock('@/services/toastService', () => ({ toast: { add: vi.fn() } }));
 vi.mock('@/services/notificationMarkAllSeenService', () => ({
     markAllNotificationsSeenWithFeedback: mocks.markAll
 }));
+vi.mock('@/services/vrcNotificationService', () => ({
+    refreshVrcNotificationsForCurrentUser: mocks.refresh,
+    setVrcNotificationCenterOpen: vi.fn()
+}));
 vi.mock('@/services/vrccNotificationService', () => ({
     markVrccRecentRead: mocks.recent,
     syncVrccNotesIfDue: mocks.sync

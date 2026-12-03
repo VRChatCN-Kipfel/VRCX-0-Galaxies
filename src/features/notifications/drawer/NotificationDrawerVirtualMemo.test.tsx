@@ -3,6 +3,7 @@ import { act, cleanup, render } from '@testing-library/react';
 import { afterEach, expect, it, vi } from 'vitest';
 
 import type { NotificationRow } from '@/repositories/notificationPersistenceRepository';
+import { resetVrcNotificationState } from '@/services/vrcNotificationService';
 import { useVrcNotificationStore } from '@/state/vrcNotificationStore';
 
 import { NotificationDrawerList } from './NotificationDrawerList';
@@ -49,7 +50,7 @@ vi.mock('./VirtualVrchatNotificationList', async (original) => {
 });
 afterEach(() => {
     cleanup();
-    useVrcNotificationStore.getState().resetVrcNotificationState();
+    resetVrcNotificationState();
     vi.unstubAllGlobals();
     vi.clearAllMocks();
 });

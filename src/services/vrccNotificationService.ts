@@ -3,12 +3,14 @@
 import { commands } from '@/platform/tauri/bindings';
 import { tauriClient } from '@/platform/tauri/client';
 import { reconcileVrccNotificationHistory } from '@/services/notificationHistoryReconcileService';
-import { openVrccTab, type VrccTabTarget } from '@/shared/utils/vrccNavigation';
-import { useRuntimeStore } from '@/state/runtimeStore';
 import {
     captureNotificationScope,
-    useVrcNotificationStore
-} from '@/state/vrcNotificationStore';
+    isCurrentNotificationScope,
+    loadVrcNotificationsForCurrentUser,
+    openVrcNotificationCenter,
+    setVrcNotificationCenterOpen
+} from '@/services/vrcNotificationService';
+import { openVrccTab, type VrccTabTarget } from '@/shared/utils/vrccNavigation';
 
 /**
  * 后端把提醒写进通知中心后发出的信号。
@@ -25,12 +27,11 @@ const VRCC_NOTICES_CHANGED_EVENT = 'vrccNoticesChanged';
 export function openVrccNotificationCenter(
     tab: VrccTabTarget = 'notifications'
 ): void {
-    const store = useVrcNotificationStore.getState();
     if (tab === 'notifications') {
-        store.openCenter('vrcc');
+        openVrcNotificationCenter('vrcc');
         return;
     }
-    store.setCenterOpen(false);
+    setVrcNotificationCenterOpen(false);
     openVrccTab(tab);
 }
 
@@ -45,15 +46,9 @@ export function openVrccNotificationCenter(
  */
 export async function bindVrccNotificationCenterEvents(): Promise<() => void> {
     return tauriClient.events.subscribe(VRCC_NOTICES_CHANGED_EVENT, () => {
-        useVrcNotificationStore
-            .getState()
-            .loadForCurrentUser()
-            .catch((error: unknown) => {
-                console.warn(
-                    '[vrcc] notification centre reload failed:',
-                    error
-                );
-            });
+        loadVrcNotificationsForCurrentUser().catch((error: unknown) => {
+            console.warn('[vrcc] notification centre reload failed:', error);
+        });
     });
 }
 
@@ -70,9 +65,6 @@ const NOTES_SYNC_INTERVAL_MS = 5 * 60 * 1000;
 const syncTimes = new Map<string, number>();
 const pendingSync = new Map<string, Promise<void>>();
 const remoteReadTasks = new Map<string, Promise<void>>();
-function currentOwner(): string {
-    return useRuntimeStore.getState().auth.currentUserId ?? '';
-}
 
 /**
  * 打开抽屉时把星遇的通知中心拉一次、写进本地表。
@@ -85,7 +77,8 @@ function currentOwner(): string {
  * 没连上星遇时后端直接返回 0（它自己判连接状态），这里不必再问一遍。
  */
 export async function syncVrccNotesIfDue(force = false): Promise<void> {
-    const owner = currentOwner();
+    const scope = captureNotificationScope();
+    const owner = scope ? JSON.stringify(scope) : '';
     if (!owner) return;
     const pending = pendingSync.get(owner);
     if (pending) return pending;
@@ -96,10 +89,10 @@ export async function syncVrccNotesIfDue(force = false): Promise<void> {
     while (syncTimes.size > 8) syncTimes.delete(syncTimes.keys().next().value!);
     const task = (async () => {
         await commands.appVrccNotesSync();
-        if (currentOwner() !== owner) return;
+        if (!scope || !isCurrentNotificationScope(scope)) return;
         await commands.appVrccUnread(true);
-        if (currentOwner() === owner)
-            await useVrcNotificationStore.getState().loadForCurrentUser();
+        if (scope && isCurrentNotificationScope(scope))
+            await loadVrcNotificationsForCurrentUser();
     })();
     pendingSync.set(owner, task);
     try {
@@ -111,18 +104,18 @@ export async function syncVrccNotesIfDue(force = false): Promise<void> {
 
 /** 明确同步recent的服务端已读游标；不是逐条notes已读接口。 */
 export async function markVrccRecentRead(): Promise<void> {
-    const owner = currentOwner();
+    const scope = captureNotificationScope();
+    const owner = scope ? JSON.stringify(scope) : '';
     if (!owner) return;
     const pending = remoteReadTasks.get(owner);
     if (pending) return pending;
-    const scope = captureNotificationScope();
     const task = (async () => {
         await commands.appVrccRecentNotifications(true);
         if (scope) reconcileVrccNotificationHistory(scope);
-        if (currentOwner() !== owner) return;
+        if (!scope || !isCurrentNotificationScope(scope)) return;
         await commands.appVrccUnread(true);
-        if (currentOwner() === owner)
-            await useVrcNotificationStore.getState().loadForCurrentUser();
+        if (scope && isCurrentNotificationScope(scope))
+            await loadVrcNotificationsForCurrentUser();
     })();
     remoteReadTasks.set(owner, task);
     try {

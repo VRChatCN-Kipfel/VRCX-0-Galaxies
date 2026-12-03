@@ -1,4 +1,12 @@
-import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import {
+    useCallback,
+    useEffect,
+    useLayoutEffect,
+    useMemo,
+    useRef,
+    useState,
+    useSyncExternalStore
+} from 'react';
 
 import {
     queryVrccNotifications,
@@ -6,8 +14,12 @@ import {
     type NotificationRow
 } from '@/repositories/notificationPersistenceRepository';
 import { subscribeNotificationHistoryReconcile } from '@/services/notificationHistoryReconcileService';
+import {
+    getNotificationScopeGeneration,
+    subscribeNotificationScope
+} from '@/services/vrcNotificationService';
+import { captureNotificationScope } from '@/services/vrcNotificationService';
 import { useRuntimeStore } from '@/state/runtimeStore';
-import { captureNotificationScope } from '@/state/vrcNotificationStore';
 
 import { useNotificationHistoryOverlay } from './useNotificationHistoryOverlay';
 
@@ -16,6 +28,8 @@ export const VRCC_HISTORY_MAX_PAGES = 5;
 type PageQuery = Parameters<typeof queryVrccNotifications>[0];
 type Page = { rows: NotificationRow[]; done: boolean; request: PageQuery };
 type History = {
+    scopeKey: string;
+    epoch: number;
     owner: string;
     query: string;
     pages: Page[];
@@ -50,24 +64,40 @@ export function useVrccNotificationHistory(
     query = '',
     queryRows: typeof queryVrccNotifications = queryVrccNotifications
 ) {
+    const scopeGeneration = useSyncExternalStore(
+        subscribeNotificationScope,
+        getNotificationScopeGeneration
+    );
     const [history, setHistory] = useState<History | null>(null);
     const endpoint = useRuntimeStore((value) => value.auth.currentUserEndpoint);
     const state = useRef<History | null>(null);
-    const active = useRef({ userId, enabled, query, endpoint, epoch: 0 });
-    if (
-        active.current.userId !== userId ||
-        active.current.enabled !== enabled ||
-        active.current.query !== query ||
-        active.current.endpoint !== endpoint
-    )
+    const scopeKey = JSON.stringify([
+        userId,
+        enabled,
+        query,
+        endpoint,
+        scopeGeneration
+    ]);
+    const [identity, setIdentity] = useState({ scopeKey, epoch: 0 });
+    if (identity.scopeKey !== scopeKey)
+        setIdentity({ scopeKey, epoch: identity.epoch + 1 });
+    const epoch = identity.epoch;
+    const active = useRef({
+        userId,
+        enabled,
+        query,
+        endpoint,
+        epoch
+    });
+    useLayoutEffect(() => {
         active.current = {
             userId,
             enabled,
             query,
             endpoint,
-            epoch: active.current.epoch + 1
+            epoch
         };
-    const epoch = active.current.epoch;
+    }, [userId, enabled, query, endpoint, scopeGeneration, epoch]);
     const generation = useRef(0);
     const pending = useRef(false);
     const latest = useRef<NotificationCursor | undefined>(undefined);
@@ -78,7 +108,9 @@ export function useVrccNotificationHistory(
         setHistory(value);
     }, []);
     const revisionRef = useRef(revision);
-    revisionRef.current = revision;
+    useLayoutEffect(() => {
+        revisionRef.current = revision;
+    }, [revision]);
     const checkLatest = useCallback(() => {
         if (
             !enabled ||
@@ -149,6 +181,8 @@ export function useVrccNotificationHistory(
             publish(
                 operation === 'latest'
                     ? {
+                          scopeKey,
+                          epoch,
                           owner: userId,
                           query,
                           pages: [],
@@ -239,6 +273,8 @@ export function useVrccNotificationHistory(
                         : value!.pages;
                 }
                 publish({
+                    scopeKey,
+                    epoch,
                     owner: userId,
                     query,
                     pages,
@@ -260,7 +296,16 @@ export function useVrccNotificationHistory(
                 if (valid()) pending.current = false;
             }
         },
-        [enabled, userId, query, epoch, publish, checkLatest, queryRows]
+        [
+            enabled,
+            userId,
+            query,
+            scopeKey,
+            epoch,
+            publish,
+            checkLatest,
+            queryRows
+        ]
     );
     const reconciliation = useRef(0);
     useEffect(
@@ -356,7 +401,9 @@ export function useVrccNotificationHistory(
         enabled &&
         history &&
         history.owner === userId &&
-        history.query === query
+        history.query === query &&
+        history.scopeKey === scopeKey &&
+        history.epoch === epoch
             ? history
             : null;
     const visiblePages = visible?.pages;
@@ -378,7 +425,7 @@ export function useVrccNotificationHistory(
         enabled,
         visibleRows,
         revision,
-        query
+        JSON.stringify([query, scopeGeneration])
     );
     return {
         ...overlay,

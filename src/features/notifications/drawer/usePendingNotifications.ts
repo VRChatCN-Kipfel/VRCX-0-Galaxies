@@ -1,6 +1,7 @@
 import {
     useCallback,
     useEffect,
+    useLayoutEffect,
     useMemo,
     useRef,
     useState,
@@ -13,14 +14,18 @@ import {
     type NotificationCursor,
     type NotificationRow
 } from '@/repositories/notificationPersistenceRepository';
+import {
+    getNotificationScopeGeneration,
+    subscribeNotificationScope
+} from '@/services/vrcNotificationService';
+import {
+    captureNotificationScope,
+    subscribeNotificationRowMutations
+} from '@/services/vrcNotificationService';
 import { isInviteNotificationType } from '@/shared/utils/notificationLifecycle';
 import { isNotificationExpired } from '@/shared/utils/notificationSeen';
 import { useRuntimeStore } from '@/state/runtimeStore';
-import {
-    captureNotificationScope,
-    subscribeNotificationRowMutations,
-    useVrcNotificationStore
-} from '@/state/vrcNotificationStore';
+import { useVrcNotificationStore } from '@/state/vrcNotificationStore';
 
 import { useNotificationHistoryOverlay } from './useNotificationHistoryOverlay';
 
@@ -77,7 +82,7 @@ const clearChangedScope = () => {
 // Observe identity changes even while the drawer is unmounted (including ABA).
 const unsubscribeRuntimeScope = useRuntimeStore.subscribe(clearChangedScope);
 const unsubscribeNotificationScope =
-    useVrcNotificationStore.subscribe(clearChangedScope);
+    subscribeNotificationScope(clearChangedScope);
 import.meta.hot?.dispose(() => {
     unsubscribeRuntimeScope();
     unsubscribeNotificationScope();
@@ -101,8 +106,9 @@ export function usePendingNotifications(
 ) {
     const endpoint = useRuntimeStore((state) => state.auth.currentUserEndpoint);
     const authUserId = useRuntimeStore((state) => state.auth.currentUserId);
-    const scopeGeneration = useVrcNotificationStore(
-        () => captureNotificationScope()?.generation ?? -1
+    const scopeGeneration = useSyncExternalStore(
+        subscribeNotificationScope,
+        getNotificationScopeGeneration
     );
     const runtimeScopeEpoch = useSyncExternalStore(
         subscribeScopeEpoch,
@@ -116,10 +122,15 @@ export function usePendingNotifications(
         runtimeScopeEpoch
     ]);
     const scopeKey = JSON.stringify([metadataKey, enabled]);
-    const active = useRef({ scopeKey, epoch: 0 });
-    if (active.current.scopeKey !== scopeKey)
-        active.current = { scopeKey, epoch: active.current.epoch + 1 };
-    const epoch = active.current.epoch;
+    const [identity, setIdentity] = useState({ scopeKey, epoch: 0 });
+    if (identity.scopeKey !== scopeKey) {
+        setIdentity({ scopeKey, epoch: identity.epoch + 1 });
+    }
+    const epoch = identity.epoch;
+    const active = useRef(identity);
+    useLayoutEffect(() => {
+        active.current = identity;
+    }, [identity]);
     const [value, setValue] = useState<PendingWindow | null>(null);
     const state = useRef<PendingWindow | null>(null);
     const generation = useRef(0);

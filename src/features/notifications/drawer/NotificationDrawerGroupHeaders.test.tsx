@@ -4,6 +4,7 @@ import { afterEach, expect, it, vi } from 'vitest';
 
 import zhCN from '@/localization/zh-CN.json';
 import type { NotificationRow } from '@/repositories/notificationPersistenceRepository';
+import { resetVrcNotificationState } from '@/services/vrcNotificationService';
 import { useVrcNotificationStore } from '@/state/vrcNotificationStore';
 
 import { NotificationDrawerList } from './NotificationDrawerList';
@@ -106,7 +107,7 @@ afterEach(() => {
     state.pendingRows = [];
     state.pendingTotal = 0;
     state.historyRows = [];
-    useVrcNotificationStore.getState().resetVrcNotificationState();
+    resetVrcNotificationState();
     vi.clearAllMocks();
 });
 

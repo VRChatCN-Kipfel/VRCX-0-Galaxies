@@ -39,7 +39,12 @@ vi.mock('./GroupGalleryPanel', () => ({
 }));
 
 vi.mock('./GroupInstanceRows', () => ({
-    GroupInstanceRows: () => null
+    isGroupInstanceFull: () => false,
+    GroupInstanceRows: ({ instances }: { instances: unknown[] }) => (
+        <div>
+            {instances.length ? 'instances panel' : 'empty instances panel'}
+        </div>
+    )
 }));
 
 vi.mock('../PreviousInstancesTableDialog', () => ({
@@ -80,7 +85,6 @@ const group: GroupProfileRecord = {
 const noop = () => {};
 const tabCommands: GroupDialogTabCommands = {
     onChangeTab: noop,
-    onCopyGroupUrl: noop,
     onCreateEvent: noop,
     onDeleteEvent: noop,
     onDeletePost: noop,
@@ -90,12 +94,11 @@ const tabCommands: GroupDialogTabCommands = {
     onPhotosChanged: noop,
     onExportMembers: noop,
     onLoadMoreMembers: noop,
-    onOpenLink: noop,
-    onOpenOwner: noop,
     onPreviousInstancesChange: noop,
     onPreviewImage: noop,
     onPreviewRowImage: noop,
     onRefreshEvents: noop,
+    onRefreshInstances: noop,
     onRefreshMembers: noop,
     onSearchMembersChange: noop,
     onSearchPostsChange: noop,
@@ -116,8 +119,6 @@ function tabModel(activeTab: string, postsSearch = ''): GroupDialogTabModel {
         groupEventsError: '',
         groupEventsStatus: 'idle',
         groupTitle: 'Test Group',
-        groupUrl: '',
-        joinState: '',
         members: {
             rows: [],
             staffRows: [],
@@ -131,8 +132,6 @@ function tabModel(activeTab: string, postsSearch = ''): GroupDialogTabModel {
             isSearching: false,
             searchStatus: ''
         },
-        memberStatus: '',
-        ownerLabel: '',
         photos: [],
         posts: [],
         previousInstances: [],
@@ -173,6 +172,37 @@ describe('GroupDialogTabPanels', () => {
 
         view.rerender(renderPanels(tabModel('members', 'query')));
         expect(renders.members).toBeGreaterThan(membersRendersWhileHidden);
+    });
+
+    it('keeps the selected instances panel when the last instance disappears on rerender', () => {
+        const model = {
+            ...tabModel('instances'),
+            activeInstances: [
+                {
+                    id: 'instance_one',
+                    friendCount: 0,
+                    instanceId: 'one',
+                    location: 'wrld_one:one',
+                    ref: {},
+                    tag: 'wrld_one:one',
+                    users: [],
+                    worldId: 'wrld_one'
+                }
+            ],
+            tabs: [
+                { value: 'overview', label: 'Overview' },
+                { value: 'instances', label: 'Instances' }
+            ]
+        };
+        const view = render(renderPanels(model));
+        expect(screen.getByText('instances panel')).toBeTruthy();
+        view.rerender(renderPanels({ ...model, activeInstances: [] }));
+        expect(
+            screen
+                .getByRole('tab', { name: 'Instances' })
+                .getAttribute('aria-selected')
+        ).toBe('true');
+        expect(screen.getByText('empty instances panel')).toBeTruthy();
     });
 
     it('drops kept tabs when the dialog switches to another group', () => {

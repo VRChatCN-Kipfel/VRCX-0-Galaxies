@@ -10,7 +10,7 @@ import {
     render,
     screen
 } from '@testing-library/react';
-import type { PropsWithChildren } from 'react';
+import { useLayoutEffect, type PropsWithChildren } from 'react';
 import { MemoryRouter, useNavigate, useSearchParams } from 'react-router';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 
@@ -155,8 +155,11 @@ const view = {
 
 function RouteSpy() {
     const [params] = useSearchParams();
-    view.search = params.toString();
-    view.navigate = useNavigate();
+    const navigate = useNavigate();
+    useLayoutEffect(() => {
+        view.search = params.toString();
+        view.navigate = navigate;
+    }, [params, navigate]);
     return null;
 }
 

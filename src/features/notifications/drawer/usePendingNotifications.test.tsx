@@ -14,11 +14,14 @@ import {
     queryPendingNotifications,
     type NotificationRow
 } from '@/repositories/notificationPersistenceRepository';
-import { useRuntimeStore } from '@/state/runtimeStore';
 import {
     captureNotificationScope,
-    useVrcNotificationStore
-} from '@/state/vrcNotificationStore';
+    markVrcNotificationsSeen,
+    removeVrcNotification,
+    resetVrcNotificationState
+} from '@/services/vrcNotificationService';
+import { useRuntimeStore } from '@/state/runtimeStore';
+import { useVrcNotificationStore } from '@/state/vrcNotificationStore';
 
 import { NotificationDrawerList } from './NotificationDrawerList';
 import { usePendingNotifications } from './usePendingNotifications';
@@ -84,7 +87,7 @@ function database(rows: NotificationRow[]) {
 afterEach(() => {
     cleanup();
     vi.resetAllMocks();
-    useVrcNotificationStore.getState().resetVrcNotificationState();
+    resetVrcNotificationState();
 });
 
 it('reaches >500 pending rows with 50x5 entity and metadata windows and adjacent newer recovery', async () => {
@@ -149,32 +152,18 @@ it('applies only confirmed mutations, preserves raw cursor and defers independen
     );
     await waitFor(() => expect(result.current.status).toBe('ready'));
     act(() =>
-        useVrcNotificationStore
-            .getState()
-            .removeNotification(String(action.id), {
-                ...scope,
-                currentUserEndpoint: 'wrong'
-            })
+        removeVrcNotification(String(action.id), {
+            ...scope,
+            currentUserEndpoint: 'wrong'
+        })
     );
     expect(result.current.rows).toHaveLength(50);
-    act(() =>
-        useVrcNotificationStore
-            .getState()
-            .markNotificationsSeen(String(action.id))
-    );
+    act(() => markVrcNotificationsSeen(String(action.id)));
     expect(result.current.rows.some((row) => row.id === action.id)).toBe(false);
-    act(() =>
-        useVrcNotificationStore
-            .getState()
-            .markNotificationsSeen(String(rows[1].id))
-    );
+    act(() => markVrcNotificationsSeen(String(rows[1].id)));
     expect(result.current.rows.some((row) => row.id === rows[1].id)).toBe(true);
     const last = result.current.rows.at(-1)!;
-    act(() =>
-        useVrcNotificationStore
-            .getState()
-            .removeNotification(String(last.id), scope)
-    );
+    act(() => removeVrcNotification(String(last.id), scope));
     expect(result.current.totalCount).toBe(51);
     rows.splice(
         rows.findIndex((row) => row.id === last.id),

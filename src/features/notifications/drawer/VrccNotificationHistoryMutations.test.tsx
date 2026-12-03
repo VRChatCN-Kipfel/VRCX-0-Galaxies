@@ -9,11 +9,13 @@ import {
 } from '@/repositories/notificationPersistenceRepository';
 import { reconcileVrccNotificationHistory } from '@/services/notificationHistoryReconcileService';
 import { markVrccRecentRead } from '@/services/vrccNotificationService';
-import { useRuntimeStore } from '@/state/runtimeStore';
 import {
     captureNotificationScope,
-    useVrcNotificationStore
-} from '@/state/vrcNotificationStore';
+    markVrcNotificationsSeen,
+    resetVrcNotificationState
+} from '@/services/vrcNotificationService';
+import { useRuntimeStore } from '@/state/runtimeStore';
+import { useVrcNotificationStore } from '@/state/vrcNotificationStore';
 
 import { useVrccNotificationHistory } from './useVrccNotificationHistory';
 
@@ -37,7 +39,7 @@ vi.mock('@/services/shellIntegrationService', () => ({
 afterEach(() => {
     cleanup();
     vi.resetAllMocks();
-    useVrcNotificationStore.getState().resetVrcNotificationState();
+    resetVrcNotificationState();
 });
 const revision: NotificationRow[] = [];
 it('updates VRCC owned history from successful seen mutation outside the store first page', async () => {
@@ -59,9 +61,7 @@ it('updates VRCC owned history from successful seen mutation outside the store f
     );
     await waitFor(() => expect(result.current.status).toBe('ready'));
     expect(useVrcNotificationStore.getState().rows).toEqual([]);
-    act(() =>
-        useVrcNotificationStore.getState().markNotificationsSeen('vrcc_old')
-    );
+    act(() => markVrcNotificationsSeen('vrcc_old'));
     expect(result.current.rows[0].seen).toBe(true);
 });
 

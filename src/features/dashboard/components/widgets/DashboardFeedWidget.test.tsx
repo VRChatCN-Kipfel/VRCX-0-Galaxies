@@ -1,6 +1,13 @@
 // @vitest-environment jsdom
 
-import { cleanup, render, screen, waitFor } from '@testing-library/react';
+import {
+    act,
+    cleanup,
+    fireEvent,
+    render,
+    screen,
+    waitFor
+} from '@testing-library/react';
 import { renderToStaticMarkup } from 'react-dom/server';
 import { MemoryRouter } from 'react-router';
 import { afterEach, describe, expect, it, vi } from 'vitest';
@@ -15,11 +22,17 @@ import type { FeedLiveEntry } from '@/state/feedLiveTypes';
 import { useFriendRosterStore } from '@/state/friendRosterStore';
 import { usePreferencesStore } from '@/state/preferencesStore';
 import { useRuntimeStore } from '@/state/runtimeStore';
+import { useSessionStore } from '@/state/sessionStore';
 
 vi.unmock('react-i18next');
 
 const mocks = vi.hoisted(() => ({
-    queryFeedLatest: vi.fn()
+    queryFeedLatest: vi.fn(),
+    bootstrapFavorites: vi.fn()
+}));
+
+vi.mock('@/services/favoriteBootstrapService', () => ({
+    bootstrapFavorites: mocks.bootstrapFavorites
 }));
 
 vi.mock('@/repositories/feedRepository', async (importOriginal) => ({
@@ -36,6 +49,7 @@ const initialFeedLiveState = useFeedLiveStore.getInitialState();
 const initialFavoriteState = useFavoriteStore.getInitialState();
 const initialFriendRosterState = useFriendRosterStore.getInitialState();
 const initialPreferencesState = usePreferencesStore.getInitialState();
+const initialSessionState = useSessionStore.getInitialState();
 
 function setDashboardFeedStoreState({
     currentUserId,
@@ -80,6 +94,7 @@ describe('DashboardFeedWidget', () => {
         useFavoriteStore.setState(initialFavoriteState);
         useFriendRosterStore.setState(initialFriendRosterState);
         usePreferencesStore.setState(initialPreferencesState);
+        useSessionStore.setState(initialSessionState);
     });
 
     it('shows the unavailable state without a signed-in user', () => {
@@ -125,6 +140,8 @@ describe('DashboardFeedWidget', () => {
             filters: [],
             excludedFavoriteUserIds: [],
             locationHiddenUserIds: [],
+            favoriteUserIds: [],
+            favoritesOnly: false,
             maxRows: 100
         });
         expect(screen.getByText('Friend')).toBeTruthy();
@@ -174,6 +191,200 @@ describe('DashboardFeedWidget', () => {
             expect.objectContaining({ locationHiddenUserIds: ['usr_hidden'] })
         );
         expect(screen.queryByText('Hidden Traveler')).toBeNull();
+    });
+
+    it('limits rows to friends in the selected favorite groups when grouped friends only is on', async () => {
+        mocks.queryFeedLatest.mockResolvedValue({ rows: [], maxSequence: 0 });
+        setDashboardFeedStoreState({
+            currentUserId: 'usr_self',
+            liveFeedEntries: [
+                {
+                    sequence: 1,
+                    ownerUserId: 'usr_self',
+                    entry: onlineFeedEntry({
+                        userId: 'usr_grouped',
+                        displayName: 'Grouped Friend'
+                    })
+                },
+                {
+                    sequence: 2,
+                    ownerUserId: 'usr_self',
+                    entry: onlineFeedEntry({
+                        userId: 'usr_other',
+                        displayName: 'Other Friend'
+                    })
+                }
+            ],
+            liveFeedVersion: 2
+        });
+        useFavoriteStore.setState({
+            favoriteFriendGroups: [
+                {
+                    key: 'group_0',
+                    name: 'group_0',
+                    displayName: 'Group 0',
+                    type: 'friend',
+                    visibility: 'private',
+                    capacity: 150,
+                    count: 1
+                },
+                {
+                    key: 'group_1',
+                    name: 'group_1',
+                    displayName: 'Group 1',
+                    type: 'friend',
+                    visibility: 'private',
+                    capacity: 150,
+                    count: 1
+                }
+            ],
+            groupedFavoriteFriendIdsByGroupKey: {
+                group_0: ['usr_grouped'],
+                group_1: ['usr_other']
+            }
+        });
+        usePreferencesStore.setState({
+            localFavoriteFriendsGroups: ['group_0']
+        });
+        useSessionStore.setState({ isFavoritesLoaded: true });
+
+        render(
+            <MemoryRouter>
+                <DashboardFeedWidget
+                    config={{ favoritesOnly: true }}
+                    configUpdater={null}
+                />
+            </MemoryRouter>
+        );
+
+        await waitFor(() =>
+            expect(screen.getByText('Grouped Friend')).toBeTruthy()
+        );
+        expect(mocks.queryFeedLatest).toHaveBeenCalledWith(
+            expect.objectContaining({
+                favoriteUserIds: ['usr_grouped'],
+                favoritesOnly: true
+            })
+        );
+        expect(screen.queryByText('Other Friend')).toBeNull();
+    });
+
+    it('renders favorite bootstrap failure without exposing feed, then retries and restores only grouped friends', async () => {
+        mocks.queryFeedLatest.mockResolvedValue({ rows: [], maxSequence: 0 });
+        setDashboardFeedStoreState({
+            currentUserId: 'usr_self',
+            liveFeedEntries: [
+                {
+                    sequence: 1,
+                    ownerUserId: 'usr_self',
+                    entry: onlineFeedEntry({
+                        userId: 'usr_grouped',
+                        displayName: 'Recovered Grouped'
+                    })
+                },
+                {
+                    sequence: 2,
+                    ownerUserId: 'usr_self',
+                    entry: onlineFeedEntry({
+                        userId: 'usr_other',
+                        displayName: 'Private Other Feed'
+                    })
+                }
+            ],
+            liveFeedVersion: 2
+        });
+        useSessionStore.setState({ isFavoritesLoaded: false });
+        render(
+            <MemoryRouter>
+                <DashboardFeedWidget config={{ favoritesOnly: true }} />
+            </MemoryRouter>
+        );
+        expect(screen.getByText('Loading feed widget')).toBeTruthy();
+        act(() =>
+            useFavoriteStore
+                .getState()
+                .setFavoritesError('Favorites bootstrap failed')
+        );
+        expect(await screen.findByRole('alert')).toBeTruthy();
+        expect(screen.getByRole('alert').textContent).toBe(
+            'Favorites bootstrap failed'
+        );
+        expect(screen.queryByText('Loading feed widget')).toBeNull();
+        expect(screen.queryByText('Private Other Feed')).toBeNull();
+        expect(mocks.queryFeedLatest).not.toHaveBeenCalled();
+        mocks.bootstrapFavorites.mockRejectedValueOnce(
+            new Error('Retry unavailable')
+        );
+        fireEvent.click(screen.getByRole('button', { name: 'Retry' }));
+        await waitFor(() =>
+            expect(screen.getByRole('alert').textContent).toBe(
+                'Retry unavailable'
+            )
+        );
+        expect(mocks.queryFeedLatest).not.toHaveBeenCalled();
+        mocks.bootstrapFavorites.mockImplementationOnce(async () => {
+            useFavoriteStore.setState({ loadStatus: 'running', detail: '' });
+            useFavoriteStore.setState({
+                loadStatus: 'ready',
+                detail: '',
+                favoriteFriendGroups: [
+                    {
+                        key: 'group_0',
+                        name: 'group_0',
+                        displayName: 'Group 0',
+                        type: 'friend',
+                        visibility: 'private',
+                        capacity: 150,
+                        count: 1
+                    }
+                ],
+                groupedFavoriteFriendIdsByGroupKey: { group_0: ['usr_grouped'] }
+            });
+            usePreferencesStore.setState({
+                localFavoriteFriendsGroups: ['group_0']
+            });
+            useSessionStore.setState({ isFavoritesLoaded: true });
+        });
+        fireEvent.click(screen.getByRole('button', { name: 'Retry' }));
+        expect(await screen.findByText('Recovered Grouped')).toBeTruthy();
+        expect(screen.queryByRole('alert')).toBeNull();
+        expect(screen.queryByText('Private Other Feed')).toBeNull();
+        expect(mocks.queryFeedLatest).toHaveBeenCalledWith(
+            expect.objectContaining({
+                favoritesOnly: true,
+                favoriteUserIds: ['usr_grouped']
+            })
+        );
+    });
+
+    it('shows retry loading and ignores a late rejection after switching account', async () => {
+        setDashboardFeedStoreState({ currentUserId: 'usr_old' });
+        useSessionStore.setState({ isFavoritesLoaded: false });
+        useFavoriteStore.getState().setFavoritesError('Old bootstrap failure');
+        let reject!: (error: Error) => void;
+        mocks.bootstrapFavorites.mockImplementationOnce(
+            () =>
+                new Promise((_, fail) => {
+                    reject = fail;
+                })
+        );
+        render(
+            <MemoryRouter>
+                <DashboardFeedWidget config={{ favoritesOnly: true }} />
+            </MemoryRouter>
+        );
+        fireEvent.click(screen.getByRole('button', { name: 'Retry' }));
+        expect(screen.getByText('Loading feed widget')).toBeTruthy();
+        expect(screen.queryByRole('alert')).toBeNull();
+        expect(mocks.bootstrapFavorites).toHaveBeenCalledTimes(1);
+        act(() => {
+            setDashboardFeedStoreState({ currentUserId: 'usr_new' });
+            useFavoriteStore.setState({ loadStatus: 'running', detail: '' });
+        });
+        await act(async () => reject(new Error('Late old-account error')));
+        expect(screen.queryByText('Late old-account error')).toBeNull();
+        expect(screen.getByText('Loading feed widget')).toBeTruthy();
+        expect(mocks.queryFeedLatest).not.toHaveBeenCalled();
     });
 
     it('groups compact feed rows by day instead of repeating the date per row', async () => {

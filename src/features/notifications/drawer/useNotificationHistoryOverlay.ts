@@ -1,11 +1,23 @@
-import { useEffect, useMemo, useRef, useState } from 'react';
+import {
+    useEffect,
+    useLayoutEffect,
+    useMemo,
+    useRef,
+    useState,
+    useSyncExternalStore
+} from 'react';
 
 import type { NotificationRow } from '@/repositories/notificationPersistenceRepository';
-import { useRuntimeStore } from '@/state/runtimeStore';
+import {
+    getNotificationScopeGeneration,
+    subscribeNotificationScope
+} from '@/services/vrcNotificationService';
 import {
     subscribeNotificationRowMutations,
     type NotificationRowMutation
-} from '@/state/vrcNotificationStore';
+} from '@/services/vrcNotificationService';
+import { useRuntimeStore } from '@/state/runtimeStore';
+
 const EMPTY_DELTAS = new Map<string, NotificationRowMutation['kind']>();
 export function useNotificationHistoryOverlay(
     userId: string | undefined,
@@ -14,8 +26,18 @@ export function useNotificationHistoryOverlay(
     revision: readonly NotificationRow[],
     identity = ''
 ) {
+    const scopeGeneration = useSyncExternalStore(
+        subscribeNotificationScope,
+        getNotificationScopeGeneration
+    );
     const endpoint = useRuntimeStore((state) => state.auth.currentUserEndpoint);
-    const scopeKey = JSON.stringify([userId, endpoint, enabled, identity]);
+    const scopeKey = JSON.stringify([
+        userId,
+        endpoint,
+        scopeGeneration,
+        enabled,
+        identity
+    ]);
     const [deltaState, setDeltaState] = useState<{
         scopeKey: string;
         values: Map<string, NotificationRowMutation['kind']>;
@@ -24,14 +46,31 @@ export function useNotificationHistoryOverlay(
         () => new Set(rawRows.map((row) => String(row.id))),
         [rawRows]
     );
-    const current = useRef({ userId, endpoint, enabled, scopeKey, windowIds });
-    current.current = { userId, endpoint, enabled, scopeKey, windowIds };
+    const current = useRef({
+        userId,
+        endpoint,
+        enabled,
+        scopeKey,
+        scopeGeneration,
+        windowIds
+    });
+    useLayoutEffect(() => {
+        current.current = {
+            userId,
+            endpoint,
+            enabled,
+            scopeKey,
+            scopeGeneration,
+            windowIds
+        };
+    }, [userId, endpoint, enabled, scopeKey, scopeGeneration, windowIds]);
     useEffect(
         () =>
             subscribeNotificationRowMutations((mutation) => {
                 const value = current.current;
                 if (
                     !value.enabled ||
+                    mutation.scope.generation !== value.scopeGeneration ||
                     mutation.scope.currentUserId !== value.userId ||
                     mutation.scope.currentUserEndpoint !==
                         String(value.endpoint ?? '')
@@ -70,7 +109,7 @@ export function useNotificationHistoryOverlay(
                 ? state
                 : { scopeKey, values };
         });
-    }, [scopeKey, windowIds]);
+    }, [scopeKey, scopeGeneration, windowIds]);
     const deltas =
         deltaState.scopeKey === scopeKey ? deltaState.values : EMPTY_DELTAS;
     const rows = useMemo(() => {

@@ -2,8 +2,8 @@
 import { act, cleanup, renderHook } from '@testing-library/react';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 
+import { resetVrcNotificationState } from '@/services/vrcNotificationService';
 import { useRuntimeStore } from '@/state/runtimeStore';
-import { useVrcNotificationStore } from '@/state/vrcNotificationStore';
 
 import { useNotificationDiagnostics } from './useNotificationDiagnostics';
 
@@ -47,7 +47,7 @@ const flush = async () => {
 beforeEach(() => {
     vi.useFakeTimers();
     vi.setSystemTime(0);
-    useVrcNotificationStore.getState().resetVrcNotificationState();
+    resetVrcNotificationState();
     useRuntimeStore.getState().setAuthBootstrap({
         currentUserId: 'usr_a',
         currentUserEndpoint: 'endpoint_a'
@@ -302,7 +302,7 @@ it('generation reset drops an in-flight result for the same owner and endpoint',
     const { result } = renderHook(() =>
         useNotificationDiagnostics('usr_a', true, 0)
     );
-    act(() => useVrcNotificationStore.getState().resetVrcNotificationState());
+    act(() => resetVrcNotificationState());
     await flush();
     await act(async () => {
         old.resolve(response(999));

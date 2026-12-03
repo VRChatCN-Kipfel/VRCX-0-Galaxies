@@ -1,19 +1,15 @@
 import { toast } from '@/services/toastService';
-import {
-    type NotificationMarkAllSource,
-    useVrcNotificationStore
-} from '@/state/vrcNotificationStore';
+import type { NotificationMarkAllSource } from '@/state/vrcNotificationStore';
 
 import i18n from './i18nService';
+import { markAllVrcNotificationsSeen } from './vrcNotificationService';
 
 export async function markAllNotificationsSeenWithFeedback(
     errorTitle: string,
     source: NotificationMarkAllSource = 'all'
 ): Promise<void> {
     try {
-        const { failedCount } = await useVrcNotificationStore
-            .getState()
-            .markAllSeen(source);
+        const { failedCount } = await markAllVrcNotificationsSeen(source);
         if (failedCount > 0) {
             toast.add({
                 type: 'warning',

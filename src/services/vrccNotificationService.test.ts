@@ -4,7 +4,8 @@ const mocks = vi.hoisted(() => ({
     unread: vi.fn(),
     recent: vi.fn(),
     load: vi.fn(),
-    owner: 'usr_a'
+    owner: 'usr_a',
+    generation: 0
 }));
 vi.mock('@/platform/tauri/bindings', () => ({
     commands: {
@@ -18,21 +19,28 @@ vi.mock('@/state/runtimeStore', () => ({
         getState: () => ({ auth: { currentUserId: mocks.owner } })
     }
 }));
-vi.mock('@/state/vrcNotificationStore', () => ({
+vi.mock('@/services/vrcNotificationService', () => ({
     captureNotificationScope: () => ({
         currentUserId: mocks.owner,
         currentUserEndpoint: '',
-        generation: 0
+        generation: mocks.generation
     }),
-    useVrcNotificationStore: {
-        getState: () => ({ loadForCurrentUser: mocks.load })
-    }
+    isCurrentNotificationScope: (scope: {
+        currentUserId: string;
+        generation: number;
+    }) =>
+        scope.currentUserId === mocks.owner &&
+        scope.generation === mocks.generation,
+    loadVrcNotificationsForCurrentUser: mocks.load,
+    openVrcNotificationCenter: vi.fn(),
+    setVrcNotificationCenterOpen: vi.fn()
 }));
 vi.mock('@/shared/utils/vrccNavigation', () => ({ openVrccTab: vi.fn() }));
 afterEach(() => {
     vi.resetModules();
     vi.resetAllMocks();
     mocks.owner = 'usr_a';
+    mocks.generation = 0;
 });
 it('deduplicates sync and keeps reading separate from remote mark', async () => {
     let done!: () => void;
@@ -74,3 +82,27 @@ it('does not reload another owner after a delayed sync', async () => {
     await pending;
     expect(mocks.load).not.toHaveBeenCalled();
 });
+
+it.each(['sync', 'recent'] as const)(
+    'rejects the old %s scope after a same-owner generation reset',
+    async (operation) => {
+        let done!: () => void;
+        const command = operation === 'sync' ? mocks.sync : mocks.recent;
+        command.mockImplementationOnce(
+            () =>
+                new Promise<void>((resolve) => {
+                    done = resolve;
+                })
+        );
+        const service = await import('./vrccNotificationService');
+        const pending =
+            operation === 'sync'
+                ? service.syncVrccNotesIfDue(true)
+                : service.markVrccRecentRead();
+        ++mocks.generation;
+        done();
+        await pending;
+        expect(mocks.unread).not.toHaveBeenCalled();
+        expect(mocks.load).not.toHaveBeenCalled();
+    }
+);

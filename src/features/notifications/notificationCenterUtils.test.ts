@@ -1,13 +1,12 @@
-// SPDX-License-Identifier: MPL-2.0
-
-// @vitest-environment jsdom
-
 import type { TFunction } from 'i18next';
+// SPDX-License-Identifier: MPL-2.0
+// @vitest-environment jsdom
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 
 import type { NotificationRow } from '@/repositories/notificationPersistenceRepository';
 import { openExternalLink } from '@/services/entityMediaService';
 import { openVrccNotificationCenter } from '@/services/vrccNotificationService';
+import { openVrcNotificationCenter } from '@/services/vrcNotificationService';
 import { NAV_NAVIGATE_REQUESTED_EVENT } from '@/shared/events/navLayoutEvents';
 import { VRCC_NOTIFICATION_TYPE } from '@/shared/utils/vrccNotification';
 import { useVrcNotificationStore } from '@/state/vrcNotificationStore';
@@ -119,22 +118,18 @@ describe('openSender', () => {
 describe('VRCC source entry', () => {
     it('opens notifications in the controlled VRCC source without navigating', () => {
         const navigate = captureNavigateRequests();
-        const refresh = vi
-            .spyOn(useVrcNotificationStore.getState(), 'refreshForCurrentUser')
-            .mockResolvedValue([]);
         try {
             openVrccNotificationCenter();
             expect(useVrcNotificationStore.getState()).toMatchObject({
                 isCenterOpen: true,
                 centerSource: 'vrcc'
             });
-            useVrcNotificationStore.getState().openCenter();
+            openVrcNotificationCenter();
             expect(useVrcNotificationStore.getState().centerSource).toBe(
                 'vrcc'
             );
             expect(navigate.targets).toEqual([]);
         } finally {
-            refresh.mockRestore();
             navigate.stop();
         }
     });

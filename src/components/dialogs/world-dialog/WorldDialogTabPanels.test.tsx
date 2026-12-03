@@ -64,7 +64,6 @@ const world: WorldProfileRecord = {
 const noop = () => {};
 const commands: WorldDialogTabCommands = {
     onChangeTab: noop,
-    onOpenAuthor: noop,
     onOpenScreenshot: noop,
     onPreviousInstancesChange: noop,
     onRefresh: noop,
@@ -88,6 +87,7 @@ function model(activeTab: string, worldId = 'wrld_test'): WorldDialogTabModel {
         previousInstances: [],
         previewUrl: '',
         restrictions: [],
+        attributes: [],
         screenshots: [],
         screenshotsError: '',
         screenshotsRefreshDisabled: false,

@@ -14,11 +14,16 @@ import {
     openWorldDialog
 } from '@/services/dialogService';
 import i18n from '@/services/i18nService';
+import { reconcileVrccNotificationHistory } from '@/services/notificationHistoryReconcileService';
 import { openExternalLink } from '@/services/shellIntegrationService';
 import { toast } from '@/services/toastService';
+import {
+    captureNotificationScope,
+    isCurrentNotificationScope,
+    loadVrcNotificationsForCurrentUser
+} from '@/services/vrcNotificationService';
 import { useRuntimeStore } from '@/state/runtimeStore';
 import { useVrccUnreadStore } from '@/state/vrccUnreadStore';
-import { useVrcNotificationStore } from '@/state/vrcNotificationStore';
 
 import {
     fromMyBoard,
@@ -701,20 +706,20 @@ export function useVrccController() {
      */
     const refreshRecent = useCallback(
         async (mark = false) => {
+            const scope = captureNotificationScope();
             const recent = await vrccApi.recentNotifications(mark);
+            if (scope && !isCurrentNotificationScope(scope)) return;
             patch({ recent });
-            if (mark) {
+            if (mark && scope) {
+                reconcileVrccNotificationHistory(scope);
                 // 后端借这次调用把通知中心里那几行按服务端游标标成了已读。
                 // 通知中心是另一条查询、另一份内存快照，不重读就还挂着红点。
-                useVrcNotificationStore
-                    .getState()
-                    .loadForCurrentUser()
-                    .catch((error: unknown) => {
-                        console.warn(
-                            '[vrcc] notification centre reload failed:',
-                            error
-                        );
-                    });
+                loadVrcNotificationsForCurrentUser().catch((error: unknown) => {
+                    console.warn(
+                        '[vrcc] notification centre reload failed:',
+                        error
+                    );
+                });
             }
         },
         [patch]

@@ -1,15 +1,17 @@
-import { ImageIcon, RefreshCwIcon, SparklesIcon } from 'lucide-react';
+import { ImageIcon, SparklesIcon } from 'lucide-react';
 import { useTranslation } from 'react-i18next';
 
 import { EconomyStoreListings } from '@/components/economy/EconomyStoreListings';
 import { FreezeWhenHidden } from '@/components/FreezeWhenHidden';
+import {
+    ToolbarActions,
+    ToolbarRefreshButton,
+    ToolbarStatus
+} from '@/components/layout/ToolbarControls';
 import { ScreenshotThumbnailCard } from '@/components/media/ScreenshotThumbnailCard';
 import { useScreenshotGalleryGrid } from '@/components/media/useScreenshotGalleryGrid';
-import { formatDateFilterOrFallback, timeToText } from '@/lib/dateTime';
 import { useVisitedTabs } from '@/lib/useVisitedTabs';
-import { openExternalLink } from '@/services/entityMediaService';
 import { useAssistantChatStore } from '@/state/assistantChatStore';
-import { Badge } from '@/ui/shadcn/badge';
 import { Button } from '@/ui/shadcn/button';
 import {
     Empty,
@@ -24,27 +26,17 @@ import { Tooltip, TooltipContent, TooltipTrigger } from '@/ui/shadcn/tooltip';
 import {
     EntityDialogTabContent,
     EntityDialogTabs,
-    EntityInfoBlock,
-    EntityInfoGrid,
-    EntityMemoTextarea,
     EntityRawJson
 } from '../EntityDialogScaffold';
 import { InstanceHistoryListPanel } from '../previous-instances-table/InstanceHistoryListPanel';
-import { formatPreviousInstanceCount } from '../previous-instances-table/previousInstancesRows';
+import { WorldInfoSections } from './WorldDialogInfoSections';
 import { WorldDialogInstancesPanel } from './WorldDialogInstancesPanel';
 import type {
     WorldDialogTabCommands,
     WorldDialogTabModel,
     WorldWorldScreenshots
 } from './WorldDialogTabbedView';
-import { friendVisitSummary } from './worldDialogUtils';
-import { platformDisplayName } from './WorldDialogViewParts';
 import { WorldVrccPanel } from './WorldVrccPanel';
-
-const WORLD_DATE_FALLBACKS = {
-    empty: '',
-    invalid: String
-};
 
 function WorldScreenshotsEmptyState({
     loading = false,
@@ -82,15 +74,12 @@ function WorldScreenshotsEmptyState({
 function WorldScreenshotsGrid({
     screenshots,
     worldId,
-    worldName,
     onOpenScreenshot
 }: {
     screenshots: WorldWorldScreenshots;
     worldId: string;
-    worldName: string;
     onOpenScreenshot: (path: string) => void;
 }) {
-    const { t } = useTranslation();
     const safeScreenshots = Array.isArray(screenshots) ? screenshots : [];
     const {
         gridColumnCount,
@@ -107,11 +96,6 @@ function WorldScreenshotsGrid({
 
     return (
         <div className="flex min-h-0 flex-1 flex-col gap-2">
-            <Badge variant="outline" className="w-fit">
-                {t('dialog.screenshot_metadata.image_count', {
-                    count: safeScreenshots.length
-                })}
-            </Badge>
             <div ref={viewportRef} className="min-h-0 flex-1 overflow-auto p-1">
                 <div className="relative" style={{ height: totalHeight }}>
                     {visibleRows.map((row) => (
@@ -131,7 +115,7 @@ function WorldScreenshotsGrid({
                                         compact
                                         item={item}
                                         onOpen={onOpenScreenshot}
-                                        worldNameHint={worldName}
+                                        hideWorldTitle
                                     />
                                 )
                             )}
@@ -166,6 +150,7 @@ export function WorldDialogTabPanels({
         previousInstances,
         previewUrl,
         restrictions,
+        attributes,
         screenshots,
         screenshotsError,
         screenshotsRefreshDisabled,
@@ -178,7 +163,6 @@ export function WorldDialogTabPanels({
     } = model;
     const {
         onChangeTab,
-        onOpenAuthor,
         onOpenScreenshot,
         onPreviousInstancesChange,
         onRefresh,
@@ -186,13 +170,6 @@ export function WorldDialogTabPanels({
         onSaveMemo
     } = commands;
     const visitedTabs = useVisitedTabs(activeTab, world.id);
-    const releaseStatusLabel = world.isLabs
-        ? t('dialog.world.tags.labs')
-        : world.releaseStatus === 'public'
-          ? t('dialog.world.tags.public')
-          : world.releaseStatus === 'private'
-            ? t('dialog.world.tags.private')
-            : '—';
     return (
         <EntityDialogTabs
             key={world.id}
@@ -269,21 +246,20 @@ export function WorldDialogTabPanels({
                 className="flex min-h-0 flex-col gap-3 pt-3"
             >
                 <FreezeWhenHidden active={activeTab === 'screenshots'}>
-                    <div className="flex shrink-0 justify-end">
-                        <Button
-                            type="button"
-                            variant="outline"
-                            size="sm"
-                            disabled={screenshotsRefreshDisabled}
-                            onClick={onRefreshScreenshots}
-                        >
-                            {screenshotsRefreshDisabled ? (
-                                <Spinner data-icon="inline-start" />
-                            ) : (
-                                <RefreshCwIcon data-icon="inline-start" />
-                            )}
-                            {t('common.actions.refresh')}
-                        </Button>
+                    <div className="flex shrink-0 items-center gap-2">
+                        <ToolbarStatus className="mr-auto tabular-nums">
+                            {Array.isArray(screenshots) && screenshots.length
+                                ? t('dialog.screenshot_metadata.image_count', {
+                                      count: screenshots.length
+                                  })
+                                : null}
+                        </ToolbarStatus>
+                        <ToolbarActions>
+                            <ToolbarRefreshButton
+                                loading={screenshotsRefreshDisabled}
+                                onRefresh={onRefreshScreenshots}
+                            />
+                        </ToolbarActions>
                     </div>
                     {screenshotsError &&
                     Array.isArray(screenshots) &&
@@ -303,7 +279,6 @@ export function WorldDialogTabPanels({
                         <WorldScreenshotsGrid
                             screenshots={screenshots}
                             worldId={world.id}
-                            worldName={world.name || ''}
                             onOpenScreenshot={onOpenScreenshot}
                         />
                     ) : (
@@ -313,237 +288,22 @@ export function WorldDialogTabPanels({
             </EntityDialogTabContent>
             <EntityDialogTabContent value="info">
                 <FreezeWhenHidden active={activeTab === 'info'}>
-                    <EntityInfoGrid>
-                        <EntityMemoTextarea
-                            label={t('dialog.world.info.memo')}
-                            value={memo}
-                            placeholder={t(
-                                'dialog.world.info.memo_placeholder'
-                            )}
-                            onSave={onSaveMemo}
-                        />
-                        {previewUrl ? (
-                            <EntityInfoBlock
-                                label={t('dialog.world.info.youtube_preview')}
-                                wide
-                                onClick={() => openExternalLink(previewUrl)}
-                            >
-                                <span className="block truncate text-xs">
-                                    {previewUrl}
-                                </span>
-                            </EntityInfoBlock>
-                        ) : null}
-                        <EntityInfoBlock
-                            label={t('dialog.world.label.author')}
-                            onClick={world.authorId ? onOpenAuthor : undefined}
-                        >
-                            <span className="block truncate text-xs">
-                                {world.authorName || '—'}
-                            </span>
-                        </EntityInfoBlock>
-                        <EntityInfoBlock
-                            label={t('dialog.world.info.players')}
-                            value={
-                                world.occupants ? String(world.occupants) : '—'
-                            }
-                        />
-                        <EntityInfoBlock
-                            label={t('dialog.world.info.favorites')}
-                            value={
-                                world.favorites
-                                    ? `${world.favorites}${favoriteRate ? ` (${favoriteRate}%)` : ''}`
-                                    : '—'
-                            }
-                        />
-                        <EntityInfoBlock
-                            label={t('dialog.world.info.visits')}
-                            value={world.visits ? String(world.visits) : '—'}
-                        />
-                        <EntityInfoBlock
-                            label={t('dialog.world.info.capacity')}
-                            value={`${world.recommendedCapacity || '—'} (${world.capacity || '—'})`}
-                        />
-                        <EntityInfoBlock
-                            label={t('dialog.world.info.created_at')}
-                            value={formatDateFilterOrFallback(
-                                world.createdAt || world.created_at,
-                                'long',
-                                WORLD_DATE_FALLBACKS
-                            )}
-                        />
-                        <EntityInfoBlock
-                            label={t('dialog.world.info.last_updated')}
-                            value={formatDateFilterOrFallback(
-                                world.updatedAt || world.updated_at,
-                                'long',
-                                WORLD_DATE_FALLBACKS
-                            )}
-                        />
-                        {world.labsPublicationDate &&
-                        world.labsPublicationDate !== 'none' ? (
-                            <EntityInfoBlock
-                                label={t(
-                                    'dialog.world.info.labs_publication_date'
-                                )}
-                                value={formatDateFilterOrFallback(
-                                    world.labsPublicationDate,
-                                    'long',
-                                    WORLD_DATE_FALLBACKS
-                                )}
-                            />
-                        ) : null}
-                        <EntityInfoBlock
-                            label={t('dialog.world.info.publication_date')}
-                            value={formatDateFilterOrFallback(
-                                world.publicationDate,
-                                'long',
-                                WORLD_DATE_FALLBACKS
-                            )}
-                        />
-                        <EntityInfoBlock
-                            label={t('dialog.world.info.last_visited')}
-                            value={formatDateFilterOrFallback(
-                                lastVisitedInstance?.created_at,
-                                'long',
-                                WORLD_DATE_FALLBACKS
-                            )}
-                        />
-                        <EntityInfoBlock
-                            label={t('dialog.world.info.visit_count')}
-                            value={
-                                previousInstances.length
-                                    ? formatPreviousInstanceCount(
-                                          previousInstances.length
-                                      )
-                                    : '—'
-                            }
-                            onClick={
-                                previousInstances.length
-                                    ? () => onChangeTab('visit-history')
-                                    : undefined
-                            }
-                        />
-                        <EntityInfoBlock
-                            label={t('dialog.world.info.time_spent')}
-                            value={
-                                totalVisitTime > 0
-                                    ? timeToText(totalVisitTime)
-                                    : '—'
-                            }
-                        />
-                        {friendVisits && friendVisits.friendCount > 0 ? (
-                            <>
-                                <EntityInfoBlock
-                                    label={t(
-                                        'dialog.world.info.friends_visited'
-                                    )}
-                                    wide
-                                >
-                                    <span className="block truncate text-sm leading-snug font-medium">
-                                        {String(friendVisits.friendCount)}
-                                    </span>
-                                    <span className="text-muted-foreground block truncate text-xs leading-snug">
-                                        {friendVisitSummary(friendVisits)}
-                                    </span>
-                                </EntityInfoBlock>
-                                <EntityInfoBlock
-                                    label={t(
-                                        'dialog.world.info.friends_last_visited'
-                                    )}
-                                    value={formatDateFilterOrFallback(
-                                        friendVisits.lastVisitedAt,
-                                        'long',
-                                        WORLD_DATE_FALLBACKS
-                                    )}
-                                />
-                            </>
-                        ) : null}
-                        <EntityInfoBlock
-                            label={t('dialog.world.info.version')}
-                            value={world.version ? String(world.version) : '—'}
-                        />
-                        <EntityInfoBlock
-                            label={t('dialog.world.info.heat')}
-                            value={world.heat ? String(world.heat) : '—'}
-                        />
-                        <EntityInfoBlock
-                            label={t('dialog.world.info.popularity')}
-                            value={
-                                world.popularity
-                                    ? String(world.popularity)
-                                    : '—'
-                            }
-                        />
-                        <EntityInfoBlock
-                            label={t('dialog.world.info.persistent_data')}
-                            value={hasPersistData ? '✓' : '—'}
-                        />
-                        <EntityInfoBlock
-                            label={t('dialog.world.info.cache_size')}
-                            value={
-                                world.$isCached ? world.$cacheSize || '—' : '—'
-                            }
-                        />
-                        <EntityInfoBlock
-                            label={t('dialog.world.info.release_status')}
-                            value={releaseStatusLabel}
-                        />
-                        <EntityInfoBlock
-                            label={t('dialog.world.info.platform')}
-                            full
-                        >
-                            <span className="block text-xs whitespace-normal">
-                                {world.platforms
-                                    ?.map(platformDisplayName)
-                                    .join(', ') || '—'}
-                            </span>
-                        </EntityInfoBlock>
-                        {Array.isArray(world.urlList) &&
-                        world.urlList.length ? (
-                            <EntityInfoBlock
-                                label={t(
-                                    'dialog.allowed_video_player_domains.header'
-                                )}
-                                full
-                            >
-                                <div className="flex flex-wrap gap-1.5">
-                                    {world.urlList.map((url) => (
-                                        <Badge key={url} variant="outline">
-                                            {url}
-                                        </Badge>
-                                    ))}
-                                </div>
-                            </EntityInfoBlock>
-                        ) : null}
-                        {authorTags.length ? (
-                            <EntityInfoBlock
-                                label={t('dialog.world.info.author_tags')}
-                                full
-                            >
-                                <div className="flex flex-wrap gap-1.5">
-                                    {authorTags.map((tag) => (
-                                        <Badge key={tag} variant="outline">
-                                            {tag}
-                                        </Badge>
-                                    ))}
-                                </div>
-                            </EntityInfoBlock>
-                        ) : null}
-                        {restrictions.length ? (
-                            <EntityInfoBlock
-                                label={t('dialog.world.info.restrictions')}
-                                full
-                            >
-                                <div className="flex flex-wrap gap-1.5">
-                                    {restrictions.map((tag) => (
-                                        <Badge key={tag.key} variant="outline">
-                                            {tag.label}
-                                        </Badge>
-                                    ))}
-                                </div>
-                            </EntityInfoBlock>
-                        ) : null}
-                    </EntityInfoGrid>
+                    <WorldInfoSections
+                        world={world}
+                        authorTags={authorTags}
+                        favoriteRate={favoriteRate}
+                        friendVisits={friendVisits}
+                        hasPersistData={hasPersistData}
+                        lastVisitedInstance={lastVisitedInstance}
+                        memo={memo}
+                        previousInstanceCount={previousInstances.length}
+                        previewUrl={previewUrl}
+                        restrictions={restrictions}
+                        attributes={attributes}
+                        totalVisitTime={totalVisitTime}
+                        onOpenVisitHistory={() => onChangeTab('visit-history')}
+                        onSaveMemo={onSaveMemo}
+                    />
                 </FreezeWhenHidden>
             </EntityDialogTabContent>
             {typeof world.storeId === 'string' && world.storeId ? (

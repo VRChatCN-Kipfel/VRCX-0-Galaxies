@@ -11,6 +11,9 @@ const openCenter = vi.hoisted(() => vi.fn());
 vi.mock('@/services/vrccNotificationService', () => ({
     openVrccNotificationCenter: openCenter
 }));
+vi.mock('@/services/vrcNotificationService', () => ({
+    setVrcNotificationCenterOpen: closeCenter
+}));
 vi.mock('@/state/vrcNotificationStore', () => ({
     useVrcNotificationStore: {
         getState: () => ({

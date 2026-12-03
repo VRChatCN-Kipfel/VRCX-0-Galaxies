@@ -1,11 +1,13 @@
-import { TriangleAlertIcon } from 'lucide-react';
+import { DatabaseIcon, TriangleAlertIcon } from 'lucide-react';
 import { useEffect, useState } from 'react';
 import { useTranslation } from 'react-i18next';
 
 import { usePendingLoginAccountStore } from '@/state/pendingLoginAccountStore';
 import { Alert, AlertDescription, AlertTitle } from '@/ui/shadcn/alert';
+import { Button } from '@/ui/shadcn/button';
 
 import { DeleteSavedAccountDialog } from './components/DeleteSavedAccountDialog';
+import { LoginAccountExplainer } from './components/LoginAccountExplainer';
 import { LoginFormCard } from './components/LoginFormCard';
 import { LoginPageFooter } from './components/LoginPageFooter';
 import { LoginPageHeader } from './components/LoginPageHeader';
@@ -61,15 +63,22 @@ export function LoginPage() {
         >
             <div className="flex flex-1 items-center justify-center">
                 <div className="flex w-full max-w-lg flex-col gap-4">
-                    <LoginPageHeader
-                        locale={header.locale}
-                        onLanguageChange={header.onLanguageChange}
-                    />
-                    {/*
-                      两条告警说的是两件事，并排而不是合并：VRChat 那条讲 statuspage
-                      的分级（服务本身有没有故障），星遇那条讲我们够不着 vrcc.cc
-                      的接口 —— 玩家最常遇到的是后者，处置方向也不同。
-                    */}
+                    <div className="flex items-start gap-2">
+                        <div className="min-w-0 flex-1">
+                            <LoginPageHeader
+                                locale={header.locale}
+                                onLanguageChange={header.onLanguageChange}
+                            />
+                        </div>
+                        <LoginPageUtilities
+                            disabled={utilities.disabled}
+                            isValidatingRestore={utilities.isValidatingRestore}
+                            onOpenProxyDialog={utilities.onOpenProxyDialog}
+                            onRestoreProfileBackup={
+                                utilities.onRestoreProfileBackup
+                            }
+                        />
+                    </div>
                     <LoginServerStatusAlert
                         health={serverStatus.health}
                         onOpenStatusPage={serverStatus.onOpenStatusPage}
@@ -155,18 +164,22 @@ export function LoginPage() {
                             }
                         />
                     )}
-                    <LoginPageUtilities
+                    {!showQrLogin && !showSavedAccounts ? (
+                        <LoginAccountExplainer />
+                    ) : null}
+                    <Button
+                        type="button"
+                        variant="ghost"
+                        size="sm"
+                        className="text-muted-foreground mx-auto"
                         disabled={utilities.disabled}
-                        isValidatingRestore={utilities.isValidatingRestore}
-                        onOpenProxyDialog={utilities.onOpenProxyDialog}
-                        onRestoreProfileBackup={
-                            utilities.onRestoreProfileBackup
-                        }
-                        showLegacyMigration={utilities.showLegacyMigration}
-                        onMigrateLegacyVrcxData={
-                            utilities.onMigrateLegacyVrcxData
-                        }
-                    />
+                        onClick={utilities.onMigrateLegacyVrcxData}
+                    >
+                        <DatabaseIcon data-icon="inline-start" />
+                        {t(
+                            'view.settings.advanced.advanced.database_cleanup.legacy_migration'
+                        )}
+                    </Button>
                 </div>
             </div>
             <LoginPageFooter

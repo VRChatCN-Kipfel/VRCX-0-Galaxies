@@ -1,7 +1,7 @@
 import {
     captureNotificationScope,
     type NotificationOperationScope
-} from '@/state/vrcNotificationStore';
+} from '@/services/vrcNotificationService';
 
 type Reconcile = { scope: NotificationOperationScope; source: 'vrcc' };
 const listeners = new Set<(event: Reconcile) => void>();

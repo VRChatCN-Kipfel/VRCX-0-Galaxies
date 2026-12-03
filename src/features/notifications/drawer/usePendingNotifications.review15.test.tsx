@@ -3,8 +3,8 @@ import { act, cleanup, renderHook, waitFor } from '@testing-library/react';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 
 import type { queryPendingNotifications } from '@/repositories/notificationPersistenceRepository';
+import { resetVrcNotificationState } from '@/services/vrcNotificationService';
 import { useRuntimeStore } from '@/state/runtimeStore';
-import { useVrcNotificationStore } from '@/state/vrcNotificationStore';
 
 import { usePendingNotifications } from './usePendingNotifications';
 
@@ -50,13 +50,13 @@ function auth(currentUserId = userId, currentUserEndpoint = 'https://a') {
         .setAuthBootstrap({ currentUserId, currentUserEndpoint });
 }
 beforeEach(() => {
-    useVrcNotificationStore.getState().resetVrcNotificationState();
+    resetVrcNotificationState();
     auth();
     mocks.query.mockResolvedValue(response());
 });
 afterEach(() => {
     cleanup();
-    useVrcNotificationStore.getState().resetVrcNotificationState();
+    resetVrcNotificationState();
     vi.resetAllMocks();
 });
 
@@ -126,8 +126,7 @@ it.each(['account', 'endpoint', 'generation'] as const)(
             } else if (kind === 'endpoint') {
                 auth(userId, 'https://b');
                 auth();
-            } else
-                useVrcNotificationStore.getState().resetVrcNotificationState();
+            } else resetVrcNotificationState();
         });
         const pending = defer();
         const reopened = renderHook(() =>
@@ -178,7 +177,7 @@ it('review15: ignores late pre-ABA results and clears metadata on mounted source
     expect(result.current.queriedAt).toBe('');
     await act(async () => next.resolve(response(9)));
     const epoch = defer();
-    act(() => useVrcNotificationStore.getState().resetVrcNotificationState());
+    act(() => resetVrcNotificationState());
     expect(result.current.totalCount).toBe(0);
     expect(result.current.queriedAt).toBe('');
     await act(async () => epoch.resolve(response(10)));

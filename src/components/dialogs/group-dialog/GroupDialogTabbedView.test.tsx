@@ -25,8 +25,14 @@ const mocks = vi.hoisted(() => ({
     getFollowingGroupCalendars: vi.fn(),
     getGroupCalendar: vi.fn(),
     getAllGroupPosts: vi.fn(),
+    refreshInstances: vi.fn(),
     navigate: vi.fn(),
     recordToolOpen: vi.fn()
+}));
+
+vi.mock('@/platform/tauri/bindings', async (importOriginal) => ({
+    ...(await importOriginal<typeof import('@/platform/tauri/bindings')>()),
+    commands: { appRuntimeGroupInstancesRefresh: mocks.refreshInstances }
 }));
 
 vi.mock('react-router', () => ({
@@ -135,7 +141,16 @@ vi.mock('./GroupDialogTabPanels', () => ({
         tabModel: GroupDialogTabModel;
     }) => (
         <div>
-            <span>{tabModel.activeTab}</span>
+            <span data-testid="active-tab">{tabModel.activeTab}</span>
+            <span data-testid="tabs">
+                {tabModel.tabs.map((tab) => tab.value).join(',')}
+            </span>
+            <button onClick={() => tabCommands.onChangeTab('instances')}>
+                Open instances
+            </button>
+            <button onClick={() => void tabCommands.onRefreshInstances()}>
+                Refresh instances
+            </button>
             <span>{tabModel.announcement?.title}</span>
             <span data-testid="posts-status">
                 {tabModel.remoteStatus.posts}
@@ -270,9 +285,13 @@ function renderWithQuery(ui: ReactElement) {
     const client = new QueryClient({
         defaultOptions: { queries: { retry: false, gcTime: 0 } }
     });
-    return testingLibraryRender(
-        <QueryClientProvider client={client}>{ui}</QueryClientProvider>
-    );
+    return testingLibraryRender(ui, {
+        wrapper: ({ children }) => (
+            <QueryClientProvider client={client}>
+                {children}
+            </QueryClientProvider>
+        )
+    });
 }
 
 describe('GroupDialogTabbedView profile editing', () => {
@@ -442,6 +461,49 @@ describe('GroupDialogTabbedView remote loading', () => {
         expect(
             await screen.findByText('Recovered announcement')
         ).not.toBeNull();
+    });
+
+    it('keeps the selected instances tab on nonempty-to-empty rerender and refreshes instances, not profile', async () => {
+        mocks.refreshInstances.mockResolvedValue(undefined);
+        const view = renderWithQuery(
+            <GroupDialogTabbedView
+                groupControls={groupControls}
+                groupResource={{
+                    ...groupResource,
+                    activeInstances: [
+                        {
+                            id: 'instance_one',
+                            friendCount: 0,
+                            instanceId: 'one',
+                            location: 'wrld_one:one',
+                            ref: {},
+                            tag: 'wrld_one:one',
+                            users: [],
+                            worldId: 'wrld_one'
+                        }
+                    ]
+                }}
+                groupView={groupView}
+            />
+        );
+        fireEvent.click(screen.getByRole('button', { name: 'Open instances' }));
+        expect(screen.getByTestId('active-tab').textContent).toBe('instances');
+        view.rerender(
+            <GroupDialogTabbedView
+                groupControls={groupControls}
+                groupResource={{ ...groupResource, activeInstances: [] }}
+                groupView={groupView}
+            />
+        );
+        expect(screen.getByTestId('active-tab').textContent).toBe('instances');
+        expect(screen.getByTestId('tabs').textContent).toContain('instances');
+        fireEvent.click(
+            screen.getByRole('button', { name: 'Refresh instances' })
+        );
+        await waitFor(() =>
+            expect(mocks.refreshInstances).toHaveBeenCalledOnce()
+        );
+        expect(groupControls.onRefresh).not.toHaveBeenCalled();
     });
 
     it('loads following calendars only after opening the Events tab', async () => {

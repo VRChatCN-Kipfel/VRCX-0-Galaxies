@@ -9,6 +9,10 @@ import {
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 
 import type { NotificationRow } from '@/repositories/notificationPersistenceRepository';
+import {
+    resetVrcNotificationState,
+    upsertVrcNotification
+} from '@/services/vrcNotificationService';
 import { useRuntimeStore } from '@/state/runtimeStore';
 import { useVrcNotificationStore } from '@/state/vrcNotificationStore';
 
@@ -92,7 +96,7 @@ beforeEach(() => {
 });
 afterEach(() => {
     cleanup();
-    useVrcNotificationStore.getState().resetVrcNotificationState();
+    resetVrcNotificationState();
     vi.resetAllMocks();
     vi.useRealTimers();
 });
@@ -106,7 +110,7 @@ it('review5: coalesces arrivals into one latest-page reload without a render loo
     act(() => {
         for (let id = 302; id <= 305; id++) {
             databaseRows.unshift(row(id));
-            useVrcNotificationStore.getState().upsertNotification(row(id));
+            upsertVrcNotification(row(id));
         }
     });
     await flush(200);
@@ -136,7 +140,7 @@ it('review5: keeps an older bounded window/cursor and exposes new-latest hint wi
     const ids = result.current.rows.map((item) => item.id);
     act(() => {
         databaseRows.unshift(row(302));
-        useVrcNotificationStore.getState().upsertNotification(row(302));
+        upsertVrcNotification(row(302));
     });
     await flush(200);
     expect(result.current.totalCount).toBe(302);
@@ -193,7 +197,7 @@ it('review5: List preserves old-page scroll on arrival and returns to latest onl
     root.scrollTop = 500;
     act(() => {
         databaseRows.unshift(row(302));
-        useVrcNotificationStore.getState().upsertNotification(row(302));
+        upsertVrcNotification(row(302));
     });
     await flush(200);
     expect(root.scrollTop).toBe(500);

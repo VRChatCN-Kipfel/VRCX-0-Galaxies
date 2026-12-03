@@ -6,6 +6,7 @@ import {
     queryVrccNotifications,
     type NotificationRow
 } from '@/repositories/notificationPersistenceRepository';
+import { resetVrcNotificationState } from '@/services/vrcNotificationService';
 
 import { useVrccNotificationHistory } from './useVrccNotificationHistory';
 vi.mock('@/repositories/notificationPersistenceRepository', () => ({
@@ -524,4 +525,46 @@ it('checks revisions received while the initial latest page is pending', async (
     });
     await waitFor(() => expect(result.current.hasNewLatest).toBe(true));
     expect(result.current.rows[0].id).toBe('old');
+});
+
+it('invalidates history pages and late results when service resets the same account generation', async () => {
+    const rows = makeRows(1);
+    database(rows);
+    const renderedRows: NotificationRow[][] = [];
+    const { result } = renderHook(() => {
+        const value = useVrccNotificationHistory('usr_1', true, revision);
+        renderedRows.push(value.rows);
+        return value;
+    });
+    await waitFor(() => expect(result.current.status).toBe('ready'));
+    let staleDone!: (rows: NotificationRow[]) => void;
+    let freshDone!: (rows: NotificationRow[]) => void;
+    vi.mocked(queryVrccNotifications)
+        .mockImplementationOnce(
+            () =>
+                new Promise((resolve) => {
+                    staleDone = resolve;
+                })
+        )
+        .mockImplementationOnce(
+            () =>
+                new Promise((resolve) => {
+                    freshDone = resolve;
+                })
+        );
+    let stale!: Promise<void>;
+    act(() => {
+        stale = result.current.reloadLatest();
+    });
+    renderedRows.length = 0;
+    act(() => resetVrcNotificationState());
+    expect(renderedRows.every((rows) => rows.length === 0)).toBe(true);
+    expect(result.current.rows).toEqual([]);
+    await act(async () => {
+        staleDone([{ ...rows[0], id: 'stale' }]);
+        await stale;
+    });
+    expect(result.current.rows).toEqual([]);
+    await act(async () => freshDone([{ ...rows[0], id: 'fresh' }]));
+    expect(result.current.rows[0].id).toBe('fresh');
 });

@@ -3,11 +3,11 @@
 import { useEffect } from 'react';
 
 import i18n from '@/services/i18nService';
+import { setVrcNotificationCenterOpen } from '@/services/vrcNotificationService';
 import { openVrccTab } from '@/shared/utils/vrccNavigation';
 import { useRuntimeStore } from '@/state/runtimeStore';
 import { useVrccFirstRunStore } from '@/state/vrccFirstRunStore';
 import { useVrccForceAnnouncementStore } from '@/state/vrccForceAnnouncementStore';
-import { useVrcNotificationStore } from '@/state/vrcNotificationStore';
 
 import { retranslateTour, startTour, stopTour } from './tour/vrccTour';
 import { buildVrccTour } from './tour/vrccTourSteps';
@@ -96,7 +96,7 @@ export function VrccFirstRunHost() {
             record('seen');
             state.closeManual();
             // Esc 中途退出通知步骤时，也收起导览打开的抽屉。
-            useVrcNotificationStore.getState().setCenterOpen(false);
+            setVrcNotificationCenterOpen(false);
         });
     };
 

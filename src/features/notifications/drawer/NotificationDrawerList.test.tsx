@@ -79,10 +79,9 @@ afterEach(() => {
     history.hasNewLatest = false;
     vi.clearAllMocks();
     rowRenders.ids.length = 0;
-    // 翻页状态是全局 store 的：每个用例自己设，跑完必须还原。
+    // 全局来源/角标与独立历史窗口分别还原。
     useVrcNotificationStore.setState({
         centerSource: 'vrchat',
-        historyStatus: 'idle',
         rows: [],
         unseenCount: 0,
         vrccUnseenCount: 0
@@ -386,7 +385,7 @@ describe('NotificationDrawerList', () => {
     });
 
     it('marks the end of the history once paging runs out of older rows', () => {
-        useVrcNotificationStore.setState({ historyStatus: 'done' });
+        history.done = true;
         renderDrawer([activity('not_reply_1', 3)]);
 
         expect(
@@ -397,8 +396,8 @@ describe('NotificationDrawerList', () => {
         ).toBeNull();
     });
 
-    it('does not consume the legacy store paging status in the local fallback', () => {
-        useVrcNotificationStore.setState({ historyStatus: 'loading' });
+    it('keeps local fallback independent from an inactive history window loading state', () => {
+        history.status = 'loading';
         renderDrawer([activity('not_reply_1', 3)]);
 
         expect(

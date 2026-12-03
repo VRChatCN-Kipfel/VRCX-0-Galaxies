@@ -185,7 +185,7 @@ function unwrapVrchatNotificationResponse<TJson = NotificationRecord>(
     });
 }
 
-async function queryNotifications({
+export async function queryNotifications({
     userId,
     search = '',
     source = '',
@@ -498,5 +498,4 @@ const notificationPersistenceRepository = Object.freeze({
     updateNotificationExpired
 });
 
-export { queryNotifications };
 export default notificationPersistenceRepository;

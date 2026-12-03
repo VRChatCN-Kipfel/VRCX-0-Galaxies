@@ -3,8 +3,8 @@ import { act, cleanup, renderHook } from '@testing-library/react';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 
 import type { NotificationRow } from '@/repositories/notificationPersistenceRepository';
+import { resetVrcNotificationState } from '@/services/vrcNotificationService';
 import { useRuntimeStore } from '@/state/runtimeStore';
-import { useVrcNotificationStore } from '@/state/vrcNotificationStore';
 
 import { usePendingNotifications } from './usePendingNotifications';
 
@@ -62,7 +62,7 @@ beforeEach(() => {
 });
 afterEach(() => {
     cleanup();
-    useVrcNotificationStore.getState().resetVrcNotificationState();
+    resetVrcNotificationState();
     vi.resetAllMocks();
     vi.useRealTimers();
 });

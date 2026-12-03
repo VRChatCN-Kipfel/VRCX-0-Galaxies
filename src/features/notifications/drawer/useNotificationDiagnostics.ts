@@ -1,11 +1,19 @@
-import { useCallback, useEffect, useRef, useState } from 'react';
+import {
+    useCallback,
+    useEffect,
+    useLayoutEffect,
+    useRef,
+    useState,
+    useSyncExternalStore
+} from 'react';
 
 import { queryNotificationDiagnostics } from '@/repositories/notificationPersistenceRepository';
-import { useRuntimeStore } from '@/state/runtimeStore';
 import {
-    captureNotificationScope,
-    useVrcNotificationStore
-} from '@/state/vrcNotificationStore';
+    getNotificationScopeGeneration,
+    subscribeNotificationScope
+} from '@/services/vrcNotificationService';
+import { captureNotificationScope } from '@/services/vrcNotificationService';
+import { useRuntimeStore } from '@/state/runtimeStore';
 
 export const NOTIFICATION_DIAGNOSTICS_THROTTLE_MS = 30_000;
 export type NotificationDiagnostics = Awaited<
@@ -32,8 +40,9 @@ export function useNotificationDiagnostics(
     const endpoint = useRuntimeStore((state) => state.auth.currentUserEndpoint);
     const authUserId = useRuntimeStore((state) => state.auth.currentUserId);
     // Reset increments the notification generation even if the same account logs back in.
-    const scopeGeneration = useVrcNotificationStore(
-        () => captureNotificationScope()?.generation ?? -1
+    const scopeGeneration = useSyncExternalStore(
+        subscribeNotificationScope,
+        getNotificationScopeGeneration
     );
     const scopeKey = JSON.stringify([
         userId,
@@ -42,12 +51,19 @@ export function useNotificationDiagnostics(
         scopeGeneration,
         enabled
     ]);
-    const active = useRef({ scopeKey, epoch: 0 });
-    if (active.current.scopeKey !== scopeKey)
-        active.current = { scopeKey, epoch: active.current.epoch + 1 };
-    const epoch = active.current.epoch;
+    const [identity, setIdentity] = useState({ scopeKey, epoch: 0 });
+    if (identity.scopeKey !== scopeKey) {
+        setIdentity({ scopeKey, epoch: identity.epoch + 1 });
+    }
+    const epoch = identity.epoch;
+    const active = useRef(identity);
+    useLayoutEffect(() => {
+        active.current = identity;
+    }, [identity]);
     const revisionRef = useRef(revision);
-    revisionRef.current = revision;
+    useLayoutEffect(() => {
+        revisionRef.current = revision;
+    }, [revision]);
     const control = useRef<{
         markDirty(): void;
         retry(): void;

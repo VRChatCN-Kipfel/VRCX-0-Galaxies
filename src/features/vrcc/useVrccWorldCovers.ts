@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: MPL-2.0
 
-import { useEffect, useMemo, useRef, useState } from 'react';
+import { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 
 import {
     prefetchVrccWorldCovers,
@@ -60,7 +60,9 @@ export function useVrccWorldCovers(
 
     // 可见集合变化很频繁，不能进 effect 依赖——只在「开始预载」的那一刻读一次。
     const visibleRef = useRef(visibleIds);
-    visibleRef.current = visibleIds;
+    useLayoutEffect(() => {
+        visibleRef.current = visibleIds;
+    }, [visibleIds]);
 
     const generationRef = useRef(0);
 

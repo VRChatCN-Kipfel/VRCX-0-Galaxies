@@ -54,23 +54,14 @@ vi.mock('@/state/modalStore', () => ({
         })
 }));
 
-vi.mock('@/state/vrcNotificationStore', () => ({
+vi.mock('@/services/vrcNotificationService', () => ({
     captureNotificationScope: () => ({
         currentUserId: 'usr_self',
         currentUserEndpoint: 'endpoint',
         generation: 0
     }),
-    useVrcNotificationStore: Object.assign(
-        (
-            selector: (state: {
-                markNotificationRead: typeof mocks.markSeen;
-            }) => unknown
-        ) =>
-            selector({
-                markNotificationRead: mocks.markSeen
-            }),
-        { getState: () => ({ removeNotification: mocks.removeNotification }) }
-    )
+    removeVrcNotification: mocks.removeNotification,
+    markVrcNotificationRead: mocks.markSeen
 }));
 
 vi.mock('@/repositories/notificationPersistenceRepository', () => ({

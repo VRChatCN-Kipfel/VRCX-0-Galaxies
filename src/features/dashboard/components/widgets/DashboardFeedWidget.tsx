@@ -11,11 +11,12 @@ import { useTranslation } from 'react-i18next';
 import { useShallow } from 'zustand/react/shallow';
 
 import { AffinityBadge } from '@/components/affinity/AffinityBadge';
+import { FeedPersistenceDisabledIndicator } from '@/components/feed/FeedPersistenceDisabledIndicator';
 import type { FeedRow } from '@/components/feed/feedTypes';
+import { useFeedGroupedFriendIds } from '@/components/feed/useFeedGroupedFriendIds';
+import { useFeedHiddenUserFilters } from '@/components/feed/useFeedHiddenUserFilters';
 import { buildFavoriteIdSet } from '@/domain/favorites/favoriteIdSet';
 import type { FeedReadModelResult } from '@/domain/feed/readModel';
-import { FeedPersistenceDisabledIndicator } from '@/features/feed/components/FeedPersistenceDisabledIndicator';
-import { useFeedHiddenUserFilters } from '@/features/feed/useFeedHiddenUserFilters';
 import { userFacingErrorMessage } from '@/lib/errorDisplay';
 import {
     FEED_FILTER_TYPES,
@@ -23,6 +24,7 @@ import {
 } from '@/repositories/feedRepository';
 import type { FeedFilterType } from '@/repositories/feedRepository';
 import feedRepository from '@/repositories/feedRepository';
+import { bootstrapFavorites } from '@/services/favoriteBootstrapService';
 import { mergeFeedRowsWithSnapshot } from '@/services/feedLiveMergeService';
 import { normalizeString } from '@/shared/utils/string';
 import { useFavoriteStore } from '@/state/favoriteStore';
@@ -30,6 +32,7 @@ import { useFeedLiveStore } from '@/state/feedLiveStore';
 import { useFriendRosterStore } from '@/state/friendRosterStore';
 import { usePreferencesStore } from '@/state/preferencesStore';
 import { useRuntimeStore } from '@/state/runtimeStore';
+import { useSessionStore } from '@/state/sessionStore';
 import { HintTooltip } from '@/ui/hint-tooltip';
 import { Button } from '@/ui/shadcn/button';
 import {
@@ -66,12 +69,14 @@ export function DashboardFeedWidget({
     configUpdater = null
 }: DashboardFeedWidgetProps) {
     const { t } = useTranslation();
-    const { currentUserId, addGameLogEventCount } = useRuntimeStore(
-        useShallow((state) => ({
-            currentUserId: state.auth.currentUserId,
-            addGameLogEventCount: state.runtimeEvents.addGameLogEvent.count
-        }))
-    );
+    const { currentUserId, currentEndpoint, addGameLogEventCount } =
+        useRuntimeStore(
+            useShallow((state) => ({
+                currentUserId: state.auth.currentUserId,
+                currentEndpoint: state.auth.currentUserEndpoint,
+                addGameLogEventCount: state.runtimeEvents.addGameLogEvent.count
+            }))
+        );
     const { liveFeedEntries, liveFeedPatches, liveFeedVersion } =
         useFeedLiveStore(
             useShallow((state) => ({
@@ -80,11 +85,23 @@ export function DashboardFeedWidget({
                 liveFeedVersion: state.version
             }))
         );
-    const { remoteFavoriteFriendIds, localFriendFavorites } = useFavoriteStore(
+    const {
+        remoteFavoriteFriendIds,
+        localFriendFavorites,
+        favoritesLoadStatus,
+        favoritesError
+    } = useFavoriteStore(
         useShallow((state) => ({
             remoteFavoriteFriendIds: state.favoriteFriendIds,
-            localFriendFavorites: state.localFriendFavorites
+            localFriendFavorites: state.localFriendFavorites,
+            favoritesLoadStatus: state.loadStatus,
+            favoritesError: state.detail
         }))
+    );
+    const favoritesOnly = config.favoritesOnly === true;
+    const favoriteUserIds = useFeedGroupedFriendIds(favoritesOnly);
+    const isFavoritesLoaded = useSessionStore(
+        (state) => state.isFavoritesLoaded
     );
     const friendsById = useFriendRosterStore((state) => state.friendsById);
     const feedPersistenceDisabled = usePreferencesStore(
@@ -116,6 +133,59 @@ export function DashboardFeedWidget({
         () => buildFavoriteIdSet(remoteFavoriteFriendIds, localFriendFavorites),
         [localFriendFavorites, remoteFavoriteFriendIds]
     );
+
+    const awaitingFavorites = favoritesOnly && !isFavoritesLoaded;
+    const favoritesFailed =
+        awaitingFavorites && favoritesLoadStatus === 'error';
+    const [favoritesRetryError, setFavoritesRetryError] = useState('');
+    const [favoritesRetrying, setFavoritesRetrying] = useState(false);
+
+    const favoritesRetryIdRef = useRef(0);
+    useEffect(() => {
+        favoritesRetryIdRef.current += 1;
+        setFavoritesRetryError('');
+        setFavoritesRetrying(false);
+        return () => {
+            favoritesRetryIdRef.current += 1;
+        };
+    }, [currentUserId, currentEndpoint]);
+
+    useEffect(() => {
+        if (isFavoritesLoaded || favoritesLoadStatus === 'running') {
+            setFavoritesRetryError('');
+        }
+    }, [isFavoritesLoaded, favoritesLoadStatus]);
+
+    async function retryFavorites() {
+        if (favoritesRetrying) return;
+        setFavoritesRetrying(true);
+        setFavoritesRetryError('');
+        const { auth } = useRuntimeStore.getState();
+        const requestId = ++favoritesRetryIdRef.current;
+        const isCurrent = () => {
+            const currentAuth = useRuntimeStore.getState().auth;
+            return (
+                favoritesRetryIdRef.current === requestId &&
+                currentAuth.currentUserId === auth.currentUserId &&
+                currentAuth.currentUserEndpoint === auth.currentUserEndpoint
+            );
+        };
+        try {
+            await bootstrapFavorites({
+                userId: auth.currentUserId || '',
+                endpoint: auth.currentUserEndpoint,
+                currentUserSnapshot: auth.currentUserSnapshot
+            });
+        } catch (error) {
+            if (isCurrent()) {
+                setFavoritesRetryError(
+                    userFacingErrorMessage(error, 'Failed to load favorites.')
+                );
+            }
+        } finally {
+            if (isCurrent()) setFavoritesRetrying(false);
+        }
+    }
 
     useEffect(() => {
         liveFeedSnapshotRef.current = {
@@ -162,6 +232,8 @@ export function DashboardFeedWidget({
                         filters: activeFilters,
                         excludedFavoriteUserIds: excludedUserIds,
                         locationHiddenUserIds,
+                        favoriteUserIds,
+                        favoritesOnly,
                         maxRows: FEED_WIDGET_MAX_ROWS
                     }),
                     liveEntries: liveFeedSnapshot.entries,
@@ -183,7 +255,14 @@ export function DashboardFeedWidget({
             }
             return null;
         },
-        [activeFilters, currentUserId, excludedUserIds, locationHiddenUserIds]
+        [
+            activeFilters,
+            currentUserId,
+            excludedUserIds,
+            favoriteUserIds,
+            favoritesOnly,
+            locationHiddenUserIds
+        ]
     );
 
     const prepareWidgetRowsForCommit = useCallback(
@@ -221,12 +300,19 @@ export function DashboardFeedWidget({
     useEffect(() => {
         let active = true;
 
-        if (!currentUserId) {
+        if (!currentUserId || awaitingFavorites) {
             lastLiveFeedSequenceRef.current =
                 liveFeedSnapshotRef.current.version;
+            rowsRef.current = [];
             setRows([]);
-            setLoadStatus('idle');
-            setDetail('');
+            setLoadStatus(
+                awaitingFavorites
+                    ? favoritesFailed
+                        ? 'error'
+                        : 'running'
+                    : 'idle'
+            );
+            setDetail(favoritesFailed ? favoritesError : '');
             return () => {
                 active = false;
             };
@@ -243,6 +329,8 @@ export function DashboardFeedWidget({
                 filters: activeFilters,
                 excludedFavoriteUserIds: excludedUserIds,
                 locationHiddenUserIds,
+                favoriteUserIds,
+                favoritesOnly,
                 maxRows: FEED_WIDGET_MAX_ROWS
             })
             .then(async (result) => {
@@ -294,8 +382,13 @@ export function DashboardFeedWidget({
     }, [
         activeFilters,
         addGameLogEventCount,
+        awaitingFavorites,
+        favoritesFailed,
+        favoritesError,
         currentUserId,
         excludedUserIds,
+        favoriteUserIds,
+        favoritesOnly,
         feedPersistenceDisabled,
         locationHiddenUserIds,
         mergeWidgetRowsWithLatestLive,
@@ -306,6 +399,7 @@ export function DashboardFeedWidget({
         liveMergeRequestIdRef.current += 1;
         if (
             !currentUserId ||
+            awaitingFavorites ||
             liveFeedVersion <= lastLiveFeedSequenceRef.current
         ) {
             return;
@@ -342,6 +436,7 @@ export function DashboardFeedWidget({
             });
     }, [
         activeFilters,
+        awaitingFavorites,
         currentUserId,
         liveFeedEntries,
         liveFeedPatches,
@@ -351,16 +446,18 @@ export function DashboardFeedWidget({
 
     const annotatedRows = useMemo(
         () =>
-            rows.map((row): DashboardFeedWidgetRow => {
-                const normalizedUserId = normalizeString(row?.userId);
-                return {
-                    ...row,
-                    isFavorite: normalizedUserId
-                        ? favoriteIdSet.has(normalizedUserId)
-                        : false
-                };
-            }),
-        [favoriteIdSet, rows]
+            (awaitingFavorites ? [] : rows).map(
+                (row): DashboardFeedWidgetRow => {
+                    const normalizedUserId = normalizeString(row?.userId);
+                    return {
+                        ...row,
+                        isFavorite: normalizedUserId
+                            ? favoriteIdSet.has(normalizedUserId)
+                            : false
+                    };
+                }
+            ),
+        [awaitingFavorites, favoriteIdSet, rows]
     );
 
     const showType = Boolean(config.showType);
@@ -376,6 +473,21 @@ export function DashboardFeedWidget({
                 />
             </HintTooltip>
             <DropdownMenuContent align="end" className="w-48">
+                <DropdownMenuGroup>
+                    <DropdownMenuCheckboxItem
+                        checked={favoritesOnly}
+                        onClick={(event) => event.preventDefault()}
+                        onCheckedChange={(checked) =>
+                            configUpdater({
+                                ...config,
+                                favoritesOnly: checked === true
+                            })
+                        }
+                    >
+                        {t('view.feed.toolbar.grouped_friends_only')}
+                    </DropdownMenuCheckboxItem>
+                </DropdownMenuGroup>
+                <DropdownMenuSeparator />
                 <DropdownMenuGroup>
                     {FEED_FILTER_TYPES.map((filterType) => (
                         <DropdownMenuCheckboxItem
@@ -445,7 +557,38 @@ export function DashboardFeedWidget({
         );
     }
 
-    if (loadStatus === 'error') {
+    if (
+        awaitingFavorites &&
+        !favoritesRetrying &&
+        favoritesLoadStatus !== 'running' &&
+        (favoritesFailed || favoritesRetryError)
+    ) {
+        return renderShell(
+            <DashboardWidgetEmptyState
+                title={t('view.dashboard.error.feed_widget_failed')}
+                description={
+                    <>
+                        <span role="alert">
+                            {userFacingErrorMessage(
+                                favoritesRetryError || favoritesError,
+                                'Failed to load favorites.'
+                            )}
+                        </span>
+                        <Button
+                            type="button"
+                            variant="outline"
+                            size="sm"
+                            onClick={() => void retryFavorites()}
+                        >
+                            {t('common.action.retry')}
+                        </Button>
+                    </>
+                }
+            />
+        );
+    }
+
+    if (loadStatus === 'error' && !awaitingFavorites) {
         return renderShell(
             <DashboardWidgetEmptyState
                 title={t('view.dashboard.error.feed_widget_failed')}
@@ -457,7 +600,10 @@ export function DashboardFeedWidget({
         );
     }
 
-    if (loadStatus === 'running' && annotatedRows.length === 0) {
+    if (
+        (awaitingFavorites || loadStatus === 'running') &&
+        annotatedRows.length === 0
+    ) {
         return renderShell(
             <div className="text-muted-foreground flex min-h-[180px] flex-1 items-center justify-center gap-2 text-sm">
                 <Spinner />
