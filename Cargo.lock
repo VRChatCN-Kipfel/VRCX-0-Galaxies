@@ -9814,7 +9814,10 @@ dependencies = [
 name = "vrcx-0-integrations"
 version = "0.1.0"
 dependencies = [
+ "brotli",
+ "flate2",
  "futures-util",
+ "percent-encoding",
  "reqwest",
  "serde",
  "serde_json",
@@ -9825,6 +9828,7 @@ dependencies = [
  "vrcx-0-contracts",
  "vrcx-0-core",
  "vrcx-0-logger-protocol",
+ "zstd",
 ]
 
 [[package]]

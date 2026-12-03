@@ -163,6 +163,7 @@ jobs:
                   TAURI_SIGNING_PRIVATE_KEY_PASSWORD: ${{ secrets.TAURI_UPDATER_PRIVATE_KEY_PASSWORD }}
                   TAURI_UPDATER_PUBLIC_KEY: ${{ vars.TAURI_UPDATER_PUBLIC_KEY }}
                   VRCX_0_WEBKIT_BUILD_TARGET: ${{ matrix.webkit_build_target }}
+                  VRCX_0_TELEMETRY_VERSION_SUFFIX: ${{ vars.VRCX_0_TELEMETRY_VERSION_SUFFIX }}
                   # `option_env!` 在编译期读取；cargo 会把它的值算进指纹，
                   # 所以命中缓存时也会正确地重编（实测：同一 target 目录，
                   # 设/清变量各重编一次，产物里的字符串跟着变）。
@@ -433,6 +434,7 @@ jobs:
               env:
                   TAURI_SIGNING_PRIVATE_KEY: ${{ secrets.TAURI_UPDATER_PRIVATE_KEY }}
                   TAURI_SIGNING_PRIVATE_KEY_PASSWORD: ${{ secrets.TAURI_UPDATER_PRIVATE_KEY_PASSWORD }}
+                  VRCX_0_TELEMETRY_VERSION_SUFFIX: ${{ vars.VRCX_0_TELEMETRY_VERSION_SUFFIX }}
                   VRCC_CLIENT_ID: ${{ secrets.VRCC_CLIENT_ID }}
               run: npm run tauri:build -- --bundles nsis
 
