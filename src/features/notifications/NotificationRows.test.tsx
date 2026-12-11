@@ -510,6 +510,7 @@ describe('VRCC notification rows', () => {
     it('keeps the source target link and marks the read action as local', async () => {
         renderTextNotification('page', {
             id: 'vrcc_7',
+            source: 'vrcc',
             type: 'vrcc.notice',
             version: 2,
             senderUserId: '',
@@ -549,24 +550,30 @@ describe('VRCC notification rows', () => {
         (surface) => {
             it.each([
                 {
+                    source: 'vrcc',
                     type: 'vrcc.notice',
+                    eventKind: 'cross',
                     message: '刚刚有一颗星和你星轨相交。',
                     label: 'vrcc.tab.crossings',
                     target: 'crossings'
                 },
                 {
-                    type: 'vrcc.note.map',
+                    source: 'vrcc',
+                    type: 'vrcc.notice',
+                    eventKind: 'map',
                     message: 'Map reminder',
                     label: 'vrcc.tab.maps',
                     target: 'maps'
                 }
             ])(
                 'opens the precise $target target and keeps read local',
-                async ({ type, message, label, target }) => {
+                async ({ source, type, eventKind, message, label, target }) => {
                     renderTextNotification(surface, {
                         id: `vrcc_${surface}_${target}`,
                         version: 2,
+                        source,
                         type,
+                        eventKind,
                         message,
                         link: 'vrcc:notifications',
                         seen: false

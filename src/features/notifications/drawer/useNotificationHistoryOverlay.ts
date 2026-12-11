@@ -122,6 +122,9 @@ export function useNotificationHistoryOverlay(
                     ? {
                           ...row,
                           ...current,
+                          // 来源和事件种类由当前数据库窗口决定。
+                          source: row.source ?? current.source,
+                          eventKind: row.eventKind ?? current.eventKind,
                           // A bounded persisted reconcile may be newer than the
                           // limited store snapshot. Do not revive its old red dot.
                           seen: row.seen === true ? true : current.seen,

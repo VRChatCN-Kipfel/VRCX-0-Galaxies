@@ -54,12 +54,14 @@ function setup() {
     );
     const db = Array.from({ length: 102 }, (_, i) => ({
         id: `vrcc_${String(102 - i).padStart(4, '0')}`,
+        source: 'vrcc',
         type: 'vrcc.notice',
         createdAt: at,
         message: i % 2 ? `alpha ${i}` : `unmatched ${i}`
     }));
     db.push({
         id: 'beta',
+        source: 'vrcc',
         type: 'vrcc.notice',
         createdAt: at,
         message: 'beta only'
@@ -75,7 +77,14 @@ function setup() {
                 .slice(0, limit)
     );
     useVrcNotificationStore.setState({
-        rows: [{ id: 'store', type: 'vrcc.notice', message: 'store unmatched' }]
+        rows: [
+            {
+                id: 'store',
+                source: 'vrcc',
+                type: 'vrcc.notice',
+                message: 'store unmatched'
+            }
+        ]
     });
     const result = render(
         <NotificationDrawerList
@@ -163,6 +172,7 @@ it('continues matching search pages with before and clears the window immediatel
         resolveBeta([
             {
                 id: 'beta',
+                source: 'vrcc',
                 type: 'vrcc.notice',
                 createdAt: at,
                 message: 'beta only'
@@ -172,84 +182,37 @@ it('continues matching search pages with before and clears the window immediatel
     expect(screen.getByText('beta only')).toBeTruthy();
     expect(screen.queryByText('alpha 1')).toBeNull();
 });
-it('stops observer initial callbacks after five older raw pages with one category match per page', async () => {
+it('uses a single short backend page for a sparse category', async () => {
     setup();
     await waitFor(() => expect(screen.queryByRole('status')).toBeNull());
-    const db = Array.from({ length: 650 }, (_, i) => ({
-        id: `sparse_${String(650 - i).padStart(4, '0')}`,
-        type: i % 50 === 0 ? 'vrcc.note.map' : 'vrcc.note.mutual',
-        createdAt: at,
-        message: `sparse ${i}`
-    }));
-    vi.mocked(queryVrccNotifications).mockClear();
-    vi.mocked(queryVrccNotifications).mockImplementation(
-        async ({ before, limit = 50 }) =>
-            db.filter((row) => !before || row.id < before.id).slice(0, limit)
-    );
-    vi.stubGlobal(
-        'IntersectionObserver',
-        class {
-            connected = true;
-            callback: IntersectionObserverCallback;
-            constructor(callback: IntersectionObserverCallback) {
-                this.callback = callback;
-            }
-            observe() {
-                // Real observers issue an initial visible callback on each
-                // ready-page reattachment, even without a new scroll gesture.
-                queueMicrotask(() => {
-                    if (this.connected)
-                        this.callback(
-                            [
-                                {
-                                    isIntersecting: true
-                                } as IntersectionObserverEntry
-                            ],
-                            this as unknown as IntersectionObserver
-                        );
-                });
-            }
-            disconnect() {
-                this.connected = false;
-            }
+    const queries = vi.mocked(queryVrccNotifications);
+    queries.mockClear();
+    queries.mockResolvedValueOnce([
+        {
+            id: 'vrcc_map',
+            source: 'vrcc',
+            type: 'vrcc.notice',
+            eventKind: 'map',
+            createdAt: at,
+            message: 'filtered map'
         }
-    );
-    search('sparse');
+    ]);
     fireEvent.click(
         screen.getByRole('button', {
             name: 'side_panel.notification_center.vrcc_filter.maps'
         })
     );
-    await waitFor(() => {
-        expect(vi.mocked(queryVrccNotifications)).toHaveBeenCalledTimes(6);
-        expect(screen.queryByRole('status')).toBeNull();
+    expect(screen.queryByText('unmatched 0')).toBeNull();
+    await waitFor(() => expect(screen.getByText('filtered map')).toBeTruthy());
+    expect(queries).toHaveBeenCalledExactlyOnceWith({
+        userId: 'usr_test',
+        vrccKinds: ['map'],
+        before: undefined,
+        limit: 50
     });
     expect(
-        vi
-            .mocked(queryVrccNotifications)
-            .mock.calls.filter(([query]) => query.before)
-    ).toHaveLength(5);
-    // A full raw page remains not-done despite only one displayed category hit.
-    expect(
-        screen.queryByText('side_panel.notification_center.no_more_history')
-    ).toBeNull();
-    expect(
-        screen.queryByText(
-            'side_panel.notification_center.vrcc_filter.search_empty'
-        )
-    ).toBeNull();
-    expect(
-        screen.getByRole('button', {
-            name: 'side_panel.notification_center.loading_older'
-        })
+        screen.getByText('side_panel.notification_center.no_more_history')
     ).toBeTruthy();
-    expect(
-        screen.getByRole('button', {
-            name: 'table.pagination.previous'
-        })
-    ).toBeTruthy();
-    await act(async () => {});
-    expect(vi.mocked(queryVrccNotifications)).toHaveBeenCalledTimes(6);
 });
 
 it('distinguishes search failure from empty, retries the keyword, and clears search back to history', async () => {

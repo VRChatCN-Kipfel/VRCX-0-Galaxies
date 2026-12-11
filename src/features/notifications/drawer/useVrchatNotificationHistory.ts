@@ -16,6 +16,7 @@ export function useVrchatNotificationHistory(
         enabled,
         revision,
         '',
+        'all',
         queryVrchatNotifications
     );
 }

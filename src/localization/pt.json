@@ -1433,6 +1433,10 @@
                 "crossings": "Encontros",
                 "maps": "Mapas",
                 "feed": "Feed",
+                "daily": "Diário",
+                "chat": "Conversas",
+                "xd": "Encontros estelares",
+                "support": "Suporte",
                 "other": "Outras",
                 "empty": "Não há notificações deste tipo",
                 "search": "Pesquisar notificações do Orbitune",
@@ -2236,17 +2240,19 @@
                     "fulfilled": "Twitch Drop Recebido"
                 },
                 "vrcc": {
-                    "notice": "Notice",
+                    "notice": "Aviso",
                     "cross": "Encontros",
-                    "note": {
-                        "link": "Novo vínculo",
-                        "mutual": "Vínculo mútuo",
-                        "gift": "Presente",
-                        "invite": "Convite",
-                        "yq": "Feed",
-                        "map": "Avaliação do mapa",
-                        "about": "Sobre mim"
-                    }
+                    "link": "Novo vínculo",
+                    "mutual": "Vínculo mútuo",
+                    "gift": "Presente",
+                    "invite": "Código de convite usado",
+                    "yq": "Feed",
+                    "map": "Avaliação do mapa",
+                    "about": "Sobre mim",
+                    "today": "Novas estrelas do dia",
+                    "chat": "Mensagem privada",
+                    "xd": "Encontro estelar",
+                    "support": "Mensagem oficial"
                 }
             },
             "description": {

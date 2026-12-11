@@ -20,9 +20,12 @@ describe('VrccNotificationFilterCapsule search', () => {
         fireEvent.focus(input);
         fireEvent.change(input, { target: { value: ' Skywell ' } });
         expect(onQueryChange).not.toHaveBeenCalled();
-        expect(screen.getAllByRole('button', { pressed: false })).toHaveLength(
-            5
-        );
+        expect(
+            screen.getByRole('button', {
+                name: 'side_panel.notification_center.vrcc_filter.daily',
+                pressed: false
+            })
+        ).toBeTruthy();
         fireEvent.keyDown(input, { key: 'Enter', isComposing: true });
         expect(onQueryChange).not.toHaveBeenCalled();
         fireEvent.keyDown(input, { key: 'Enter' });

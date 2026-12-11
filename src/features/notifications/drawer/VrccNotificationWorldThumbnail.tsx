@@ -4,6 +4,7 @@ import type { NotificationRow } from '@/repositories/notificationPersistenceRepo
 import { subscribeVisibleWorldCover } from '@/repositories/visibleWorldCoverRepository';
 
 import { NotificationIconDisc } from '../components/NotificationRowParts';
+import { getVrccNotificationWorldId } from '../vrccNotificationTarget';
 
 /** 图片和缓存查询都严格在本抽屉滚动视窗内触发，缺封面保留事件图标。 */
 export function VrccNotificationWorldThumbnail({
@@ -13,8 +14,7 @@ export function VrccNotificationWorldThumbnail({
 }) {
     const ref = useRef<HTMLSpanElement>(null);
     const [visible, setVisible] = useState(false);
-    const worldId =
-        /^vrcc:map:(wrld_[^\s:]+)$/.exec(notification.link ?? '')?.[1] ?? '';
+    const worldId = getVrccNotificationWorldId(notification.link);
     useEffect(() => {
         const element = ref.current;
         const root = element?.closest('[data-notification-scroll-viewport]');
@@ -53,7 +53,9 @@ export function VrccNotificationWorldThumbnail({
             <NotificationIconDisc
                 notification={notification}
                 imageUrl={
-                    visible && cover?.worldId === worldId ? cover.url : ''
+                    visible && cover && cover.worldId === worldId
+                        ? cover.url
+                        : ''
                 }
             />
         </span>

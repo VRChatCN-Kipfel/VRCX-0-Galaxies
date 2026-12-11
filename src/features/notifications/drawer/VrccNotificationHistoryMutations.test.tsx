@@ -50,6 +50,7 @@ it('updates VRCC owned history from successful seen mutation outside the store f
     vi.mocked(queryVrccNotifications).mockResolvedValue([
         {
             id: 'vrcc_old',
+            source: 'vrcc',
             type: 'vrcc.notice',
             createdAt: '2020-01-01T00:00:00Z',
             seen: false,
@@ -72,6 +73,7 @@ it('keeps a one-row raw cursor and rejects a late reconcile from a previous acco
     });
     const row: NotificationRow = {
         id: 'vrcc_single',
+        source: 'vrcc',
         type: 'vrcc.notice',
         createdAt: '2020-01-01T00:00:00Z',
         seen: false
@@ -113,8 +115,10 @@ it('reconciles a successful remote read across five owned pages even when unread
     const at = '2020-01-01T00:00:00Z';
     const db: NotificationRow[] = Array.from({ length: 401 }, (_, i) => ({
         id: `vrcc_${String(401 - i).padStart(4, '0')}`,
+        source: 'vrcc',
         type: 'vrcc.notice',
         createdAt: at,
+        eventKind: 'today',
         seen: false
     }));
     vi.mocked(queryVrccNotifications).mockImplementation(
@@ -130,7 +134,7 @@ it('reconciles a successful remote read across five owned pages even when unread
         }
     );
     const { result } = renderHook(() =>
-        useVrccNotificationHistory('usr_test', true, revision)
+        useVrccNotificationHistory('usr_test', true, revision, '', 'daily')
     );
     await waitFor(() => expect(result.current.status).toBe('ready'));
     for (let page = 0; page < 5; page++)
@@ -145,6 +149,7 @@ it('reconciles a successful remote read across five owned pages even when unread
             for (const row of db) row.seen = true;
             db.unshift({
                 id: 'vrcc_new',
+                source: 'vrcc',
                 type: 'vrcc.notice',
                 createdAt: at,
                 seen: false
@@ -168,6 +173,12 @@ it('reconciles a successful remote read across five owned pages even when unread
     expect(result.current.rows.map((row) => row.id)).toEqual(ownedIds);
     expect(result.current.rawOldestId).toBe(oldest);
     expect(queryVrccNotifications).toHaveBeenCalledTimes(calls + 5);
+    expect(
+        vi
+            .mocked(queryVrccNotifications)
+            .mock.calls.slice(calls)
+            .map(([query]) => query.vrccKinds)
+    ).toEqual(Array.from({ length: 5 }, () => ['today']));
     expect(result.current.hasNewer).toBe(true);
     await act(async () => {
         await result.current.loadOlder();
@@ -175,6 +186,7 @@ it('reconciles a successful remote read across five owned pages even when unread
     expect(queryVrccNotifications).toHaveBeenLastCalledWith({
         userId: 'usr_test',
         before: { createdAt: at, id: oldest },
+        vrccKinds: ['today'],
         limit: 50
     });
 });

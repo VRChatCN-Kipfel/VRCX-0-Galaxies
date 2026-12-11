@@ -240,6 +240,7 @@ it('preserves actual store unseen/source counts and synchronizes in-window seen 
     const unread: NotificationRow = { ...makeRows(1)[0], seen: false };
     const vrcc: NotificationRow = {
         id: 'vrcc',
+        source: 'vrcc',
         type: 'vrcc.notice',
         version: 2,
         seen: false,

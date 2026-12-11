@@ -1751,6 +1751,10 @@
                 "crossings": "交汇",
                 "maps": "地图",
                 "feed": "星友圈",
+                "daily": "日常",
+                "chat": "私聊",
+                "xd": "星搭",
+                "support": "支持",
                 "other": "其他",
                 "empty": "此类型暂无通知",
                 "search": "搜索星遇通知",
@@ -2553,15 +2557,17 @@
                 "vrcc": {
                     "notice": "提醒",
                     "cross": "星轨相交",
-                    "note": {
-                        "link": "有人连了你",
-                        "mutual": "互相连上",
-                        "gift": "礼物",
-                        "invite": "邀请",
-                        "yq": "星友圈",
-                        "map": "地图评分",
-                        "about": "关于我"
-                    }
+                    "link": "有人连了你",
+                    "mutual": "互相连上",
+                    "gift": "礼物",
+                    "invite": "口令点亮",
+                    "yq": "星友圈",
+                    "map": "地图评分",
+                    "about": "关于我",
+                    "today": "新一轮今日星",
+                    "chat": "私聊消息",
+                    "xd": "星搭提醒",
+                    "support": "官方消息"
                 }
             },
             "description": {

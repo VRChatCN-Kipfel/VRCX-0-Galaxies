@@ -1433,6 +1433,10 @@
                 "crossings": "Begegnungen",
                 "maps": "Karten",
                 "feed": "Feed",
+                "daily": "Täglich",
+                "chat": "Chats",
+                "xd": "Sterntreffen",
+                "support": "Support",
                 "other": "Sonstige",
                 "empty": "Keine Benachrichtigungen dieses Typs",
                 "search": "Orbitune-Benachrichtigungen durchsuchen",
@@ -2236,17 +2240,19 @@
                     "fulfilled": "Twitch-Drop erhalten"
                 },
                 "vrcc": {
-                    "notice": "Notice",
+                    "notice": "Hinweis",
                     "cross": "Begegnungen",
-                    "note": {
-                        "link": "Neuer Link",
-                        "mutual": "Gegenseitig",
-                        "gift": "Geschenk",
-                        "invite": "Einladung",
-                        "yq": "Feed",
-                        "map": "Kartenbewertung",
-                        "about": "Über mich"
-                    }
+                    "link": "Neuer Link",
+                    "mutual": "Gegenseitig",
+                    "gift": "Geschenk",
+                    "invite": "Einladungscode verwendet",
+                    "yq": "Feed",
+                    "map": "Kartenbewertung",
+                    "about": "Über mich",
+                    "today": "Neue Tagessterne",
+                    "chat": "Privatnachricht",
+                    "xd": "Sterntreffen",
+                    "support": "Offizielle Nachricht"
                 }
             },
             "description": {

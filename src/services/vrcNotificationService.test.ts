@@ -222,11 +222,26 @@ describe('vrcNotificationService', () => {
         async (source) => {
             const rows: NotificationRow[] = [
                 { id: 'chat', type: 'friendRequest', version: 1, seen: false },
-                { id: 'notice', type: 'vrcc.notice', version: 2, seen: false },
-                { id: 'note', type: 'vrcc.note.gift', version: 2, seen: false },
+                {
+                    id: 'notice',
+                    source: 'vrcc',
+                    type: 'vrcc.notice',
+                    version: 2,
+                    seen: false
+                },
+                {
+                    id: 'note',
+                    source: 'vrcc',
+                    type: 'vrcc.notice',
+                    eventKind: 'gift',
+                    version: 2,
+                    seen: false
+                },
                 {
                     id: 'future',
-                    type: 'vrcc.future.kind',
+                    source: 'vrcc',
+                    type: 'vrcc.notice',
+                    eventKind: 'future',
                     version: 2,
                     seen: false
                 },
@@ -437,6 +452,7 @@ describe('vrcNotificationService', () => {
         });
         upsertVrcNotification({
             id: 'vrcc_failed',
+            source: 'vrcc',
             type: 'vrcc.notice',
             version: 2,
             seen: true
@@ -552,6 +568,7 @@ describe('vrcNotificationService', () => {
             upsertVrcNotification(row);
             upsertVrcNotification({
                 id: 'other_failure',
+                source: 'vrcc',
                 type: 'vrcc.notice',
                 version: 2,
                 seen: true
@@ -1161,23 +1178,15 @@ describe('vrcNotificationService', () => {
         });
     });
 
-    describe.each([
-        'vrcc.notice',
-        'vrcc.note.link',
-        'vrcc.note.mutual',
-        'vrcc.note.gift',
-        'vrcc.note.invite',
-        'vrcc.note.yq',
-        'vrcc.note.map',
-        'vrcc.note.about',
-        'vrcc.future.source'
-    ])('%s local read routing', (type) => {
+    describe('星遇通知本地已读', () => {
         it.each(['single', 'all'])(
             'marks read through the %s path without remote routing',
             async (path) => {
                 const notification = {
                     id: 'notif_vrcc_local',
-                    type,
+                    source: 'vrcc',
+                    type: 'vrcc.notice',
+                    eventKind: 'gift',
                     version: 2,
                     seen: false,
                     created_at: '2020-01-01T00:00:00.000Z'
@@ -1196,7 +1205,7 @@ describe('vrcNotificationService', () => {
                         {
                             id: notification.id,
                             version: 2,
-                            type,
+                            type: 'vrcc.notice',
                             location: 'local'
                         }
                     ]
@@ -1716,6 +1725,7 @@ describe('vrcNotificationService', () => {
         notificationRepositoryMock.queryNotifications.mockResolvedValue([
             {
                 id: 'vrcc_42',
+                source: 'vrcc',
                 type: 'vrcc.notice',
                 version: 2,
                 seen: false,
@@ -1744,6 +1754,7 @@ describe('vrcNotificationService', () => {
         notificationRepositoryMock.queryNotifications.mockResolvedValue([
             {
                 id: 'vrcc_7',
+                source: 'vrcc',
                 type: 'vrcc.notice',
                 version: 2,
                 seen: false,
@@ -1772,6 +1783,7 @@ describe('vrcNotificationService', () => {
             },
             {
                 id: 'vrcc_9',
+                source: 'vrcc',
                 type: 'vrcc.notice',
                 version: 2,
                 seen: false,

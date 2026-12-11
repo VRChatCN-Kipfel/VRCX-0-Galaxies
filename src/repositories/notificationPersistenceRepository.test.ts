@@ -58,6 +58,9 @@ describe('notificationPersistenceRepository', () => {
         commandMocks.appNotificationListQuery.mockResolvedValueOnce([
             {
                 id: 'notification_1',
+                source: 'vrcc',
+                type: 'vrcc.notice',
+                eventKind: 'today',
                 details: null,
                 data: 'invalid',
                 responses: [{ type: 'accept' }, null, 'invalid']
@@ -71,6 +74,9 @@ describe('notificationPersistenceRepository', () => {
         ).resolves.toEqual([
             {
                 id: 'notification_1',
+                source: 'vrcc',
+                type: 'vrcc.notice',
+                eventKind: 'today',
                 details: {},
                 data: {},
                 responses: [{ type: 'accept' }]
@@ -140,18 +146,17 @@ describe('notificationPersistenceRepository', () => {
         });
     });
 
-    it('searches persisted source history rather than the loaded drawer rows', async () => {
+    it('bounds the initial unfiltered VRCC history without expanding unread rows', async () => {
         await queryVrccNotifications({
-            userId: ' usr_1 ',
-            search: ' Skywell '
+            userId: ' usr_1 '
         });
         expect(commandMocks.appNotificationListQuery).toHaveBeenCalledWith({
             userId: 'usr_1',
-            search: 'Skywell',
+            search: '',
             source: 'vrcc',
             filters: [],
-            perTableLimit: 50000,
-            limit: 50000,
+            perTableLimit: 100,
+            limit: 50,
             includeUnseen: false,
             beforeCreatedAt: '',
             beforeId: '',
@@ -162,12 +167,20 @@ describe('notificationPersistenceRepository', () => {
 
     it('passes source-limited newer cursors without expanding unseen rows', async () => {
         const after = { createdAt: '2026-04-04T00:00:00.000Z', id: 'vrcc_099' };
-        await queryVrccNotifications({ userId: ' usr_2 ', after, limit: 50 });
+        await queryVrccNotifications({
+            userId: ' usr_2 ',
+            after,
+            limit: 50,
+            vrccKinds: ['about'],
+            vrccOther: true
+        });
         expect(commandMocks.appNotificationListQuery).toHaveBeenCalledWith({
             userId: 'usr_2',
             search: '',
             source: 'vrcc',
             filters: [],
+            vrccKinds: ['about'],
+            vrccOther: true,
             limit: 50,
             perTableLimit: 100,
             includeUnseen: false,
@@ -219,6 +232,8 @@ describe('notificationPersistenceRepository', () => {
             source: 'vrchat',
             search: ' future ',
             filters: [' future.kind '],
+            vrccKinds: ['today'],
+            vrccOther: true,
             limit: 10
         });
         expect(commandMocks.appNotificationListQuery).toHaveBeenCalledWith({

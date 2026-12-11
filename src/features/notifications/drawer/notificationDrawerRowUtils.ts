@@ -4,7 +4,7 @@ import { formatDateFilter, formatRelativeTime } from '@/lib/dateTime';
 import type { NotificationRow } from '@/repositories/notificationPersistenceRepository';
 import { hasGroupIdPrefix } from '@/shared/constants/vrchatIds';
 
-import { notificationTypeLabelKey } from '../notificationViewModel';
+import { notificationRowLabelKey } from '../notificationViewModel';
 
 export function getNotificationTypeLabel(
     notification: NotificationRow | null | undefined,
@@ -12,7 +12,7 @@ export function getNotificationTypeLabel(
 ) {
     const type = notification?.type || 'unknown';
     return String(
-        t(notificationTypeLabelKey(type), {
+        t(notificationRowLabelKey(notification), {
             defaultValue: type
         })
     );

@@ -70,6 +70,7 @@ function Harness({
 function longRows() {
     return Array.from({ length: 2000 }, (_, id) => ({
         id: String(id),
+        source: 'vrcc',
         type: 'vrcc.notice',
         message: `message ${id}`,
         createdAt: '2026-10-29T12:00:00Z'
@@ -111,13 +112,17 @@ it('restores expansion after a stack is really unmounted, with no parent toggle 
     const rows = [
         {
             id: 'a',
-            type: 'vrcc.note.mutual',
+            source: 'vrcc',
+            type: 'vrcc.notice',
+            eventKind: 'cross',
             message: 'stack a',
             createdAt: '2026-10-29T12:00:00Z'
         },
         {
             id: 'b',
-            type: 'vrcc.note.mutual',
+            source: 'vrcc',
+            type: 'vrcc.notice',
+            eventKind: 'cross',
             message: 'stack b',
             createdAt: '2026-10-29T12:00:00Z'
         },
@@ -190,7 +195,12 @@ it('documents the atomic stack boundary: expanding 250 same-event rows mounts it
     viewportHeight();
     const rows = longRows()
         .slice(0, 250)
-        .map((row) => ({ ...row, type: 'vrcc.note.mutual' }));
+        .map((row) => ({
+            ...row,
+            source: 'vrcc',
+            type: 'vrcc.notice',
+            eventKind: 'cross'
+        }));
     const { container } = render(<Harness rows={rows} />);
     expect(screen.queryByText('message 0')).toBeNull();
     fireEvent.click(screen.getByRole('button', { expanded: false }));
@@ -205,7 +215,12 @@ it('retains a real portaled menu in a 250-row stack and restores trigger focus',
     viewportHeight();
     const rows = longRows()
         .slice(0, 250)
-        .map((row) => ({ ...row, type: 'vrcc.note.mutual' }));
+        .map((row) => ({
+            ...row,
+            source: 'vrcc',
+            type: 'vrcc.notice',
+            eventKind: 'cross'
+        }));
     render(<Harness rows={rows} menu />);
     fireEvent.click(screen.getByRole('button', { expanded: false }));
     const trigger = screen.getByText('message 0');

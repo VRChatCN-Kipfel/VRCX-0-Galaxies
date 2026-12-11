@@ -58,6 +58,7 @@ import {
     toNotificationViewModel
 } from '../notificationViewModel';
 import { useNotificationActorImage } from '../useNotificationActorImage';
+import { getVrccNotificationWorldId } from '../vrccNotificationTarget';
 import { getNotificationLifecycleBucket } from './notificationDrawerBuckets';
 import type { NotificationDrawerHandlers } from './NotificationDrawerList';
 import {
@@ -118,14 +119,11 @@ export const NotificationDrawerRow = memo(function NotificationDrawerRow({
     const actionPending = useNotificationActionPending(notification);
     const rawMessage = String(getNotificationMessage(notification, t) || '');
     const vrccEvent = resolveVrccNotificationEvent(notification);
-    const typeLabel =
-        vrccEvent.kind === 'cross'
-            ? t('view.notification.filters.vrcc.cross')
-            : getNotificationTypeLabel(notification, t);
+    const typeLabel = getNotificationTypeLabel(notification, t);
     const isVrcc = isVrccNotification(notification);
     // 无稳定事件类型时直接展示原文，不用「提醒」抢占主标题，也不猜事件。
     const promoteVrccMessage =
-        isVrcc && !vrccEvent.kind && Boolean(rawMessage.trim());
+        isVrcc && !vrccEvent && Boolean(rawMessage.trim());
     const nowMs = useMinuteNowMs();
     const relativeTime = getNotificationRelativeTime(notification, nowMs);
     const absoluteTime =
@@ -256,8 +254,9 @@ export const NotificationDrawerRow = memo(function NotificationDrawerRow({
                                 onClick={() => openSender(notification, t)}
                             >
                                 {isVrcc &&
-                                /^vrcc:map:wrld_[^\s:]+$/.test(
-                                    notification.link ?? ''
+                                vrccEvent !== 'cross' &&
+                                getVrccNotificationWorldId(
+                                    notification.link
                                 ) ? (
                                     <VrccNotificationWorldThumbnail
                                         notification={notification}

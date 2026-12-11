@@ -4,15 +4,19 @@ import {
     BellIcon,
     BellOffIcon,
     CalendarIcon,
+    CalendarDaysIcon,
     CheckCheckIcon,
     CheckIcon,
     ExternalLinkIcon,
     GlobeIcon,
+    HandshakeIcon,
+    HeadsetIcon,
     GiftIcon,
     TicketIcon,
     BadgeCheckIcon,
     LinkIcon,
     MessageCircleIcon,
+    MessagesSquareIcon,
     PersonStandingIcon,
     ReplyIcon,
     RouteIcon,
@@ -30,12 +34,14 @@ import type {
     NotificationResponse,
     NotificationRow
 } from '@/repositories/notificationPersistenceRepository';
-import { VRCC_NOTIFICATION_SOURCE } from '@/shared/constants/vrccNotificationSource';
 import { hasGroupIdPrefix } from '@/shared/constants/vrchatIds';
 import { isInviteNotificationType } from '@/shared/utils/notificationLifecycle';
 import { isUnseenNotification } from '@/shared/utils/notificationSeen';
 import { isVrccNotification } from '@/shared/utils/vrccNotification';
-import { resolveVrccNotificationEvent } from '@/shared/utils/vrccNotificationEvent';
+import {
+    resolveVrccNotificationEvent,
+    type VrccNotificationEvent
+} from '@/shared/utils/vrccNotificationEvent';
 
 import {
     canDeclineNotification,
@@ -44,6 +50,29 @@ import {
     openSender
 } from './notificationCenterUtils';
 import { getNotificationLinkScheme } from './notificationViewModel';
+import { getVrccNotificationTarget } from './vrccNotificationTarget';
+
+const vrccEventIcons: Record<VrccNotificationEvent, LucideIcon> = {
+    link: LinkIcon,
+    mutual: UsersRoundIcon,
+    gift: GiftIcon,
+    invite: TicketIcon,
+    yq: MessageCircleIcon,
+    map: GlobeIcon,
+    about: BadgeCheckIcon,
+    cross: RouteIcon,
+    today: CalendarDaysIcon,
+    chat: MessagesSquareIcon,
+    xd: HandshakeIcon,
+    support: HeadsetIcon
+};
+
+const vrccTabIcons = {
+    crossings: RouteIcon,
+    maps: GlobeIcon,
+    mutuals: UsersRoundIcon,
+    me: UserIcon
+};
 
 const PERSON_TYPES = new Set<string>([
     'friendRequest',
@@ -101,25 +130,9 @@ export function getDiscIcon(
     notification: NotificationRow | null | undefined
 ): LucideIcon {
     const type = String(notification?.type || '').trim();
-    // 只改变显示，不把兼容推断写回类型或动作。
-    if (resolveVrccNotificationEvent(notification).kind === 'cross')
-        return RouteIcon;
-    // 图标描述事件，不表示通知行为者；通用与未知类型保留铃铛。
-    switch (type) {
-        case VRCC_NOTIFICATION_SOURCE.noteTypes.link:
-            return LinkIcon;
-        case VRCC_NOTIFICATION_SOURCE.noteTypes.mutual:
-            return UsersRoundIcon;
-        case VRCC_NOTIFICATION_SOURCE.noteTypes.gift:
-            return GiftIcon;
-        case VRCC_NOTIFICATION_SOURCE.noteTypes.invite:
-            return TicketIcon;
-        case VRCC_NOTIFICATION_SOURCE.noteTypes.yq:
-            return MessageCircleIcon;
-        case VRCC_NOTIFICATION_SOURCE.noteTypes.map:
-            return GlobeIcon;
-        case VRCC_NOTIFICATION_SOURCE.noteTypes.about:
-            return BadgeCheckIcon;
+    if (isVrccNotification(notification)) {
+        const kind = resolveVrccNotificationEvent(notification);
+        return kind ? vrccEventIcons[kind] : BellIcon;
     }
     if (type === 'event.announcement' || type === 'group.event.created') {
         return CalendarIcon;
@@ -204,29 +217,23 @@ export function buildOrderedActions({
 }): NotificationRowAction[] {
     const type = notification?.type;
     if (isVrccNotification(notification)) {
-        const kind = resolveVrccNotificationEvent(notification).kind;
-        const worldTarget = /^vrcc:map:wrld_[^\s:]+$/.test(
-            (notification.link ?? '').trim()
-        );
-        const mapTarget = worldTarget || kind === 'map';
-        const crossTarget = kind === 'cross';
+        const target = getVrccNotificationTarget(notification);
         return [
             {
                 key: 'open-vrcc-target',
                 label: t(
-                    worldTarget
+                    target.kind === 'world'
                         ? 'vrcc.current_map.open'
-                        : mapTarget
-                          ? 'vrcc.tab.maps'
-                          : crossTarget
-                            ? 'vrcc.tab.crossings'
-                            : 'vrcc.crossings.open_page'
+                        : target.kind === 'tab'
+                          ? `vrcc.tab.${target.tab}`
+                          : 'vrcc.crossings.open_page'
                 ),
-                Icon: mapTarget
-                    ? GlobeIcon
-                    : crossTarget
-                      ? RouteIcon
-                      : ExternalLinkIcon,
+                Icon:
+                    target.kind === 'world'
+                        ? GlobeIcon
+                        : target.kind === 'tab'
+                          ? vrccTabIcons[target.tab]
+                          : ExternalLinkIcon,
                 scope: 'local',
                 onClick: () => openSender(notification, t)
             }

@@ -1,49 +1,59 @@
 // SPDX-License-Identifier: MPL-2.0
 
 import { isVrccNotification } from '@/shared/utils/vrccNotification';
-import { resolveVrccNotificationEvent } from '@/shared/utils/vrccNotificationEvent';
+import {
+    resolveVrccNotificationEvent,
+    type VrccNotificationEvent
+} from '@/shared/utils/vrccNotificationEvent';
 
 export const VRCC_NOTIFICATION_FILTERS = [
     'all',
     'relationships',
     'crossings',
+    'daily',
     'maps',
     'feed',
+    'chat',
+    'xd',
+    'support',
     'other'
 ] as const;
 
 export type VrccNotificationFilter = (typeof VRCC_NOTIFICATION_FILTERS)[number];
+type VrccCategory = Exclude<VrccNotificationFilter, 'all'>;
 
-type FilterableNotification = Parameters<
-    typeof resolveVrccNotificationEvent
->[0];
+const categoryKinds: Record<VrccCategory, readonly VrccNotificationEvent[]> = {
+    relationships: ['link', 'mutual', 'gift', 'invite'],
+    crossings: ['cross'],
+    daily: ['today'],
+    maps: ['map'],
+    feed: ['yq'],
+    chat: ['chat'],
+    xd: ['xd'],
+    support: ['support'],
+    other: ['about']
+};
 
-/** 结构化类型优先，旧交汇文案统一交给临时兼容解析器。 */
-export function getVrccNotificationFilter(
-    notification: FilterableNotification
-): Exclude<VrccNotificationFilter, 'all'> | null {
-    if (!isVrccNotification(notification)) return null;
-    switch (resolveVrccNotificationEvent(notification).kind) {
-        case 'cross':
-            return 'crossings';
-        case 'link':
-        case 'mutual':
-        case 'gift':
-        case 'invite':
-            return 'relationships';
-        case 'map':
-            return 'maps';
-        case 'yq':
-            return 'feed';
-        default:
-            return 'other';
-    }
+export function getVrccNotificationQueryFilter(
+    filter: VrccNotificationFilter
+): {
+    vrccKinds?: readonly VrccNotificationEvent[];
+    vrccOther?: boolean;
+} {
+    if (filter === 'all') return {};
+    return {
+        vrccKinds: categoryKinds[filter],
+        ...(filter === 'other' ? { vrccOther: true } : {})
+    };
 }
 
+/** 本地回退的类别与历史查询共用同一份种类映射。 */
 export function matchesVrccNotificationFilter(
-    notification: FilterableNotification,
+    notification: Parameters<typeof resolveVrccNotificationEvent>[0],
     filter: VrccNotificationFilter
 ): boolean {
-    const category = getVrccNotificationFilter(notification);
-    return category !== null && (filter === 'all' || category === filter);
+    if (!isVrccNotification(notification)) return false;
+    if (filter === 'all') return true;
+    const kind = resolveVrccNotificationEvent(notification);
+    return kind ? categoryKinds[filter].includes(kind) : filter === 'other';
 }

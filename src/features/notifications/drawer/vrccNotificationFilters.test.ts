@@ -1,68 +1,59 @@
 import { describe, expect, it } from 'vitest';
 
 import {
-    getVrccNotificationFilter,
+    getVrccNotificationQueryFilter,
     matchesVrccNotificationFilter,
-    VRCC_NOTIFICATION_FILTERS
+    VRCC_NOTIFICATION_FILTERS,
+    type VrccNotificationFilter
 } from './vrccNotificationFilters';
 
-describe('vrccNotificationFilters', () => {
-    it.each([
+describe('星遇通知筛选', () => {
+    const categories = [
         ['link', 'relationships'],
         ['mutual', 'relationships'],
         ['gift', 'relationships'],
         ['invite', 'relationships'],
+        ['cross', 'crossings'],
+        ['today', 'daily'],
         ['map', 'maps'],
         ['yq', 'feed'],
+        ['chat', 'chat'],
+        ['xd', 'xd'],
+        ['support', 'support'],
         ['about', 'other']
-    ])('classifies the persisted %s type as %s', (kind, category) => {
-        expect(getVrccNotificationFilter({ type: `vrcc.note.${kind}` })).toBe(
-            category
-        );
-    });
+    ] as const satisfies readonly [string, VrccNotificationFilter][];
 
-    it('keeps generic and future types in other without guessing from text', () => {
-        expect(getVrccNotificationFilter({ type: 'vrcc.notice' })).toBe(
-            'other'
-        );
-        expect(getVrccNotificationFilter({ type: 'vrcc.note.cross' })).toBe(
-            'other'
-        );
-        expect(getVrccNotificationFilter({ type: ' vrcc.note.map ' })).toBe(
-            'maps'
-        );
-    });
-
-    it.each([null, undefined, {}, { type: 'invite' }, { type: 'vrccX' }])(
-        'excludes non-source rows from every filter: %j',
-        (row) => {
-            for (const filter of VRCC_NOTIFICATION_FILTERS) {
-                expect(matchesVrccNotificationFilter(row, filter)).toBe(false);
-            }
-        }
-    );
-
-    it('filters confirmed legacy crossings separately from other source notices', () => {
+    it.each(categories)('按 eventKind 将 %s 归入 %s', (eventKind, category) => {
+        const row = { source: 'vrcc', type: 'vrcc.notice', eventKind };
         expect(
-            matchesVrccNotificationFilter(
-                { type: 'vrcc.notice', message: '刚刚有一颗星和你星轨相交。' },
-                'crossings'
+            VRCC_NOTIFICATION_FILTERS.filter((filter) =>
+                matchesVrccNotificationFilter(row, filter)
             )
-        ).toBe(true);
+        ).toEqual(['all', category]);
+        expect(getVrccNotificationQueryFilter(category).vrccKinds).toContain(
+            eventKind
+        );
+    });
+
+    it('其他包含缺失和未知种类，并向后端传入对应条件', () => {
+        for (const eventKind of ['', 'future']) {
+            expect(
+                matchesVrccNotificationFilter(
+                    { source: 'vrcc', type: 'vrcc.notice', eventKind },
+                    'other'
+                )
+            ).toBe(true);
+        }
+        expect(getVrccNotificationQueryFilter('other')).toEqual({
+            vrccKinds: ['about'],
+            vrccOther: true
+        });
+        expect(getVrccNotificationQueryFilter('all')).toEqual({});
         expect(
             matchesVrccNotificationFilter(
-                { type: 'vrcc.notice', message: '新的提醒' },
-                'crossings'
+                { source: 'vrchat', type: 'invite' },
+                'all'
             )
         ).toBe(false);
-    });
-    it('all includes every source type while a specific filter excludes others', () => {
-        const row = { type: 'vrcc.note.map' };
-        expect(matchesVrccNotificationFilter(row, 'all')).toBe(true);
-        expect(matchesVrccNotificationFilter(row, 'maps')).toBe(true);
-        expect(matchesVrccNotificationFilter(row, 'relationships')).toBe(false);
-        expect(
-            matchesVrccNotificationFilter({ type: 'vrcc.notice' }, 'all')
-        ).toBe(true);
     });
 });

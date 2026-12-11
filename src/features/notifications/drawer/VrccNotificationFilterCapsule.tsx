@@ -47,7 +47,7 @@ export function VrccNotificationFilterCapsule({
             data-tour="notification-center-filters"
             className="flex min-w-0 flex-wrap items-center justify-between gap-2 px-4 pt-2 pb-1"
         >
-            <div className="max-w-[48%] min-w-0 flex-1">
+            <div className="max-w-[48%] min-w-0 shrink-0">
                 <div
                     className={cn(
                         'relative max-w-full transition-[width] duration-350 ease-in-out motion-reduce:transition-none',
@@ -114,13 +114,13 @@ export function VrccNotificationFilterCapsule({
                     ) : null}
                 </div>
             </div>
-            <div className="ml-auto max-w-full shrink-0 overflow-x-auto">
+            <div className="min-w-0 flex-1 overflow-x-auto">
                 <div
                     role="group"
                     aria-label={t(
                         'side_panel.notification_center.vrcc_filter.label'
                     )}
-                    className="border-border/60 bg-muted/20 divide-border/50 flex w-max items-center divide-x overflow-hidden rounded-full border"
+                    className="border-border/60 bg-muted/20 divide-border/50 ml-auto flex w-max items-center divide-x overflow-hidden rounded-full border"
                 >
                     {VRCC_NOTIFICATION_FILTERS.map((filter) => (
                         <button
