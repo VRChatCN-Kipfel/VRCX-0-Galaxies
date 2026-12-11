@@ -71,11 +71,17 @@ pub struct NotificationListQueryInput {
     pub user_id: String,
     #[serde(default)]
     pub search: String,
-    /// 来源筛选：空串为全部，vrchat 为非 vrcc. 类型，vrcc 为 vrcc. 类型。
+    /// 空串查询所有来源；`vrchat` 和 `vrcc` 查询相应来源。
     #[serde(default)]
     pub source: String,
     #[serde(default)]
     pub filters: Vec<String>,
+    /// Exact upstream event kinds in the Orbitune history.
+    #[serde(default)]
+    pub vrcc_kinds: Vec<String>,
+    /// Also match Orbitune rows with a missing or unrecognized event kind.
+    #[serde(default)]
+    pub vrcc_other: bool,
     #[serde(default)]
     pub per_table_limit: i64,
     #[serde(default)]
@@ -165,6 +171,10 @@ pub struct NotificationListItemOutput {
     #[serde(skip_serializing_if = "String::is_empty")]
     pub expires_at: String,
     pub r#type: String,
+    /// Notification origin. Empty only for a historical row without a type.
+    pub source: String,
+    /// Upstream event code for an external source. Empty when it is unavailable.
+    pub event_kind: String,
     pub link: String,
     pub link_text: String,
     pub message: String,
@@ -220,6 +230,8 @@ impl AppNotification {
             updated_at: String::new(),
             expires_at: String::new(),
             r#type: self.r#type.clone(),
+            source: "vrchat".into(),
+            event_kind: String::new(),
             link: String::new(),
             link_text: String::new(),
             message: String::new(),

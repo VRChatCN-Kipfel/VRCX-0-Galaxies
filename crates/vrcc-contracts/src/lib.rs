@@ -955,15 +955,16 @@ pub struct VrccTokenResponse {
 
 /// 一条提醒，对应官方的 `Notice`。
 ///
-/// 官方定义只有 `id` / `title` / `body` / `at` 四个字段。`/me/notifications/recent`
-/// 会在此之上多给一个 `url`（见 [`VrccRecentNotificationItem`]）——
-/// `/me/notifications` 的轮询**没有** `url`，两者不能混用同一个类型。
+/// `/me/notifications/recent` 还会提供站内跳转路径（见 [`VrccRecentNotificationItem`]）。
 #[derive(Clone, Debug, Default, Deserialize, Serialize, specta::Type)]
 #[serde(rename_all = "camelCase")]
 pub struct VrccNotificationItem {
     /// 提醒递增编号。
     #[serde(default)]
     pub id: i64,
+    /// 服务端提供的事件种类，保留原始字符串。
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub kind: Option<String>,
     #[serde(default)]
     pub title: Option<String>,
     #[serde(default)]
@@ -1007,6 +1008,9 @@ pub struct VrccRecentNotifications {
 pub struct VrccRecentNotificationItem {
     #[serde(default)]
     pub id: i64,
+    /// 服务端提供的事件种类，保留原始字符串。
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub kind: Option<String>,
     #[serde(default)]
     pub title: Option<String>,
     #[serde(default)]

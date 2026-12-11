@@ -18,6 +18,7 @@ use vrcx_0_contracts::vrcc::{
     VrccStickers, VrccToday, VrccUnread, VrccUsageSnapshot, VrccVote, VrccVoteKind, VrccVoteResult,
     VrccWristSummary,
 };
+use vrcx_0_contracts::vrcc_notification_source::VRCC_NOTIFICATION_SOURCE;
 use vrcx_0_outbound_adapters::LocalVrccTokenStore;
 use vrcx_0_persistence::DatabaseService;
 use vrcx_0_vrcc_client::{resolve_client_id, VrccError};
@@ -161,29 +162,17 @@ impl DesktopVrccRuntime {
     ///
     /// 行 id 的形态是 `<前缀><提醒编号>`，写库和回标已读都用同一个形态。
     /// 前缀让这些行和 VRChat 自己的提醒（`not_…`）在同一个 id 空间里不撞车。
-    const NOTICE_ROW_ID_PREFIX: &str =
-        vrcx_0_contracts::vrcc_notification_source::VRCC_NOTIFICATION_SOURCE
-            .id_prefixes
-            .notice;
+    const NOTICE_ROW_ID_PREFIX: &str = VRCC_NOTIFICATION_SOURCE.id_prefixes.notice;
     /// 通知中心里由 `me/notes` 生成的那些行的 id 前缀。
     ///
     /// 形态 `vrcc_n_<noteId>`，两个要求同时满足：
-    /// - 以 `vrcc_` 开头 —— 托盘按字面 ID 前缀排除；前端来源识别另按 type；
+    /// - 以 `vrcc_` 开头 —— 托盘按字面 ID 前缀排除；
     /// - `vrcc_n_` 之后是纯数字；提醒游标只匹配 `vrcc_` 后纯数字的行，
     ///   因而不会把 notes 的 `n_` 后缀 CAST 成 0 后误标。
     ///
     /// `n_` 让 notes 与提醒（`vrcc_<noticeId>`）落在两个互不相干的编号空间：
     /// 两个接口的编号各自从 1 开始，同前缀会互相吞行。
-    const NOTE_ROW_ID_PREFIX: &str =
-        vrcx_0_contracts::vrcc_notification_source::VRCC_NOTIFICATION_SOURCE
-            .id_prefixes
-            .note;
-    /// 通知中心里那一行的类型。
-    ///
-    /// 前端按 `view.notification.filters.<type>` 取标签，所以这个名字同时
-    /// 是本地化键的一部分，改这里要一起改文案。
-    const NOTICE_ROW_TYPE: &str =
-        vrcx_0_contracts::vrcc_notification_source::VRCC_NOTIFICATION_SOURCE.notice_type;
+    const NOTE_ROW_ID_PREFIX: &str = VRCC_NOTIFICATION_SOURCE.id_prefixes.note;
     /// 点击这一行时跳到的位置。前端按 scheme 分派，见 `openNotificationLink`。
     const NOTICE_ROW_LINK: &str = "vrcc:notifications";
     /// 界面语言所在的配置键。
@@ -1221,6 +1210,7 @@ fn recent_notice_row(
             title: item.title.clone(),
             body: item.body.clone(),
             at: item.at,
+            kind: item.kind.clone(),
         },
         now,
         sender,
@@ -1291,13 +1281,12 @@ fn notice_row(
     // 在抽屉里会显示成「星遇同频 星遇同频 …」。两者只留一处：标题走 `title`，
     // 正文走 `message`。正文缺失时退回标题，免得留下空白行。
     let message = if body.is_empty() { title } else { body };
-    json!({
+    let row = json!({
         "id": format!("{}{}", DesktopVrccRuntime::NOTICE_ROW_ID_PREFIX, notice.id),
         "createdAt": created_at,
         "updatedAt": created_at.clone(),
         // 空串表示不过期：这些行是给玩家回查的历史，不该自己消失。
         "expiresAt": "",
-        "type": DesktopVrccRuntime::NOTICE_ROW_TYPE,
         // 提醒没有 VRChat 的用户或世界可跳，落点只能写在 link 上。
         "link": DesktopVrccRuntime::NOTICE_ROW_LINK,
         "linkText": String::new(),
@@ -1318,7 +1307,21 @@ fn notice_row(
         "data": {},
         "responses": [],
         "details": {},
-    })
+    });
+    with_vrcc_notification_fields(row, notice.kind.as_deref())
+}
+
+/// 统一星遇通知的来源、类型和上游事件种类。
+fn with_vrcc_notification_fields(
+    mut row: serde_json::Value,
+    kind: Option<&str>,
+) -> serde_json::Value {
+    row["type"] = json!(VRCC_NOTIFICATION_SOURCE.notice_type);
+    row["source"] = json!(VRCC_NOTIFICATION_SOURCE.source);
+    if let Some(kind) = kind.filter(|kind| !kind.trim().is_empty()) {
+        row["eventKind"] = json!(kind);
+    }
+    row
 }
 
 /// 把这一轮的提醒写进通知中心。
@@ -1378,27 +1381,9 @@ fn note_link(note: &vrcx_0_contracts::vrcc::VrccNote) -> String {
     }
 }
 
-/// `me/notes` 的 `kind` → 通知中心行的 `type`。
-///
-/// 不认识的 kind（站方以后新加的）退回 `vrcc.notice`：**不认识不是错误**，
-/// 显示成通用提醒，总比变成一条没有标签的陌生条目好。
-///
-/// 注意这**不是** `ActivityKind`：设置页与覆盖层的开关粒度仍然只有一个
-/// `vrcc.notice`——玩家要的是「关掉星遇提醒」这一个开关，不是七个。细分只
-/// 发生在行 `type` 上，供界面分族与堆叠用。
-///
-/// 键串带点，前端按嵌套 i18n key 取标签（`view.notification.filters.vrcc.note.link`）。
-fn note_row_type(kind: &str) -> &'static str {
-    vrcx_0_contracts::vrcc_notification_source::VRCC_NOTIFICATION_SOURCE.note_row_type(kind)
-}
-
 /// 把一条 `me/notes` 事实写成通知中心的一行。
 ///
-/// 和 [`notice_row`] 的区别是**原料更全**：notes 自带 `kind` / `seen` /
-/// `post` / `world`，所以
-///
-/// - `seen` 直接采用服务端的结论——服务端才是已读权威，本地不再自己推；
-/// - `kind` 与落点进 `details.vrcc`，留给界面分族与跳转（P2.2 / P3 用）。
+/// `seen` 采用服务端结论，`details.vrcc` 保留编号和跳转信息。
 fn note_row(
     note: &vrcx_0_contracts::vrcc::VrccNote,
     fallback_created_at: &str,
@@ -1410,13 +1395,12 @@ fn note_row(
         .map(vrcx_0_core::time::iso_millis)
         .unwrap_or_else(|| fallback_created_at.to_string());
     let text = note.text.as_deref().unwrap_or_default().trim();
-    json!({
+    let row = json!({
         "id": format!("{}{}", DesktopVrccRuntime::NOTE_ROW_ID_PREFIX, note.id),
         "createdAt": created_at,
         "updatedAt": created_at.clone(),
         // 和提醒行一样永不过期：这些是给玩家回查的历史。
         "expiresAt": "",
-        "type": note_row_type(note.kind.as_deref().unwrap_or_default()),
         "link": note_link(note),
         "linkText": String::new(),
         "title": sender,
@@ -1431,9 +1415,8 @@ fn note_row(
         "details": {
             "vrcc": {
                 "noteId": note.id,
-                "kind": note.kind.clone().unwrap_or_default(),
                 "post": note.post,
-                "world": note.world.clone().unwrap_or_default(),
+                "world": note.world.as_deref().unwrap_or_default(),
                 // 对方的身份（星号 / VRChat 用户 ID）**这一格拿不到**：`/me/notes`
                 // 只给 `{id, kind, text, at, seen, post, world}`，没有星号，也就
                 // 没有星卡、没有头像。曾经按「笔记编号 == 星号」去 `me/mutuals`
@@ -1441,7 +1424,8 @@ fn note_row(
                 // 身份要靠 `me/inbox` / `me/mutuals` 那一层，不在这行里编。
             }
         },
-    })
+    });
+    with_vrcc_notification_fields(row, note.kind.as_deref())
 }
 
 /// 把一页 `me/notes` 写进通知中心。失败明确返回，不伪装同步成功。
@@ -2204,7 +2188,7 @@ mod tests {
             )
             .unwrap();
             vrcx_0_outbound_adapters::upsert_vrcc_notice_row(&db, owner.as_str(), json!({
-                "id":"vrcc_1bad", "createdAt":"2023-11-14T22:13:20.001Z", "type":"vrcc.notice", "seen":false
+                "id":"vrcc_1bad", "createdAt":"2023-11-14T22:13:20.001Z", "type":"vrcc.notice", "source":"vrcc", "seen":false
             })).unwrap();
             let connection = rusqlite::Connection::open(&path).unwrap();
             connection.execute_batch("CREATE TRIGGER fail_cursor BEFORE UPDATE OF seen ON usrself_notifications_v2 WHEN NEW.id='vrcc_1' AND NEW.seen=1 BEGIN SELECT RAISE(ABORT, 'injected cursor failure'); END;").unwrap();
@@ -2243,25 +2227,29 @@ mod tests {
     fn recent_real_shape_keeps_body_timestamp_title_and_server_read() {
         let recent: VrccRecentNotifications = serde_json::from_value(json!({
             "items": [
-                {"id": 42, "title": "原标题", "body": "  原正文\n", "at": 1700000000000_i64, "url": "/match/inbox?star=8"},
-                {"id": 43, "body": "未读", "at": 1700000000001_i64, "url": null}
+                {"id": 42, "kind": "invite", "title": "原标题", "body": "  原正文\n", "at": 1700000000000_i64, "url": "/match/inbox?star=8"},
+                {"id": 43, "kind": "", "body": "未读", "at": 1700000000001_i64, "url": null}
             ],
             "read": 42
         })).unwrap();
         let row = recent_notice_row(&recent.items[0], recent.read, "fallback", "星遇同频");
         assert_eq!(row["id"], "vrcc_42");
+        assert_eq!(row["type"], "vrcc.notice");
+        assert_eq!(row["source"], "vrcc");
+        assert_eq!(row["eventKind"], "invite");
         assert_eq!(row["message"], "  原正文\n");
         assert_eq!(row["createdAt"], "2023-11-14T22:13:20.000Z");
+        assert!(row["details"]["vrcc"].get("kind").is_none());
+        assert_eq!(row["details"]["vrcc"]["noticeId"], 42);
         assert_eq!(row["details"]["vrcc"]["title"], "原标题");
         assert_eq!(
             row["details"]["vrcc"]["url"],
             "https://vrcc.cc/match/inbox?star=8"
         );
         assert_eq!(row["seen"], true);
-        assert_eq!(
-            recent_notice_row(&recent.items[1], recent.read, "x", "y")["seen"],
-            false
-        );
+        let unread = recent_notice_row(&recent.items[1], recent.read, "x", "y");
+        assert_eq!(unread["seen"], false);
+        assert!(unread.get("eventKind").is_none());
         assert_eq!(
             recent_notice_row(&recent.items[0], None, "x", "y")["seen"],
             false
@@ -2309,23 +2297,22 @@ mod tests {
     }
 
     #[test]
-    fn recent_persistence_followed_by_poll_keeps_url_and_separate_notes() {
-        let path = std::env::temp_dir().join(format!(
-            "vrcc-recent-{}-{}.sqlite3",
-            std::process::id(),
-            std::time::SystemTime::now()
-                .duration_since(std::time::UNIX_EPOCH)
-                .unwrap()
-                .as_nanos()
-        ));
+    fn alternating_recent_and_poll_keep_event_kinds_and_separate_notes() {
+        let path = atomic_notice_test_path("recent-poll");
         {
             let db = DatabaseService::new(&path).unwrap();
             let owner = vrcx_0_core::OwnerId::new("usr_self");
             let recent: VrccRecentNotifications =
                 serde_json::from_value(json!({"read":42,"items":[
-                    {"id":42,"body":"正文","at":1700000000000_i64,"url":"/match/inbox"}
+                    {"id":42,"kind":"cross","body":"正文","at":1700000000000_i64,"url":"/match/inbox"},
+                    {"id":43,"body":"另一条"}
                 ]}))
                 .unwrap();
+            let poll: VrccNotificationItem = serde_json::from_value(json!({
+                "id":43,"kind":" Future.Poll ","body":"另一条","at":1700000000000_i64
+            }))
+            .unwrap();
+            assert_eq!(persist_notices(&db, &owner, &[poll], "sender"), 1);
             assert_eq!(
                 persist_notes(
                     &db,
@@ -2338,7 +2325,7 @@ mod tests {
             );
             assert_eq!(
                 persist_recent_notices(&db, &owner, &recent, "sender").unwrap(),
-                1
+                2
             );
             assert_eq!(
                 persist_notices(&db, &owner, &[item(42, None, Some("正文"))], "sender"),
@@ -2361,29 +2348,37 @@ mod tests {
             .unwrap();
             let connection = rusqlite::Connection::open(&path).unwrap();
             let mut statement = connection
-                .prepare("SELECT id, seen, details, created_at_ms FROM usrself_notifications_v2 ORDER BY id")
+                .prepare(
+                    "SELECT id, seen, details, created_at_ms, event_kind \
+                     FROM usrself_notifications_v2 ORDER BY id",
+                )
                 .unwrap();
-            let rows: Vec<Vec<serde_json::Value>> = statement
+            let rows: Vec<(String, i64, String, i64, Option<String>)> = statement
                 .query_map([], |row| {
-                    Ok(vec![
-                        json!(row.get::<_, String>(0)?),
-                        json!(row.get::<_, i64>(1)?),
-                        json!(row.get::<_, String>(2)?),
-                        json!(row.get::<_, i64>(3)?),
-                    ])
+                    Ok((
+                        row.get(0)?,
+                        row.get(1)?,
+                        row.get(2)?,
+                        row.get(3)?,
+                        row.get(4)?,
+                    ))
                 })
                 .unwrap()
                 .collect::<Result<_, _>>()
                 .unwrap();
-            assert_eq!(rows.len(), 2);
-            assert_eq!(rows[0][0], "vrcc_42");
-            assert_eq!(rows[0][1], 1);
-            let details: serde_json::Value =
-                serde_json::from_str(rows[0][2].as_str().unwrap()).unwrap();
+            assert_eq!(rows.len(), 3);
+            let (id, seen, details, created_at_ms, event_kind) = &rows[0];
+            assert_eq!(id, "vrcc_42");
+            assert_eq!(*seen, 1);
+            assert_eq!(*created_at_ms, 1_700_000_000_000_i64);
+            assert_eq!(event_kind.as_deref(), Some("cross"));
+            let details: serde_json::Value = serde_json::from_str(details).unwrap();
             assert_eq!(details["vrcc"]["url"], "https://vrcc.cc/match/inbox");
-            assert_eq!(rows[1][0], "vrcc_n_42");
-            assert_eq!(rows[1][1], 1);
-            assert_eq!(rows[0][3], 1_700_000_000_000_i64);
+            assert_eq!(rows[1].0, "vrcc_43");
+            assert_eq!(rows[1].4.as_deref(), Some(" Future.Poll "));
+            assert_eq!(rows[2].0, "vrcc_n_42");
+            assert_eq!(rows[2].1, 1);
+            assert_eq!(rows[2].4.as_deref(), Some("link"));
             assert!(persist_recent_notices(
                 &db,
                 &vrcx_0_core::OwnerId::new("invalid!"),
@@ -2401,6 +2396,7 @@ mod tests {
             title: title.map(str::to_string),
             body: body.map(str::to_string),
             at: Some(1_700_000_000_000),
+            kind: None,
         }
     }
 
@@ -2665,21 +2661,14 @@ mod tests {
 
     // -- 通知中心那一行 ---------------------------------------------------
 
-    /// 这一行要写进的列名，一个不多一个不少。
-    ///
-    /// 这 16 个名字**故意硬编码**，不要改成从 persistence 引用列定义——
-    /// `backend_architecture.rs` 的
-    /// `desktop_runtime_host_reaches_infrastructure_only_through_listed_modules`
-    /// 对 `crates/runtime-host-desktop/src` 做**整文件字符串扫描**（不认
-    /// `#[cfg(test)]`），写进 persistence 的路径会让架构测试挂。
-    ///
-    /// 改列名时，同步改这里与 `notice_row()` 的 `json!` 字面量。
-    const NOTICE_ROW_COLUMNS: [&str; 16] = [
+    /// 每条星遇通知写入持久层的固定字段。`eventKind` 仅在上游给出时写入。
+    const NOTICE_ROW_COLUMNS: [&str; 17] = [
         "id",
         "createdAt",
         "updatedAt",
         "expiresAt",
         "type",
+        "source",
         "link",
         "linkText",
         "title",
@@ -2693,15 +2682,7 @@ mod tests {
         "details",
     ];
 
-    /// `notice_row()` 产出的键必须**恰好**是那 16 个列名。
-    ///
-    /// 为什么必须有这条：`NotificationSink` 之后，adapter 那一层不再做字段映射，
-    /// `row` 原样穿透到 `notification_add_v2`。那边按**别名**读列
-    /// （`"createdAt"` / `"created_at"` 之类），**拼错不报错，只是静默写 NULL**——
-    /// 界面表现为「通知在、但标题/正文/落点全空」，且没有任何日志。
-    ///
-    /// 用**集合相等**而不是逐个 `contains_key`：后者只能抓「少一个」，集合相等同时
-    /// 抓「少一个」与「多一个 / 拼错一个」，而拼错正是最危险的那种。
+    /// 旧版轮询响应没有 `kind`，行只包含固定字段。
     #[test]
     fn a_row_produces_exactly_the_columns_the_table_expects() {
         let row = notice_row(
@@ -2738,6 +2719,7 @@ mod tests {
             title: title.map(str::to_string),
             body: body.map(str::to_string),
             at,
+            kind: None,
         }
     }
 
@@ -2759,25 +2741,13 @@ mod tests {
         }
     }
 
-    /// `kind` 分族：认识的分到 `vrcc.note.*`，不认识（含缺失）退回通用提醒。
-    #[test]
-    fn a_note_kind_picks_its_row_type() {
-        assert_eq!(note_row_type("link"), "vrcc.note.link");
-        assert_eq!(note_row_type(" mutual "), "vrcc.note.mutual");
-        assert_eq!(note_row_type("yq"), "vrcc.note.yq");
-        assert_eq!(note_row_type("map"), "vrcc.note.map");
-        // 站方以后新加的 kind：不能变成一条没有标签的陌生条目。
-        assert_eq!(note_row_type("brand-new"), "vrcc.notice");
-        assert_eq!(note_row_type(""), "vrcc.notice");
-    }
-
-    /// notes 行写的是同一张表，列名集合必须和提醒行完全一致。
+    /// 缺少 `kind` 的 notes 行也只包含固定字段。
     #[test]
     fn a_note_row_produces_exactly_the_same_columns() {
         let row = note_row(
             &note_at(
                 7,
-                Some("link"),
+                None,
                 Some("有颗星连了你"),
                 Some(1_700_000_000_000),
                 Some(true),
@@ -2817,17 +2787,23 @@ mod tests {
         );
     }
 
-    /// `seen` 采用服务端结论；`kind` 与落点进 `details.vrcc` 留给界面。
+    /// notes 保留服务端的 `seen` 和原始事件种类。
     #[test]
     fn a_note_row_trusts_the_server_seen_flag_and_keeps_the_kind() {
-        let row = note_row(
-            &note_at(3, Some("map"), Some("给它打个分吧"), None, Some(true)),
-            "2026-01-01T00:00:00.000Z",
-            "星遇同频",
-        );
+        let note = serde_json::from_value(json!({
+            "id": 3, "kind": " Future.Note ", "text": "给它打个分吧", "seen": true,
+            "post": 77, "world": "wrld_abc"
+        }))
+        .unwrap();
+        let row = note_row(&note, "2026-01-01T00:00:00.000Z", "星遇同频");
         assert_eq!(row["seen"], json!(true));
-        assert_eq!(row["details"]["vrcc"]["kind"], json!("map"));
-        assert_eq!(row["details"]["vrcc"]["noteId"], json!(3));
+        assert_eq!(row["type"], "vrcc.notice");
+        assert_eq!(row["source"], "vrcc");
+        assert_eq!(row["eventKind"], " Future.Note ");
+        assert_eq!(
+            row["details"]["vrcc"],
+            json!({"noteId": 3, "post": 77, "world": "wrld_abc"})
+        );
 
         // 老服务器没有 `seen`：按未读处理，不要猜成读过。
         let unknown = note_row(

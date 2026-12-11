@@ -234,7 +234,10 @@ fn alter_column_if(
             &format!("PRAGMA table_info({table_name})"),
             &Default::default(),
         )?);
-        if !should_alter(columns.contains(column_name)) {
+        let exists = columns
+            .iter()
+            .any(|name| name.eq_ignore_ascii_case(column_name));
+        if !should_alter(exists) {
             return Ok(false);
         }
         tx.execute_non_query(&alter_sql, &Default::default())?;
@@ -287,6 +290,23 @@ pub(crate) fn add_v17_global_indexes(db: &DatabaseService) -> Result<(), Error> 
         db.execute_non_query(sql, &Default::default())?;
     }
     Ok(())
+}
+
+pub(crate) const NOTIFICATION_SOURCE_COLUMNS: [(&str, &str); 2] = [
+    ("source", "TEXT NOT NULL DEFAULT 'vrchat'"),
+    ("event_kind", "TEXT NOT NULL DEFAULT ''"),
+];
+
+pub(crate) fn notification_source_indexes(table: &str, v2: bool) -> Vec<String> {
+    let mut statements = vec![format!(
+        "CREATE INDEX IF NOT EXISTS {table}_source_created_ms_id_idx ON {table} (source, created_at_ms DESC, id DESC)"
+    )];
+    if v2 {
+        statements.push(format!(
+            "CREATE INDEX IF NOT EXISTS {table}_source_event_kind_created_ms_id_idx ON {table} (source, event_kind, created_at_ms DESC, id DESC)"
+        ));
+    }
+    statements
 }
 
 pub(crate) fn add_notification_indexes(db: &DatabaseService) -> Result<(), Error> {

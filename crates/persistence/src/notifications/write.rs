@@ -163,24 +163,48 @@ pub fn notification_friend_requests_sync(
     })
 }
 
-/// VRCC 的 recent 比 poll 多 URL；只为这些行合并对象，普通通知仍整体替换。
+fn notification_metadata(notification: &Value) -> (&'static str, &str) {
+    let Some(row_type) = notification
+        .get("type")
+        .filter(|row_type| !row_type.is_null())
+    else {
+        return ("", "");
+    };
+    if row_type.as_str() != Some(VRCC_NOTIFICATION_SOURCE.notice_type)
+        || notification.get("source").and_then(Value::as_str)
+            != Some(VRCC_NOTIFICATION_SOURCE.source)
+    {
+        return ("vrchat", "");
+    }
+    let kind = notification
+        .get("eventKind")
+        .and_then(Value::as_str)
+        .filter(|kind| !kind.trim().is_empty())
+        .unwrap_or_default();
+    (VRCC_NOTIFICATION_SOURCE.source, kind)
+}
+
+/// Poll and recent can provide different fields for the same external reminder.
 fn notification_details_update(table: &str) -> String {
     format!(
-        "CASE WHEN substr(excluded.id, 1, {id_prefix_len}) = '{id_prefix}' \
-         AND substr(excluded.type, 1, {type_prefix_len}) = '{type_prefix}' \
+        "CASE WHEN excluded.source = '{source}' AND {table}.source = excluded.source \
+         AND substr(excluded.id, 1, {prefix_len}) = '{prefix}' \
          AND json_valid({table}.details) AND json_valid(excluded.details) \
          THEN CASE WHEN json_type({table}.details) = 'object' \
-                   AND json_type(excluded.details) = 'object' \
-                   THEN json_patch({table}.details, excluded.details) \
-                   ELSE excluded.details END \
+                    AND json_type(excluded.details) = 'object' \
+                    THEN json_patch({table}.details, excluded.details) \
+                    ELSE excluded.details END \
          ELSE excluded.details END",
-        id_prefix = VRCC_NOTIFICATION_SOURCE
-            .id_prefixes
-            .notice
-            .replace('\'', "''"),
-        id_prefix_len = VRCC_NOTIFICATION_SOURCE.id_prefixes.notice.chars().count(),
-        type_prefix = VRCC_NOTIFICATION_SOURCE.type_prefix.replace('\'', "''"),
-        type_prefix_len = VRCC_NOTIFICATION_SOURCE.type_prefix.chars().count(),
+        source = VRCC_NOTIFICATION_SOURCE.source,
+        prefix = VRCC_NOTIFICATION_SOURCE.id_prefixes.notice,
+        prefix_len = VRCC_NOTIFICATION_SOURCE.id_prefixes.notice.len(),
+    )
+}
+
+fn notification_event_kind_update(table: &str) -> String {
+    format!(
+        "CASE WHEN {table}.source = excluded.source AND excluded.event_kind = '' \
+         THEN {table}.event_kind ELSE excluded.event_kind END"
     )
 }
 
@@ -197,13 +221,19 @@ pub fn notification_add_v2(
     }
 
     let table = format!("{user_prefix}_notifications_v2");
-    let columns = [NOTIFICATION_V2_COLUMNS, &["created_at_ms"]].concat();
+    let (source, event_kind) = notification_metadata(&notification);
+    let columns = [
+        NOTIFICATION_V2_COLUMNS,
+        &["created_at_ms", "source", "event_kind"],
+    ]
+    .concat();
     let insert = insert_or_replace_sql(&table, &columns).replacen("INSERT OR REPLACE", "INSERT", 1);
     let updates = columns
         .iter()
         .filter(|column| **column != "id" && **column != "seen")
         .map(|column| match *column {
             "details" => format!("details = {}", notification_details_update(&table)),
+            "event_kind" => format!("event_kind = {}", notification_event_kind_update(&table)),
             _ => format!("{column} = excluded.{column}"),
         })
         .chain(std::iter::once(format!(
@@ -216,6 +246,8 @@ pub fn notification_add_v2(
         &sql,
         &ParamsBuilder::new()
             .set("id", id)
+            .set("source", source)
+            .set("event_kind", event_kind)
             .set(
                 "created_at_ms",
                 super::notification_epoch_ms(&object_field_string(
@@ -621,11 +653,16 @@ pub(crate) fn upsert_notification_v2(
             "Notification v2 upsert requires id, createdAt, and type.".into(),
         ));
     }
-    let details_update = notification_details_update(&format!("{user_prefix}_notifications_v2"));
+    let table = format!("{user_prefix}_notifications_v2");
+    let details_update = notification_details_update(&table);
+    let event_kind_update = notification_event_kind_update(&table);
+    let (source, event_kind) = notification_metadata(notification);
     tx.execute_non_query(
-        &format!("INSERT INTO {user_prefix}_notifications_v2 (id, created_at, created_at_ms, updated_at, expires_at, type, link, link_text, message, title, image_url, seen, sender_user_id, sender_username, data, responses, details) VALUES (@id, @created_at, @created_at_ms, @updated_at, @expires_at, @type, @link, @link_text, @message, @title, @image_url, @seen, @sender_user_id, @sender_username, @data, @responses, @details) ON CONFLICT(id) DO UPDATE SET created_at = excluded.created_at, created_at_ms = excluded.created_at_ms, updated_at = excluded.updated_at, expires_at = excluded.expires_at, type = excluded.type, link = excluded.link, link_text = excluded.link_text, message = excluded.message, title = excluded.title, image_url = excluded.image_url, seen = MAX({user_prefix}_notifications_v2.seen, excluded.seen), sender_user_id = excluded.sender_user_id, sender_username = excluded.sender_username, data = excluded.data, responses = excluded.responses, details = {details_update}"),
+        &format!("INSERT INTO {user_prefix}_notifications_v2 (id, created_at, created_at_ms, updated_at, expires_at, type, link, link_text, message, title, image_url, seen, sender_user_id, sender_username, data, responses, details, source, event_kind) VALUES (@id, @created_at, @created_at_ms, @updated_at, @expires_at, @type, @link, @link_text, @message, @title, @image_url, @seen, @sender_user_id, @sender_username, @data, @responses, @details, @source, @event_kind) ON CONFLICT(id) DO UPDATE SET created_at = excluded.created_at, created_at_ms = excluded.created_at_ms, updated_at = excluded.updated_at, expires_at = excluded.expires_at, type = excluded.type, link = excluded.link, link_text = excluded.link_text, message = excluded.message, title = excluded.title, image_url = excluded.image_url, seen = MAX({user_prefix}_notifications_v2.seen, excluded.seen), sender_user_id = excluded.sender_user_id, sender_username = excluded.sender_username, data = excluded.data, responses = excluded.responses, details = {details_update}, source = excluded.source, event_kind = {event_kind_update}"),
         &ParamsBuilder::new()
             .set("id", id)
+            .set("source", source)
+            .set("event_kind", event_kind)
             .set("created_at_ms", super::notification_epoch_ms(&created_at))
             .set("created_at", created_at)
             .set("updated_at", notification.text_field("updatedAt"))

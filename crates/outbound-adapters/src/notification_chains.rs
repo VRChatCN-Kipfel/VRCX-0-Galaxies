@@ -235,6 +235,8 @@ impl NotificationChainActions for LocalNotificationChainActions<'_> {
         Ok(vrcx_0_persistence::notifications::notification_list_query(
             self.db,
             vrcx_0_persistence::notifications::NotificationListQueryInput {
+                vrcc_kinds: Vec::new(),
+                vrcc_other: false,
                 user_id: self.mutation.scope().current_user_id.clone(),
                 search: String::new(),
                 source: String::new(),

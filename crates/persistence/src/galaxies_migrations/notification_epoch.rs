@@ -97,7 +97,7 @@ fn visit_notification_rows(
     Ok(())
 }
 
-fn notification_tables(tx: &dyn MigrationTx) -> Result<Vec<(String, bool)>> {
+pub(super) fn notification_tables(tx: &dyn MigrationTx) -> Result<Vec<(String, bool)>> {
     let mut tables = Vec::new();
     for row in tx.query("SELECT name FROM sqlite_schema WHERE type = 'table' ORDER BY name")? {
         let Some(table) = row.first().and_then(|value| value.as_str()) else {
@@ -293,7 +293,7 @@ mod tests {
                         db.execute("PRAGMA user_version", &Default::default())?[0][0],
                         42
                     );
-                    assert_eq!(crate::galaxies_migrations::migrations().len(), 1);
+                    assert_eq!(crate::galaxies_migrations::migrations().len(), 2);
                 }
             }
             Ok(())
