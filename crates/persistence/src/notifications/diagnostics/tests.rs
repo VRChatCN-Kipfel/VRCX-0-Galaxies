@@ -37,8 +37,8 @@ fn notification_diagnostics_counts_physical_rows_by_current_source_and_storage_c
     // Real legacy nullable columns, not an impossible NULL insert into the new NOT NULL schema.
     for suffix in ["notifications", "notifications_v2", "app_notification_log"] {
         let table = format!("usrlegacy_{suffix}");
-        db.execute_non_query(&format!("CREATE TABLE {table} (id TEXT PRIMARY KEY, created_at TEXT, created_at_ms INTEGER, type TEXT, seen INTEGER, expired INTEGER)"), &Default::default())?;
-        for source_type in ["invite", "vrcc.future-kind"] {
+        db.execute_non_query(&format!("CREATE TABLE {table} (id TEXT PRIMARY KEY, created_at TEXT, created_at_ms INTEGER, type TEXT, seen INTEGER, expired INTEGER, source TEXT NOT NULL DEFAULT 'vrchat')"), &Default::default())?;
+        for (source, row_type) in [("vrchat", "invite"), ("vrcc", "vrcc.notice")] {
             for (index, value) in [
                 "NULL",
                 "'bad-key'",
@@ -58,12 +58,11 @@ fn notification_diagnostics_counts_physical_rows_by_current_source_and_storage_c
             .iter()
             .enumerate()
             {
-                db.execute_non_query(&format!("INSERT INTO {table} (id,type,created_at_ms) VALUES ('{source_type}-{index}','{source_type}',{value})"), &Default::default())?;
+                db.execute_non_query(&format!("INSERT INTO {table} (id,type,created_at_ms,source) VALUES ('{source}-{index}','{row_type}',{value},'{source}')"), &Default::default())?;
             }
         }
-        // Preserve existing source semantics: NULL type belongs to neither source;
-        // whitespace and upper-case prefixes are not normalized, thus are VRChat.
-        db.execute_non_query(&format!("INSERT INTO {table} (id,type,created_at_ms) VALUES ('nulltype',NULL,NULL),('space',' vrcc.notice',NULL),('upper','VRCC.notice',NULL)"), &Default::default())?;
+        // Rows without a historical source are excluded; classification uses stored source.
+        db.execute_non_query(&format!("INSERT INTO {table} (id,type,created_at_ms,source) VALUES ('nulltype',NULL,NULL,''),('space',' vrcc.notice',NULL,'vrchat'),('upper','VRCC.notice',NULL,'vrchat')"), &Default::default())?;
     }
     let output = query(&db, "usr_legacy")?;
     assert_eq!(

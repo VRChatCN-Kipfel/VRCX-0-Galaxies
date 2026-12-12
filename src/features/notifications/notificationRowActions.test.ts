@@ -10,7 +10,11 @@ import {
     GlobeIcon,
     BadgeCheckIcon,
     BellIcon,
-    RouteIcon
+    RouteIcon,
+    CalendarDaysIcon,
+    MessagesSquareIcon,
+    HandshakeIcon,
+    HeadsetIcon
 } from 'lucide-react';
 import { describe, expect, it, vi } from 'vitest';
 
@@ -50,14 +54,6 @@ function buildActions(
 }
 
 describe('vrcc event icons', () => {
-    it('uses a route icon for the exact legacy crossing template', () => {
-        expect(
-            getDiscIcon({
-                type: 'vrcc.notice',
-                message: '刚刚有一颗星和你星轨相交。'
-            })
-        ).toBe(RouteIcon);
-    });
     it.each([
         ['link', LinkIcon],
         ['mutual', UsersRoundIcon],
@@ -65,17 +61,32 @@ describe('vrcc event icons', () => {
         ['invite', TicketIcon],
         ['yq', MessageCircleIcon],
         ['map', GlobeIcon],
-        ['about', BadgeCheckIcon]
+        ['about', BadgeCheckIcon],
+        ['cross', RouteIcon],
+        ['today', CalendarDaysIcon],
+        ['chat', MessagesSquareIcon],
+        ['xd', HandshakeIcon],
+        ['support', HeadsetIcon]
     ])('uses an event icon, not a player avatar, for %s', (kind, Icon) => {
-        const row = { type: `vrcc.note.${kind}` };
+        const row = { source: 'vrcc', type: 'vrcc.notice', eventKind: kind };
         expect(getDiscIcon(row)).toBe(Icon);
         expect(usesAvatar(row)).toBe(false);
     });
     it('does not infer an event from generic message text', () => {
-        expect(getDiscIcon({ type: 'vrcc.notice', message: '星轨相交' })).toBe(
-            BellIcon
-        );
-        expect(getDiscIcon({ type: 'vrcc.note.future' })).toBe(BellIcon);
+        expect(
+            getDiscIcon({
+                source: 'vrcc',
+                type: 'vrcc.notice',
+                message: '星轨相交'
+            })
+        ).toBe(BellIcon);
+        expect(
+            getDiscIcon({
+                source: 'vrcc',
+                type: 'vrcc.notice',
+                eventKind: 'future'
+            })
+        ).toBe(BellIcon);
     });
 });
 
@@ -86,7 +97,7 @@ describe('buildOrderedActions', () => {
         ['vrcc:notifications', 'vrcc.crossings.open_page']
     ])('offers only the supported source target for %s', (link, label) => {
         const actions = buildActions(
-            { type: 'vrcc.notice', link },
+            { source: 'vrcc', type: 'vrcc.notice', link },
             createHandlers()
         );
         expect(actions.map(({ key, label: text }) => [key, text])).toEqual([
@@ -95,19 +106,19 @@ describe('buildOrderedActions', () => {
     });
     it('distinguishes external browser actions from internal crossings and maps', () => {
         const generic = buildActions(
-            { type: 'vrcc.notice', link: 'vrcc:notifications' },
+            { source: 'vrcc', type: 'vrcc.notice', link: 'vrcc:notifications' },
             createHandlers()
         )[0];
         expect(generic.Icon).toBe(ExternalLinkIcon);
         expect(generic.label).toBe('vrcc.crossings.open_page');
         const crossing = buildActions(
-            { type: 'vrcc.notice', message: '刚刚有一颗星和你星轨相交。' },
+            { source: 'vrcc', type: 'vrcc.notice', eventKind: 'cross' },
             createHandlers()
         )[0];
         expect(crossing.Icon).toBe(RouteIcon);
         expect(crossing.label).toBe('vrcc.tab.crossings');
         const map = buildActions(
-            { type: 'vrcc.note.map' },
+            { source: 'vrcc', type: 'vrcc.notice', eventKind: 'map' },
             createHandlers()
         )[0];
         expect(map.Icon).toBe(GlobeIcon);

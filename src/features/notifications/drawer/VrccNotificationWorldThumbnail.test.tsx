@@ -34,7 +34,9 @@ it('uses the drawer root with zero margin and queries only after actual intersec
             <div data-notification-scroll-viewport>
                 <VrccNotificationWorldThumbnail
                     notification={{
-                        type: 'vrcc.note.map',
+                        source: 'vrcc',
+                        type: 'vrcc.notice',
+                        eventKind: 'map',
                         link: 'vrcc:map:wrld_test'
                     }}
                 />

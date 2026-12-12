@@ -1246,6 +1246,10 @@
                 "crossings": "Rencontres",
                 "maps": "Cartes",
                 "feed": "Fil",
+                "daily": "Quotidien",
+                "chat": "Messages",
+                "xd": "Sorties stellaires",
+                "support": "Assistance",
                 "other": "Autres",
                 "empty": "Aucune notification de ce type",
                 "search": "Rechercher des notifications Orbitune",
@@ -2033,17 +2037,19 @@
                     "fulfilled": "Drop twitch reçu"
                 },
                 "vrcc": {
-                    "notice": "Notice",
+                    "notice": "Notification",
                     "cross": "Rencontres",
-                    "note": {
-                        "link": "Nouveau lien",
-                        "mutual": "Lien mutuel",
-                        "gift": "Cadeau",
-                        "invite": "Invitation",
-                        "yq": "Fil",
-                        "map": "Note de la carte",
-                        "about": "À propos"
-                    }
+                    "link": "Nouveau lien",
+                    "mutual": "Lien mutuel",
+                    "gift": "Cadeau",
+                    "invite": "Code d’invitation utilisé",
+                    "yq": "Fil",
+                    "map": "Note de la carte",
+                    "about": "À propos",
+                    "today": "Nouvelles étoiles du jour",
+                    "chat": "Message privé",
+                    "xd": "Sortie stellaire",
+                    "support": "Message officiel"
                 }
             },
             "description": {

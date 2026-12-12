@@ -1,4 +1,7 @@
-use crate::database::{schema::add_column_if_missing, DatabaseService};
+use crate::database::{
+    schema::{add_column_if_missing, notification_source_indexes, NOTIFICATION_SOURCE_COLUMNS},
+    DatabaseService,
+};
 use crate::Error;
 
 pub fn ensure_realtime_tables(db: &DatabaseService, user_prefix: &str) -> Result<(), Error> {
@@ -24,7 +27,14 @@ pub fn ensure_realtime_tables(db: &DatabaseService, user_prefix: &str) -> Result
         for suffix in ["notifications", "notifications_v2", "app_notification_log"] {
             let table = format!("{user_prefix}_{suffix}");
             add_column_if_missing(db, &table, "created_at_ms", "INTEGER NOT NULL DEFAULT 0")?;
-            for sql in notification_time_index_statements(&table, suffix == "notifications_v2") {
+            for (column, definition) in NOTIFICATION_SOURCE_COLUMNS {
+                add_column_if_missing(db, &table, column, definition)?;
+            }
+            let v2 = suffix == "notifications_v2";
+            for sql in notification_time_index_statements(&table, v2)
+                .into_iter()
+                .chain(notification_source_indexes(&table, v2))
+            {
                 db.execute_non_query(&sql, &Default::default())?;
             }
             if suffix != "app_notification_log" {
@@ -80,6 +90,7 @@ fn ensure_user_prefix(user_prefix: &str) -> Result<(), Error> {
 }
 
 fn realtime_table_statements(user_prefix: &str) -> Vec<String> {
+    let [(_, source), (_, event_kind)] = NOTIFICATION_SOURCE_COLUMNS;
     vec![
         format!("CREATE TABLE IF NOT EXISTS {user_prefix}_feed_gps (id INTEGER PRIMARY KEY, created_at TEXT, user_id TEXT, display_name TEXT, location TEXT, world_name TEXT, previous_location TEXT, time INTEGER, group_name TEXT)"),
         format!("CREATE INDEX IF NOT EXISTS {user_prefix}_feed_gps_user_created_idx ON {user_prefix}_feed_gps (user_id, created_at)"),
@@ -100,9 +111,9 @@ fn realtime_table_statements(user_prefix: &str) -> Vec<String> {
         format!("CREATE TABLE IF NOT EXISTS {user_prefix}_friend_log_history (id INTEGER PRIMARY KEY, created_at TEXT, type TEXT, user_id TEXT, display_name TEXT, previous_display_name TEXT, trust_level TEXT, previous_trust_level TEXT, friend_number INTEGER)"),
         format!("CREATE INDEX IF NOT EXISTS {user_prefix}_friend_log_history_user_id_idx ON {user_prefix}_friend_log_history (user_id)"),
         format!("CREATE INDEX IF NOT EXISTS {user_prefix}_friend_log_history_time_idx ON {user_prefix}_friend_log_history (COALESCE(julianday(created_at), 0) DESC, id DESC)"),
-        format!("CREATE TABLE IF NOT EXISTS {user_prefix}_notifications (id TEXT PRIMARY KEY, created_at TEXT, created_at_ms INTEGER NOT NULL DEFAULT 0, type TEXT, sender_user_id TEXT, sender_username TEXT, receiver_user_id TEXT, message TEXT, world_id TEXT, world_name TEXT, image_url TEXT, invite_message TEXT, request_message TEXT, response_message TEXT, location TEXT, expired INTEGER, seen INTEGER NOT NULL DEFAULT 0)"),
-        format!("CREATE TABLE IF NOT EXISTS {user_prefix}_notifications_v2 (id TEXT PRIMARY KEY, created_at TEXT, created_at_ms INTEGER NOT NULL DEFAULT 0, updated_at TEXT, expires_at TEXT, type TEXT, link TEXT, link_text TEXT, message TEXT, title TEXT, image_url TEXT, seen INTEGER, sender_user_id TEXT, sender_username TEXT, data TEXT, responses TEXT, details TEXT)"),
-        format!("CREATE TABLE IF NOT EXISTS {user_prefix}_app_notification_log (id TEXT PRIMARY KEY, created_at TEXT NOT NULL, created_at_ms INTEGER NOT NULL DEFAULT 0, type TEXT NOT NULL, subject_id TEXT NOT NULL DEFAULT '', subject_name TEXT NOT NULL DEFAULT '', image_url TEXT NOT NULL DEFAULT '', message_key TEXT NOT NULL, message_params TEXT NOT NULL DEFAULT '{{}}')"),
+        format!("CREATE TABLE IF NOT EXISTS {user_prefix}_notifications (id TEXT PRIMARY KEY, created_at TEXT, created_at_ms INTEGER NOT NULL DEFAULT 0, type TEXT, sender_user_id TEXT, sender_username TEXT, receiver_user_id TEXT, message TEXT, world_id TEXT, world_name TEXT, image_url TEXT, invite_message TEXT, request_message TEXT, response_message TEXT, location TEXT, expired INTEGER, seen INTEGER NOT NULL DEFAULT 0, source {source}, event_kind {event_kind})"),
+        format!("CREATE TABLE IF NOT EXISTS {user_prefix}_notifications_v2 (id TEXT PRIMARY KEY, created_at TEXT, created_at_ms INTEGER NOT NULL DEFAULT 0, updated_at TEXT, expires_at TEXT, type TEXT, link TEXT, link_text TEXT, message TEXT, title TEXT, image_url TEXT, seen INTEGER, sender_user_id TEXT, sender_username TEXT, data TEXT, responses TEXT, details TEXT, source {source}, event_kind {event_kind})"),
+        format!("CREATE TABLE IF NOT EXISTS {user_prefix}_app_notification_log (id TEXT PRIMARY KEY, created_at TEXT NOT NULL, created_at_ms INTEGER NOT NULL DEFAULT 0, type TEXT NOT NULL, subject_id TEXT NOT NULL DEFAULT '', subject_name TEXT NOT NULL DEFAULT '', image_url TEXT NOT NULL DEFAULT '', message_key TEXT NOT NULL, message_params TEXT NOT NULL DEFAULT '{{}}', source {source}, event_kind {event_kind})"),
         format!("CREATE TABLE IF NOT EXISTS {user_prefix}_avatar_history (avatar_id TEXT PRIMARY KEY, created_at TEXT, time INTEGER)"),
         // Recorded since 2026-08-26; earlier visits only have the cumulative `_avatar_history.time`.
         format!("CREATE TABLE IF NOT EXISTS {user_prefix}_avatar_wear_log (id INTEGER PRIMARY KEY AUTOINCREMENT, avatar_id TEXT NOT NULL, started_at TEXT NOT NULL, ended_at TEXT NOT NULL, time INTEGER NOT NULL)"),
@@ -265,12 +276,17 @@ mod tests {
         std::fs::create_dir_all(&directory)?;
         let result = (|| {
             let db = DatabaseService::new(&directory.join("test.sqlite3"))?;
-            for (prefix, epoch_column) in
-                [("usrold", ""), ("usrnullable", ", created_at_ms INTEGER")]
-            {
+            for (prefix, epoch_column, source_columns) in [
+                ("usrold", "", ""),
+                (
+                    "usrnullable",
+                    ", created_at_ms INTEGER",
+                    ", SOURCE TEXT NOT NULL DEFAULT 'vrchat', EVENT_KIND TEXT NOT NULL DEFAULT ''",
+                ),
+            ] {
                 for suffix in ["notifications", "notifications_v2", "app_notification_log"] {
                     let table = format!("{prefix}_{suffix}");
-                    db.execute_non_query(&format!("CREATE TABLE {table} (id TEXT PRIMARY KEY, created_at TEXT, seen INTEGER, expired INTEGER, type TEXT{epoch_column})"), &Default::default())?;
+                    db.execute_non_query(&format!("CREATE TABLE {table} (id TEXT PRIMARY KEY, created_at TEXT, seen INTEGER, expired INTEGER, type TEXT{epoch_column}{source_columns})"), &Default::default())?;
                     db.execute_non_query(&format!("INSERT INTO {table} (id, created_at) VALUES ('legacy', '2026-04-04T00:00:00Z')"), &Default::default())?;
                 }
                 ensure_realtime_tables(&db, prefix)?;
@@ -284,9 +300,20 @@ mod tests {
                         .unwrap();
                     assert_eq!(epoch[2], "INTEGER");
                     let rows = db.execute(
-                        &format!("SELECT created_at_ms FROM {table}"),
+                        &format!("SELECT created_at_ms, source, event_kind FROM {table}"),
                         &Default::default(),
                     )?;
+                    assert_eq!(rows[0][1], "vrchat");
+                    assert_eq!(rows[0][2], "");
+                    for (column, default) in [("source", "'vrchat'"), ("event_kind", "''")] {
+                        let metadata = columns
+                            .iter()
+                            .find(|row| row[1].as_str().unwrap().eq_ignore_ascii_case(column))
+                            .unwrap();
+                        assert_eq!(metadata[2], "TEXT");
+                        assert_eq!(metadata[3], 1);
+                        assert_eq!(metadata[4], default);
+                    }
                     if epoch_column.is_empty() {
                         assert_eq!(epoch[3], 1);
                         assert_eq!(epoch[4], "0");

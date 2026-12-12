@@ -7,6 +7,7 @@ import {
     type NotificationRow
 } from '@/repositories/notificationPersistenceRepository';
 import { resetVrcNotificationState } from '@/services/vrcNotificationService';
+import { VRCC_NOTIFICATION_SOURCE } from '@/shared/constants/vrccNotificationSource';
 
 import { useVrccNotificationHistory } from './useVrccNotificationHistory';
 vi.mock('@/repositories/notificationPersistenceRepository', () => ({
@@ -17,6 +18,7 @@ afterEach(() => {
     vi.resetAllMocks();
 });
 const revision: NotificationRow[] = [];
+const KNOWN_KINDS = new Set<string>(VRCC_NOTIFICATION_SOURCE.kinds);
 const at = '2026-10-01T00:00:00Z';
 const makeRows = (count: number) =>
     Array.from({ length: count }, (_, i) => ({
@@ -25,10 +27,25 @@ const makeRows = (count: number) =>
     }));
 function database(rows: NotificationRow[]) {
     vi.mocked(queryVrccNotifications).mockImplementation(
-        async ({ before, after, search = '', limit = 50 }) => {
-            const matches = rows.filter(
-                (row) => !search || String(row.message ?? '').includes(search)
-            );
+        async ({
+            before,
+            after,
+            search = '',
+            vrccKinds,
+            vrccOther,
+            limit = 50
+        }) => {
+            const matches = rows.filter((row) => {
+                if (search && !String(row.message ?? '').includes(search))
+                    return false;
+                if (!vrccKinds && !vrccOther) return true;
+                // 与后端一致：已知种类精确匹配，「其他」只收未识别或缺失的种类。
+                const kind = row.eventKind ?? '';
+                return (
+                    (vrccKinds?.includes(kind) ?? false) ||
+                    (Boolean(vrccOther) && !KNOWN_KINDS.has(kind))
+                );
+            });
             const selected = matches.filter((row) =>
                 before
                     ? String(row.id) < before.id
@@ -138,7 +155,7 @@ it('keeps at most five raw pages and restores every evicted page using one newer
     expect(result.current.rows).toEqual(rows.slice(50, 300));
 });
 it('preserves browsed rows on revision, detects new latest and explicitly reloads', async () => {
-    const rows = makeRows(301);
+    const rows: NotificationRow[] = makeRows(301);
     database(rows);
     const { result, rerender } = renderHook(
         ({ rev }) => useVrccNotificationHistory('usr_1', true, rev),
@@ -172,6 +189,48 @@ it('preserves browsed rows on revision, detects new latest and explicitly reload
         })
     );
     expect(result.current.hasNewLatest).toBe(false);
+});
+it('reports a row whose kind only arrives after the window was loaded', async () => {
+    const rows: NotificationRow[] = makeRows(60);
+    database(rows);
+    const { result, rerender } = renderHook(
+        ({ rev }) => useVrccNotificationHistory('usr_1', true, rev),
+        { initialProps: { rev: rows as NotificationRow[] } }
+    );
+    await waitFor(() => expect(result.current.status).toBe('ready'));
+
+    // 同一个 id、同一个游标，后到的响应才带来种类。
+    rows[1] = { ...rows[1], eventKind: 'cross' };
+    rerender({ rev: [...rows] });
+
+    await waitFor(() => expect(result.current.hasNewLatest).toBe(true));
+    await act(async () => {
+        await result.current.reloadLatest();
+    });
+    expect(result.current.rows[1].eventKind).toBe('cross');
+    expect(result.current.hasNewLatest).toBe(false);
+});
+it('reports a row whose kind changes after the window was loaded', async () => {
+    const rows: NotificationRow[] = makeRows(60).map((row, index) => ({
+        ...row,
+        eventKind: index % 2 ? 'chat' : 'map'
+    }));
+    database(rows);
+    const { result, rerender } = renderHook(
+        ({ rev }) => useVrccNotificationHistory('usr_1', true, rev),
+        { initialProps: { rev: rows as NotificationRow[] } }
+    );
+    await waitFor(() => expect(result.current.status).toBe('ready'));
+    expect(result.current.rows[1].eventKind).toBe('chat');
+
+    rows[1] = { ...rows[1], eventKind: 'cross' };
+    rerender({ rev: [...rows] });
+
+    await waitFor(() => expect(result.current.hasNewLatest).toBe(true));
+    await act(async () => {
+        await result.current.reloadLatest();
+    });
+    expect(result.current.rows[1].eventKind).toBe('cross');
 });
 it('retries the failed paging direction without discarding the window and ignores duplicate requests', async () => {
     database(makeRows(301));
@@ -342,15 +401,19 @@ it('drops initial responses and latest probes belonging to a previous account', 
     expect(result.current.rows[0]?.id).toBe('a-fresh');
     expect(result.current.hasNewLatest).toBe(false);
 });
-it('bounds more than 250 search hits and restores newer and older pages with the same keyword', async () => {
-    const rows: NotificationRow[] = makeRows(1002).map((row, i) => ({
+it('bounds more than 250 search hits and restores newer and older pages with the same keyword and category', async () => {
+    const rows: NotificationRow[] = makeRows(1503).map((row, i) => ({
         ...row,
-        message: i % 2 ? 'other' : 'Skywell'
+        message: i % 3 === 2 ? 'other' : 'Skywell',
+        eventKind: i % 3 === 1 ? 'chat' : 'map'
     }));
-    const hits = rows.filter((row) => row.message === 'Skywell');
+    const hits = rows.filter(
+        (row) => row.message === 'Skywell' && row.eventKind === 'map'
+    );
     database(rows);
     const { result, rerender } = renderHook(
-        ({ rev }) => useVrccNotificationHistory('usr_1', true, rev, 'Skywell'),
+        ({ rev }) =>
+            useVrccNotificationHistory('usr_1', true, rev, 'Skywell', 'maps'),
         {
             initialProps: { rev: revision }
         }
@@ -365,6 +428,7 @@ it('bounds more than 250 search hits and restores newer and older pages with the
         expect(queryVrccNotifications).toHaveBeenLastCalledWith(
             expect.objectContaining({
                 search: 'Skywell',
+                vrccKinds: ['map'],
                 limit: 50,
                 before: expect.any(Object)
             })
@@ -380,6 +444,7 @@ it('bounds more than 250 search hits and restores newer and older pages with the
         expect(queryVrccNotifications).toHaveBeenLastCalledWith(
             expect.objectContaining({
                 search: 'Skywell',
+                vrccKinds: ['map'],
                 limit: 50,
                 after: expect.any(Object)
             })
@@ -391,24 +456,34 @@ it('bounds more than 250 search hits and restores newer and older pages with the
     });
     expect(result.current.rows).toEqual(hits.slice(50, 300));
     const browsed = result.current.rows;
-    rows.unshift({ id: 'vrcc_1003', createdAt: at, message: 'Skywell' });
-    rerender({ rev: [...rows] });
+    rows.unshift({
+        id: 'vrcc_1504',
+        createdAt: at,
+        message: 'Skywell',
+        eventKind: 'map'
+    });
+    rerender({ rev: [rows[0]] });
     await waitFor(() => expect(result.current.hasNewLatest).toBe(true));
     expect(result.current.rows).toEqual(browsed);
     expect(queryVrccNotifications).toHaveBeenLastCalledWith({
         userId: 'usr_1',
         search: 'Skywell',
+        vrccKinds: ['map'],
         limit: 1
     });
     await act(async () => {
         await result.current.reloadLatest();
     });
     expect(result.current.rows).toEqual(
-        rows.filter((row) => row.message === 'Skywell').slice(0, 50)
+        rows
+            .filter(
+                (row) => row.message === 'Skywell' && row.eventKind === 'map'
+            )
+            .slice(0, 50)
     );
     expect(result.current.hasNewLatest).toBe(false);
 });
-it('resets keyword scopes and rejects late pages and stale callbacks after keyword A-B-A', async () => {
+it('筛选切回原类别后丢弃旧回调和分页响应', async () => {
     let resolveInitial!: (rows: NotificationRow[]) => void;
     vi.mocked(queryVrccNotifications)
         .mockImplementationOnce(
@@ -419,14 +494,12 @@ it('resets keyword scopes and rejects late pages and stale callbacks after keywo
         )
         .mockResolvedValueOnce([{ id: 'b', createdAt: at }]);
     const { result, rerender } = renderHook(
-        ({ query }) =>
-            useVrccNotificationHistory('usr_1', true, revision, query),
-        {
-            initialProps: { query: 'alpha' }
-        }
+        ({ filter }: { filter: 'maps' | 'daily' }) =>
+            useVrccNotificationHistory('usr_1', true, revision, '', filter),
+        { initialProps: { filter: 'maps' } }
     );
     const staleReload = result.current.reloadLatest;
-    rerender({ query: 'beta' });
+    rerender({ filter: 'daily' });
     await waitFor(() => expect(result.current.rows[0]?.id).toBe('b'));
     await act(async () => {
         resolveInitial(makeRows(50));
@@ -434,10 +507,10 @@ it('resets keyword scopes and rejects late pages and stale callbacks after keywo
     expect(result.current.rows[0]?.id).toBe('b');
     const alphaRows = makeRows(301).map((row) => ({
         ...row,
-        message: 'alpha'
+        eventKind: 'map'
     }));
     database(alphaRows);
-    rerender({ query: 'alpha' });
+    rerender({ filter: 'maps' });
     await waitFor(() =>
         expect(result.current.rows).toEqual(alphaRows.slice(0, 50))
     );
@@ -459,11 +532,11 @@ it('resets keyword scopes and rejects late pages and stale callbacks after keywo
     vi.mocked(queryVrccNotifications).mockResolvedValueOnce([
         { id: 'beta-fresh', createdAt: at }
     ]);
-    rerender({ query: 'beta' });
+    rerender({ filter: 'daily' });
     await waitFor(() => expect(result.current.rows[0]?.id).toBe('beta-fresh'));
     expect(result.current.hasNewer).toBe(false);
     expect(result.current.hasNewLatest).toBe(false);
-    rerender({ query: 'alpha' });
+    rerender({ filter: 'maps' });
     await waitFor(() =>
         expect(result.current.rows).toEqual(alphaRows.slice(0, 50))
     );

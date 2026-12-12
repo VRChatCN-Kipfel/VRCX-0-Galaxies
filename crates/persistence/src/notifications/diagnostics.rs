@@ -3,35 +3,25 @@ use crate::{
     realtime::{ensure_realtime_tables, normalize_user_table_prefix},
     DatabaseService, Error,
 };
-use vrcx_0_contracts::{
-    notification_diagnostics::{
-        NotificationDiagnosticsBySource, NotificationDiagnosticsQueryInput,
-        NotificationDiagnosticsQueryOutput, NotificationTimestampAnomalyCounts,
-    },
-    vrcc_notification_source::VRCC_NOTIFICATION_SOURCE,
+use vrcx_0_contracts::notification_diagnostics::{
+    NotificationDiagnosticsBySource, NotificationDiagnosticsQueryInput,
+    NotificationDiagnosticsQueryOutput, NotificationTimestampAnomalyCounts,
 };
-
-use super::source::{VRCC_NOTIFICATION_SOURCE_SQL, VRCHAT_NOTIFICATION_SOURCE_SQL};
 
 use vrcx_0_core::time::{NOTIFICATION_CURSOR_MAX_MS, NOTIFICATION_CURSOR_MIN_MS};
 
 fn diagnostics_sql(prefix: &str) -> String {
     let rows = ["notifications", "notifications_v2", "app_notification_log"]
-        .map(|suffix| format!("SELECT type, created_at_ms FROM {prefix}_{suffix}"))
+        .map(|suffix| format!("SELECT source, created_at_ms FROM {prefix}_{suffix}"))
         .join(" UNION ALL ");
     format!(
-        "WITH history AS ({rows}), classified AS (
-            SELECT CASE WHEN {VRCC_NOTIFICATION_SOURCE_SQL} THEN 'vrcc'
-                        WHEN {VRCHAT_NOTIFICATION_SOURCE_SQL} THEN 'vrchat' END AS source,
-                   created_at_ms
-            FROM history
-        )
+        "WITH history AS ({rows})
         SELECT source,
                COUNT(CASE WHEN created_at_ms IS NULL THEN 1 END),
                COUNT(CASE WHEN created_at_ms IS NOT NULL AND typeof(created_at_ms) <> 'integer' THEN 1 END),
                COUNT(CASE WHEN typeof(created_at_ms) = 'integer' AND
                    (created_at_ms < @min_ms OR created_at_ms > @max_ms) THEN 1 END)
-        FROM classified WHERE source IS NOT NULL GROUP BY source"
+        FROM history WHERE source IN ('vrchat', 'vrcc') GROUP BY source"
     )
 }
 
@@ -53,7 +43,6 @@ pub fn notification_diagnostics_query(
     let prefix = normalize_user_table_prefix(user)?;
     ensure_realtime_tables(db, &prefix)?;
     let params = ParamsBuilder::new()
-        .set("vrcc_type_prefix", VRCC_NOTIFICATION_SOURCE.type_prefix)
         .set("min_ms", NOTIFICATION_CURSOR_MIN_MS)
         .set("max_ms", NOTIFICATION_CURSOR_MAX_MS)
         .build();

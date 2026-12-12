@@ -45,6 +45,7 @@ it('keeps notification content stable during repeated animated height measuremen
                     [
                         {
                             id: 'a',
+                            source: 'vrcc',
                             type: 'vrcc.notice',
                             createdAt: '2026-10-29T00:00:00Z'
                         }

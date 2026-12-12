@@ -727,7 +727,8 @@ fn vrcc_details_merge_preserves_poll_url_but_accepts_later_updates() -> Result<(
     let (_dir, db) = test_db("vrcc-details-merge")?;
     let row = |id: &str, kind: &str, details: Value| {
         json!({
-            "id": id, "createdAt": "2026-07-22T00:00:00Z", "type": kind, "details": details
+            "id": id, "createdAt": "2026-07-22T00:00:00Z", "type": kind,
+            "source": if kind == "vrcc.notice" { "vrcc" } else { "vrchat" }, "details": details
         })
     };
     for transactional in [false, true] {
@@ -772,19 +773,15 @@ fn vrcc_details_merge_preserves_poll_url_but_accepts_later_updates() -> Result<(
     notification_add_v2(
         &db,
         "usr_self".into(),
-        row(
-            "vrcc_n_42",
-            "vrcc.note.link",
-            json!({"vrcc":{"kind":"link","post":1}}),
-        ),
+        row("vrcc_n_42", "vrcc.notice", json!({"vrcc":{"post":1}})),
     )?;
     notification_add_v2(
         &db,
         "usr_self".into(),
         row(
             "vrcc_n_42",
-            "vrcc.note.map",
-            json!({"vrcc":{"kind":"map","post":null,"world":"wrld_new"}}),
+            "vrcc.notice",
+            json!({"vrcc":{"post":null,"world":"wrld_new"}}),
         ),
     )?;
     let rows = rows_by_id(
@@ -793,7 +790,6 @@ fn vrcc_details_merge_preserves_poll_url_but_accepts_later_updates() -> Result<(
         "vrcc_n_42",
     )?;
     let details: Value = serde_json::from_str(rows[0][0].as_str().unwrap()).unwrap();
-    assert_eq!(details["vrcc"]["kind"], "map");
     assert_eq!(details["vrcc"]["world"], "wrld_new");
     assert!(details["vrcc"].get("post").is_none());
     Ok(())
@@ -806,7 +802,7 @@ fn notification_add_v2_details_sql_guards_merge_by_incoming_identity_and_json_sh
     for (id, old_type, new_type, stored, incoming, expected) in [
         (
             "vrcc_object",
-            "invite",
+            "vrcc.notice",
             "vrcc.notice",
             r#"{"keep":1,"drop":2,"nested":{"old":3}}"#,
             json!({"drop":null,"nested":{"new":4}}),
@@ -872,7 +868,7 @@ fn notification_add_v2_details_sql_guards_merge_by_incoming_identity_and_json_sh
         notification_add_v2(
             &db,
             "usr_self".into(),
-            json!({"id":id, "type":old_type, "details":{}}),
+            json!({"id":id, "type":old_type, "source":"vrcc", "details":{}}),
         )?;
         // 直接模拟旧数据库中保存的非对象/损坏 JSON，验证 json_valid 短路保护。
         db.execute_non_query(
@@ -885,7 +881,7 @@ fn notification_add_v2_details_sql_guards_merge_by_incoming_identity_and_json_sh
         notification_add_v2(
             &db,
             "usr_self".into(),
-            json!({"id":id, "type":new_type, "details":incoming}),
+            json!({"id":id, "type":new_type, "source":"vrcc", "details":incoming}),
         )?;
         let rows = rows_by_id(
             &db,
@@ -911,6 +907,7 @@ fn notification_add_v2_conflict_updates_every_non_key_column_and_preserves_row_i
         json!({
             "id":"vrcc_all", "createdAt":"2026-04-04T00:00:00Z",
             "updatedAt":"old", "expiresAt":"old", "type":"vrcc.notice",
+            "source":"vrcc", "eventKind":"link",
             "link":"old", "linkText":"old", "message":"old", "title":"old",
             "imageUrl":"old", "seen":true, "senderUserId":"old", "senderUsername":"old",
             "data":{"old":1}, "responses":["old"], "details":{"keep":1,"change":"old"}
@@ -927,7 +924,8 @@ fn notification_add_v2_conflict_updates_every_non_key_column_and_preserves_row_i
         "usr_self".into(),
         json!({
             "id":"vrcc_all", "createdAt":"2026-04-04T00:00:00.9999Z",
-            "updatedAt":"new-updated", "expiresAt":"new-expires", "type":"vrcc.note",
+            "updatedAt":"new-updated", "expiresAt":"new-expires", "type":"vrcc.notice",
+            "source":"vrcc", "eventKind":"gift",
             "link":"new-link", "linkText":"new-link-text", "message":"new-message", "title":"new-title",
             "imageUrl":"new-image", "seen":false, "senderUserId":"new-sender", "senderUsername":"new-name",
             "data":{"new":2}, "responses":["new"], "details":{"change":"new"}
@@ -938,7 +936,7 @@ fn notification_add_v2_conflict_updates_every_non_key_column_and_preserves_row_i
         concat!(
             "SELECT rowid, id, created_at, updated_at, expires_at, type, link, link_text, ",
             "message, title, image_url, seen, sender_user_id, sender_username, data, responses, ",
-            "details, created_at_ms FROM usrself_notifications_v2 WHERE id = @id"
+            "details, created_at_ms, source, event_kind FROM usrself_notifications_v2 WHERE id = @id"
         ),
         "vrcc_all",
     )?;
@@ -951,7 +949,7 @@ fn notification_add_v2_conflict_updates_every_non_key_column_and_preserves_row_i
             json!("2026-04-04T00:00:00.9999Z"),
             json!("new-updated"),
             json!("new-expires"),
-            json!("vrcc.note"),
+            json!("vrcc.notice"),
             json!("new-link"),
             json!("new-link-text"),
             json!("new-message"),
@@ -973,6 +971,8 @@ fn notification_add_v2_conflict_updates_every_non_key_column_and_preserves_row_i
         );
     }
     assert_eq!(rows[0][17], json!(1_775_260_800_999_i64));
+    assert_eq!(rows[0][18], json!("vrcc"));
+    assert_eq!(rows[0][19], json!("gift"));
     Ok(())
 }
 
@@ -1082,5 +1082,71 @@ fn mark_seen_up_to_treats_a_blank_prefix_as_no_match() -> Result<(), Error> {
     notification_mark_seen_up_to(&db, "usr_self".into(), "   ", 99)?;
 
     assert_eq!(seen_flag(&db, "vrcc_1")?, 0);
+    Ok(())
+}
+
+/// `type` 是来源的唯一判据：聚合方只给类型、没重复声明 `source` 时，
+/// 星遇行不能被当成 VRChat 通知写进去。
+#[test]
+fn an_external_row_is_classified_by_type_without_an_explicit_source() -> Result<(), Error> {
+    let (_dir, db) = test_db("v2-source-from-type")?;
+    notification_add_v2(
+        &db,
+        "usr_self".into(),
+        json!({
+            "id":"vrcc_7", "createdAt":"2026-07-22T00:00:00Z",
+            "type":"vrcc.notice", "eventKind":"chat"
+        }),
+    )?;
+    notification_add_v2(
+        &db,
+        "usr_self".into(),
+        json!({"id":"vr_1", "createdAt":"2026-07-22T00:00:00Z", "type":"invite"}),
+    )?;
+
+    let external = rows_by_id(
+        &db,
+        "SELECT source, event_kind FROM usrself_notifications_v2 WHERE id = @id",
+        "vrcc_7",
+    )?;
+    assert_eq!(external[0][0], json!("vrcc"));
+    assert_eq!(external[0][1], json!("chat"));
+
+    let vrchat = rows_by_id(
+        &db,
+        "SELECT source, event_kind FROM usrself_notifications_v2 WHERE id = @id",
+        "vr_1",
+    )?;
+    assert_eq!(vrchat[0][0], json!("vrchat"));
+    assert_eq!(vrchat[0][1], json!(""));
+    Ok(())
+}
+
+/// 筛选按事件种类精确匹配，带首尾空白的值会落进「其他」，所以落库前归一。
+/// 后续一次只知道类型、没带事件种类的写入，保留库里已有的种类。
+#[test]
+fn an_event_kind_is_normalized_and_survives_a_later_write_without_one() -> Result<(), Error> {
+    let (_dir, db) = test_db("v2-kind-normalized")?;
+    notification_add_v2(
+        &db,
+        "usr_self".into(),
+        json!({
+            "id":"vrcc_8", "createdAt":"2026-07-22T00:00:00Z",
+            "type":"vrcc.notice", "eventKind":"  cross  "
+        }),
+    )?;
+    notification_add_v2(
+        &db,
+        "usr_self".into(),
+        json!({"id":"vrcc_8", "createdAt":"2026-07-22T00:00:01Z", "type":"vrcc.notice"}),
+    )?;
+
+    let rows = rows_by_id(
+        &db,
+        "SELECT source, event_kind FROM usrself_notifications_v2 WHERE id = @id",
+        "vrcc_8",
+    )?;
+    assert_eq!(rows[0][0], json!("vrcc"));
+    assert_eq!(rows[0][1], json!("cross"));
     Ok(())
 }

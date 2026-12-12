@@ -563,10 +563,12 @@ fn galaxies_data_only_upgrade_preserves_other_version_lines_and_is_idempotent() 
         DatabaseUpgradeRunStatus::Upgraded,
         "{result:?}"
     );
-    assert_eq!(migration_version(&db).unwrap(), 0);
+    // 升级本身会跑 schema 迁移，把 PRAGMA user_version 推到目标版本。
+    // 这条断言验证的是 galaxies 迁移没有额外改动这条版本线。
+    assert_eq!(migration_version(&db).unwrap(), target_migration_version());
     assert_eq!(
         vrcx_0_persistence::galaxies_migrations::data_version(&db).unwrap(),
-        1
+        2
     );
     assert_eq!(
         read_vrcx0_schema_version(&db).unwrap(),
@@ -588,17 +590,17 @@ fn preflight_rejects_future_and_invalid_galaxies_versions_without_resetting_them
     let db = dir.database();
     set_version(&db, VRCX0_SCHEMA_VERSION);
     let key = vrcx_0_persistence::galaxies_migrations::DATA_VERSION_KEY;
-    vrcx_0_persistence::config::set_string(&db, key, "2").unwrap();
+    vrcx_0_persistence::config::set_string(&db, key, "3").unwrap();
     let future = database_upgrade_preflight(&db).unwrap();
     assert_eq!(future.status, DatabaseUpgradePreflightStatus::NewerSchema);
-    assert_eq!((future.from_version, future.to_version), (2, 1));
+    assert_eq!((future.from_version, future.to_version), (3, 2));
     assert_eq!(
         run_database_upgrade(&db).status,
         DatabaseUpgradeRunStatus::NewerSchema
     );
     assert_eq!(
         vrcx_0_persistence::galaxies_migrations::data_version(&db).unwrap(),
-        2
+        3
     );
     vrcx_0_persistence::config::set_string(&db, key, "bad").unwrap();
     assert!(database_upgrade_preflight(&db).is_err());

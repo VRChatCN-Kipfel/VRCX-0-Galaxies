@@ -2,16 +2,20 @@
 
 export const VRCC_NOTIFICATION_SOURCE = {
     idPrefixes: { note: 'vrcc_n_', notice: 'vrcc_' },
-    noteTypePrefix: 'vrcc.note.',
-    noteTypes: {
-        about: 'vrcc.note.about',
-        gift: 'vrcc.note.gift',
-        invite: 'vrcc.note.invite',
-        link: 'vrcc.note.link',
-        map: 'vrcc.note.map',
-        mutual: 'vrcc.note.mutual',
-        yq: 'vrcc.note.yq'
-    },
+    kinds: [
+        'link',
+        'mutual',
+        'gift',
+        'invite',
+        'yq',
+        'map',
+        'about',
+        'cross',
+        'today',
+        'chat',
+        'xd',
+        'support'
+    ],
     noticeType: 'vrcc.notice',
-    typePrefix: 'vrcc.'
+    source: 'vrcc'
 } as const;

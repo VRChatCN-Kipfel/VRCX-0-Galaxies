@@ -222,38 +222,34 @@ export function NotificationDrawerList({
     );
     // 有账号时只渲染独立历史窗口，不能把 store 全量数据合回有界页缓存。
     // 无账号时保留本地展示 fallback。
-    const vrccRows = useMemo(
-        () => rows.filter((row) => isVrccNotification(row)),
-        [rows]
-    );
     const vrccHistory = useVrccNotificationHistory(
         currentUserId,
         source === 'vrcc',
         rows,
-        vrccQuery
+        vrccQuery,
+        vrccFilter
     );
-    const displayedVrccRows = currentUserId
-        ? vrccHistory.rows
-        : vrccQuery
-          ? EMPTY_VRCC_ROWS
-          : vrccRows;
-    const filteredVrccRows = useMemo(
+    const displayedVrccRows = useMemo(
         () =>
-            displayedVrccRows.filter((row) =>
-                matchesVrccNotificationFilter(row, vrccFilter)
-            ),
-        [displayedVrccRows, vrccFilter]
+            currentUserId
+                ? vrccHistory.rows
+                : vrccQuery
+                  ? EMPTY_VRCC_ROWS
+                  : rows.filter((row) =>
+                        matchesVrccNotificationFilter(row, vrccFilter)
+                    ),
+        [currentUserId, rows, vrccFilter, vrccHistory.rows, vrccQuery]
     );
     const nowMs = useMinuteNowMs();
     const vrccDateSections = useMemo(
         () =>
-            sectionVrccNotifications(filteredVrccRows, nowMs).map(
+            sectionVrccNotifications(displayedVrccRows, nowMs).map(
                 (section) => ({
                     ...section,
                     stacks: stackVrccNotifications(section.rows)
                 })
             ),
-        [filteredVrccRows, nowMs]
+        [displayedVrccRows, nowMs]
     );
     const virtualVrcc = useVirtualVrccNotificationRows(
         source === 'vrcc' ? vrccDateSections : [],
@@ -286,15 +282,18 @@ export function NotificationDrawerList({
         [t, unseenCount, vrccUnseenCount]
     );
 
-    // IO initial callbacks can remain visible after folded/empty pages: cap
-    // automatic requests per deliberate scroll gesture, retain manual recovery.
+    // 折叠后一屏行数变少，观察器回调可能在空页后继续触发。自动翻页上限 5 页，
+    // 用户滚动或点手动加载后计数清零。
     const automaticVrchatPages = useRef(0);
+    const automaticVrccPages = useRef(0);
     useEffect(() => {
         automaticVrchatPages.current = 0;
+        automaticVrccPages.current = 0;
         const root = scrollRef.current;
         if (!root) return;
         const resume = () => {
             automaticVrchatPages.current = 0;
+            automaticVrccPages.current = 0;
         };
         root.addEventListener('wheel', resume, { passive: true });
         root.addEventListener('touchmove', resume, { passive: true });
@@ -304,7 +303,7 @@ export function NotificationDrawerList({
             root.removeEventListener('touchmove', resume);
             root.removeEventListener('keydown', resume);
         };
-    }, [source, currentUserId]);
+    }, [source, currentUserId, vrccFilter, vrccQuery]);
     const loadVrchatOlder = vrchatHistory.loadOlder;
     const vrchatOldestId = vrchatHistory.rawOldestId;
     useEffect(() => {
@@ -336,64 +335,6 @@ export function NotificationDrawerList({
     }, [currentUserId, historyStatus, loadVrchatOlder, source, vrchatOldestId]);
 
     const vrccSentinelRef = useRef<HTMLDivElement>(null);
-    // Allow at most five older-page requests after the hook's initial page,
-    // even with sparse matches. Reattachment/layout scrolling cannot reset it.
-    const automaticVrccPages = useRef(0);
-    const [vrccScrollActivation, setVrccScrollActivation] = useState(0);
-    useEffect(() => {
-        automaticVrccPages.current = 0;
-        const root = scrollRef.current;
-        if (!root || source !== 'vrcc') return;
-        let scrollTop = root.scrollTop;
-        let userScrollPending = false;
-        const arm = () => {
-            userScrollPending = true;
-        };
-        const armKeyboard = (event: KeyboardEvent) => {
-            if (
-                event.target instanceof Element &&
-                event.target.closest('input, textarea, [contenteditable]')
-            )
-                return;
-            if (
-                [
-                    'ArrowDown',
-                    'ArrowUp',
-                    'PageDown',
-                    'PageUp',
-                    'Home',
-                    'End',
-                    ' '
-                ].includes(event.key)
-            )
-                arm();
-        };
-        const armScrollbar = (event: PointerEvent) => {
-            // Row clicks/expansion can move the layout but are not scroll intent.
-            if (event.target === root) arm();
-        };
-        const resume = () => {
-            const moved = root.scrollTop !== scrollTop;
-            scrollTop = root.scrollTop;
-            if (!moved || !userScrollPending) return;
-            userScrollPending = false;
-            automaticVrccPages.current = 0;
-            // Reobserve an already-visible sentinel after actual user scrolling.
-            setVrccScrollActivation((value) => value + 1);
-        };
-        root.addEventListener('wheel', arm, { passive: true });
-        root.addEventListener('touchmove', arm, { passive: true });
-        root.addEventListener('keydown', armKeyboard);
-        root.addEventListener('pointerdown', armScrollbar);
-        root.addEventListener('scroll', resume, { passive: true });
-        return () => {
-            root.removeEventListener('wheel', arm);
-            root.removeEventListener('touchmove', arm);
-            root.removeEventListener('keydown', armKeyboard);
-            root.removeEventListener('pointerdown', armScrollbar);
-            root.removeEventListener('scroll', resume);
-        };
-    }, [currentUserId, vrccFilter, vrccQuery, source]);
     const {
         status: vrccHistoryStatus,
         done: vrccHistoryDone,
@@ -433,8 +374,7 @@ export function NotificationDrawerList({
         vrccHistoryStatus,
         vrccHistoryDone,
         loadVrccOlder,
-        displayedVrccRows,
-        vrccScrollActivation
+        displayedVrccRows
     ]);
 
     const renderVrccRow = useCallback(
@@ -549,7 +489,7 @@ export function NotificationDrawerList({
             >
                 {source === 'vrcc' ? (
                     <>
-                        {filteredVrccRows.length ? (
+                        {displayedVrccRows.length ? (
                             <VirtualVrccNotificationList
                                 virtual={virtualVrcc}
                                 renderDate={(section) => (
@@ -595,7 +535,7 @@ export function NotificationDrawerList({
                                         type="button"
                                         className="text-muted-foreground w-full p-3 text-xs"
                                         onClick={() => {
-                                            automaticVrccPages.current = 1;
+                                            automaticVrccPages.current = 0;
                                             void loadVrccOlder();
                                         }}
                                     >

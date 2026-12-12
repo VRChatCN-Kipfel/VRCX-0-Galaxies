@@ -52,6 +52,7 @@ describe('NotificationRow source link', () => {
     it.each([
         [
             {
+                source: 'vrcc',
                 type: 'vrcc.notice',
                 link: 'vrcc:notifications',
                 details: { vrcc: { url: 'https://vrcc.cc/post/12' } }
@@ -61,19 +62,29 @@ describe('NotificationRow source link', () => {
         ],
         [
             {
+                source: 'vrcc',
                 type: 'vrcc.notice',
                 link: 'vrcc:notifications',
-                message: '刚刚有一颗星和你星轨相交。'
+                eventKind: 'cross'
             },
             'vrcc.tab.crossings',
             'lucide-route'
         ],
         [
-            { type: 'vrcc.note.map', link: 'vrcc:map:wrld_test' },
+            {
+                source: 'vrcc',
+                type: 'vrcc.notice',
+                eventKind: 'map',
+                link: 'vrcc:map:wrld_test'
+            },
             'vrcc.current_map.open',
             'lucide-globe'
         ],
-        [{ type: 'vrcc.note.map' }, 'vrcc.tab.maps', 'lucide-globe']
+        [
+            { source: 'vrcc', type: 'vrcc.notice', eventKind: 'map' },
+            'vrcc.tab.maps',
+            'lucide-globe'
+        ]
     ] as const)(
         'preserves the full source row and uses target label/icon for %s',
         (input, label, icon) => {

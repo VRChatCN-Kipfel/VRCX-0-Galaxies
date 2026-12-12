@@ -17,7 +17,9 @@ it('toggles the stack without rerendering its parent or already-created row chil
             <VrccNotificationStack
                 rows={Array.from({ length: 250 }, (_, index) => ({
                     id: String(index),
-                    type: 'vrcc.note.mutual'
+                    source: 'vrcc',
+                    type: 'vrcc.notice',
+                    eventKind: 'cross'
                 }))}
                 expansionState={{ initial: false, save: vi.fn() }}
             >

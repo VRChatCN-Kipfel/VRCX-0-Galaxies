@@ -5,7 +5,6 @@ import {
     type NotificationRow
 } from '@/repositories/notificationPersistenceRepository';
 import { convertFileUrlToImageUrl } from '@/services/entityMediaService';
-import { VRCC_NOTIFICATION_SOURCE } from '@/shared/constants/vrccNotificationSource';
 import {
     defaultEmojiName,
     defaultEmojiPreviewUrl
@@ -16,10 +15,10 @@ import {
     isUnseenNotification
 } from '@/shared/utils/notificationSeen';
 import { isRecord } from '@/shared/utils/record';
+import { isVrccNotification } from '@/shared/utils/vrccNotification';
+import { resolveVrccNotificationEvent } from '@/shared/utils/vrccNotificationEvent';
 
 const NOTIFICATION_TYPE_LABEL_PREFIX = 'view.notification.filters.';
-/** 站外（星遇同频）类型前缀：`vrcc.notice` 与 `vrcc.note.*` 都算。 */
-const VRCC_TYPE_PREFIX = VRCC_NOTIFICATION_SOURCE.typePrefix;
 
 /**
  * 站外提醒的「发送者」。
@@ -60,6 +59,16 @@ export function notificationTypeLabelKey(type: string): string {
     return `${NOTIFICATION_TYPE_LABEL_PREFIX}${
         NOTIFICATION_TYPE_LABEL_KEY_OVERRIDES[type] ?? type
     }`;
+}
+
+export function notificationRowLabelKey(
+    notification: NotificationRow | null | undefined
+): string {
+    if (isVrccNotification(notification)) {
+        const event = resolveVrccNotificationEvent(notification);
+        return `${NOTIFICATION_TYPE_LABEL_PREFIX}vrcc.${event ?? 'notice'}`;
+    }
+    return notificationTypeLabelKey(text(notification?.type) || 'unknown');
 }
 
 export type NotificationActor =
@@ -407,11 +416,26 @@ export function toNotificationViewModel(
     const type = text(notification.type);
     const base = {
         id: text(notification.id),
-        typeLabelKey: notificationTypeLabelKey(type || 'unknown'),
+        typeLabelKey: notificationRowLabelKey(notification),
         createdAt: firstText(notification.createdAt, notification.created_at),
         unseen: isUnseenNotification(notification),
         expired: isNotificationExpired(notification)
     };
+
+    if (isVrccNotification(notification)) {
+        const actor = vrccActor(notification, String(t(base.typeLabelKey)));
+        return {
+            ...base,
+            template: 'compact',
+            actor,
+            headline: '',
+            body,
+            context: null,
+            emoji: null,
+            media: '',
+            link: buildLink(notification, actor)
+        };
+    }
 
     if (!type || !KNOWN_TYPES.has(type)) {
         const actor: NotificationActor = { kind: 'system', name: unknownLabel };
@@ -478,13 +502,11 @@ export function toNotificationViewModel(
         };
     }
 
-    const actor: NotificationActor = type.startsWith(VRCC_TYPE_PREFIX)
-        ? vrccActor(notification, String(t(notificationTypeLabelKey(type))))
-        : isGroupSender(notification)
-          ? groupActor(notification)
-          : text(notification.senderUserId)
-            ? userActor(notification)
-            : { kind: 'system', name: firstText(notification.title) };
+    const actor: NotificationActor = isGroupSender(notification)
+        ? groupActor(notification)
+        : text(notification.senderUserId)
+          ? userActor(notification)
+          : { kind: 'system', name: firstText(notification.title) };
     return {
         ...base,
         template: 'compact',

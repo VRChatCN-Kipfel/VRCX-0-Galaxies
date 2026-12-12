@@ -1694,9 +1694,8 @@ fn recent_item(id: i64) -> vrcx_0_contracts::vrcc::VrccRecentNotificationItem {
     vrcx_0_contracts::vrcc::VrccRecentNotificationItem {
         id,
         title: Some(format!("提醒 {id}")),
-        body: None,
         at: Some(1_700_000_000_000),
-        url: None,
+        ..Default::default()
     }
 }
 

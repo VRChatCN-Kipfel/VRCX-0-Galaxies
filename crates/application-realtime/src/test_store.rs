@@ -797,6 +797,8 @@ fn notification_from_value(value: &Value, version: i64) -> NotificationListItemO
         updated_at: value_string(value, &["updatedAt", "updated_at"]),
         expires_at: value_string(value, &["expiresAt", "expires_at"]),
         r#type: value_string(value, &["type"]),
+        source: value_string(value, &["source"]),
+        event_kind: value_string(value, &["eventKind"]),
         link: value_string(value, &["link"]),
         link_text: value_string(value, &["linkText", "link_text"]),
         message: value_string(value, &["message"]),

@@ -22,6 +22,10 @@ import { captureNotificationScope } from '@/services/vrcNotificationService';
 import { useRuntimeStore } from '@/state/runtimeStore';
 
 import { useNotificationHistoryOverlay } from './useNotificationHistoryOverlay';
+import {
+    getVrccNotificationQueryFilter,
+    type VrccNotificationFilter
+} from './vrccNotificationFilters';
 
 export const VRCC_HISTORY_PAGE_SIZE = 50;
 export const VRCC_HISTORY_MAX_PAGES = 5;
@@ -62,6 +66,7 @@ export function useVrccNotificationHistory(
     enabled: boolean,
     revision: readonly NotificationRow[],
     query = '',
+    filter: VrccNotificationFilter = 'all',
     queryRows: typeof queryVrccNotifications = queryVrccNotifications
 ) {
     const scopeGeneration = useSyncExternalStore(
@@ -71,10 +76,15 @@ export function useVrccNotificationHistory(
     const [history, setHistory] = useState<History | null>(null);
     const endpoint = useRuntimeStore((value) => value.auth.currentUserEndpoint);
     const state = useRef<History | null>(null);
+    const kindFilter = useMemo(
+        () => getVrccNotificationQueryFilter(filter),
+        [filter]
+    );
     const scopeKey = JSON.stringify([
         userId,
         enabled,
         query,
+        kindFilter,
         endpoint,
         scopeGeneration
     ]);
@@ -116,7 +126,7 @@ export function useVrccNotificationHistory(
             !enabled ||
             !userId ||
             state.current?.owner !== userId ||
-            state.current.query !== query ||
+            state.current.scopeKey !== scopeKey ||
             !state.current.pages.length
         )
             return;
@@ -125,30 +135,54 @@ export function useVrccNotificationHistory(
         void queryRows({
             userId,
             ...(query ? { search: query } : {}),
+            ...kindFilter,
             limit: 1
         }).then(
             (rows) => {
                 if (
                     current !== generation.current ||
                     ticket !== probe.current ||
+                    rows.length > 1 ||
                     active.current.userId !== userId ||
                     active.current.epoch !== epoch ||
                     !active.current.enabled
                 )
                     return;
-                publish({
-                    ...state.current!,
-                    hasNewLatest: !sameCursor(
-                        rowCursor(rows[0]),
-                        latest.current
+                const snapshot = state.current!;
+                // A later recent response can classify a row already in the window.
+                // Notify the reader without changing the filtered page or its cursor.
+                const storedKinds = new Map(
+                    snapshot.pages.flatMap((page) =>
+                        page.rows.map((row) => [row.id, row.eventKind] as const)
                     )
+                );
+                const kindChanged = revisionRef.current.some(
+                    (row) =>
+                        row.eventKind &&
+                        storedKinds.has(row.id) &&
+                        storedKinds.get(row.id) !== row.eventKind
+                );
+                publish({
+                    ...snapshot,
+                    hasNewLatest:
+                        kindChanged ||
+                        !sameCursor(rowCursor(rows[0]), latest.current)
                 });
             },
             () => {
                 /* 探测失败保留当前提示，下一revision再次探测。 */
             }
         );
-    }, [enabled, userId, query, epoch, publish, queryRows]);
+    }, [
+        enabled,
+        userId,
+        query,
+        kindFilter,
+        scopeKey,
+        epoch,
+        publish,
+        queryRows
+    ]);
     const run = useCallback(
         async (operation: Operation) => {
             const initialRevision = revisionRef.current;
@@ -165,7 +199,7 @@ export function useVrccNotificationHistory(
                 operation !== 'latest' &&
                 (pending.current ||
                     value?.owner !== userId ||
-                    value.query !== query ||
+                    value.scopeKey !== scopeKey ||
                     !value.pages.length)
             )
                 return;
@@ -207,6 +241,7 @@ export function useVrccNotificationHistory(
                     request = {
                         userId,
                         ...(query ? { search: query } : {}),
+                        ...kindFilter,
                         after: anchor,
                         limit: VRCC_HISTORY_PAGE_SIZE
                     };
@@ -226,6 +261,7 @@ export function useVrccNotificationHistory(
                     request = {
                         userId,
                         ...(query ? { search: query } : {}),
+                        ...kindFilter,
                         before,
                         limit: VRCC_HISTORY_PAGE_SIZE
                     };
@@ -300,6 +336,7 @@ export function useVrccNotificationHistory(
             enabled,
             userId,
             query,
+            kindFilter,
             scopeKey,
             epoch,
             publish,
@@ -321,7 +358,8 @@ export function useVrccNotificationHistory(
                     event.scope.currentUserEndpoint !==
                         String(endpoint ?? '') ||
                     event.scope.generation !== scope.generation ||
-                    !snapshot?.pages.length
+                    snapshot?.scopeKey !== scopeKey ||
+                    !snapshot.pages.length
                 )
                     return;
                 const ticket = ++reconciliation.current;
@@ -337,6 +375,9 @@ export function useVrccNotificationHistory(
                             currentGeneration !== generation.current ||
                             currentEpoch !== active.current.epoch ||
                             !active.current.enabled ||
+                            responses.some(
+                                (rows) => rows.length > VRCC_HISTORY_PAGE_SIZE
+                            ) ||
                             currentScope?.generation !==
                                 event.scope.generation ||
                             currentScope.currentUserId !==
@@ -373,7 +414,7 @@ export function useVrccNotificationHistory(
                     }
                 );
             }),
-        [enabled, endpoint, userId, queryRows, publish]
+        [enabled, endpoint, userId, scopeKey, queryRows, publish]
     );
 
     const reloadLatest = useCallback(() => run('latest'), [run]);
@@ -425,7 +466,7 @@ export function useVrccNotificationHistory(
         enabled,
         visibleRows,
         revision,
-        JSON.stringify([query, scopeGeneration])
+        scopeKey
     );
     return {
         ...overlay,

@@ -13,7 +13,14 @@ describe('vrcNotificationStore projection', () => {
     it('keeps VRCC out of VRChat buckets while deriving the total and source counts', () => {
         useVrcNotificationStore.getState().setLoadedRows([
             { id: 'chat', type: 'friendRequest', version: 1, seen: false },
-            { id: 'vrcc', type: 'vrcc.future.kind', version: 2, seen: false }
+            {
+                id: 'vrcc',
+                source: 'vrcc',
+                type: 'vrcc.notice',
+                eventKind: 'future',
+                version: 2,
+                seen: false
+            }
         ]);
         const state = useVrcNotificationStore.getState();
         expect(state.unseenCount).toBe(2);
@@ -36,6 +43,7 @@ describe('vrcNotificationStore projection', () => {
             },
             {
                 id: 'vrcc',
+                source: 'vrcc',
                 type: 'vrcc.notice',
                 version: 2,
                 seen: true,

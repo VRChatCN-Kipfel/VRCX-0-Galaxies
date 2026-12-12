@@ -31,6 +31,10 @@ const notificationUiKeys = [
         'crossings',
         'maps',
         'feed',
+        'daily',
+        'chat',
+        'xd',
+        'support',
         'other',
         'empty',
         'search',
@@ -69,14 +73,18 @@ const notificationUiKeys = [
     'view.notification.description.this_notification_does_not_expose_a_navigable_sender',
     ...[
         'notice',
-        'note.link',
-        'note.mutual',
-        'note.gift',
-        'note.invite',
-        'note.yq',
-        'note.map',
-        'note.about',
-        'cross'
+        'link',
+        'mutual',
+        'gift',
+        'invite',
+        'yq',
+        'map',
+        'about',
+        'cross',
+        'today',
+        'chat',
+        'xd',
+        'support'
     ].map((key) => `view.notification.filters.vrcc.${key}`)
 ];
 

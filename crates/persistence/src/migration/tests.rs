@@ -360,6 +360,207 @@ fn galaxies_store_is_independent_and_preview_is_read_only() {
 }
 
 #[test]
+fn galaxies_v2_upgrades_mixed_legacy_notification_tables_once() {
+    use crate::galaxies_migrations as galaxies;
+    use serde_json::json;
+
+    let (_dir, db) = test_db("galaxies-notification-source");
+    exec(
+        &db,
+        "CREATE TABLE owner_notifications (id TEXT PRIMARY KEY, created_at TEXT, type TEXT)",
+    );
+    exec(&db, "INSERT INTO owner_notifications (id, type) VALUES ('note', 'vrcc.note.gift'), ('null', NULL)");
+    exec(
+        &db,
+        "CREATE TABLE owner_app_notification_log (id TEXT PRIMARY KEY, created_at TEXT)",
+    );
+    exec(
+        &db,
+        "INSERT INTO owner_app_notification_log (id) VALUES ('bare')",
+    );
+    exec(&db, "CREATE TABLE owner_notifications_v2 (id TEXT PRIMARY KEY, created_at TEXT, type TEXT, seen INTEGER, message TEXT, details TEXT, title TEXT, link TEXT, EVENT_KIND TEXT NOT NULL DEFAULT '')");
+    exec(
+        &db,
+        r#"INSERT INTO owner_notifications_v2 (id, type, message, details, event_kind, title, link) VALUES
+        ('vrcc_1', 'vrcc.notice', char(9) || '刚刚有一颗星和你星轨相交。' || char(12288), '{"vrcc":{"url":"https://example.test/notice"}}', '', 'Title', 'vrcc:notifications'),
+        ('vrcc_2', 'vrcc.notice', '刚刚有一颗星和你星轨相交！', 'not_json', '', '', ''),
+        ('vrcc_3', 'vrcc.notice', '刚刚有一颗星和你星轨相交。', '{"vrcc":{"kind":"future KIND "}}', '', '', ''),
+        ('vrcc_4', 'vrcc.notice', '刚刚有一颗星和你星轨相交。', '{"vrcc":{"kind":23}}', '', '', ''),
+        ('vrcc_n_1', 'vrcc.notice', '刚刚有一颗星和你星轨相交。', '{"vrcc":{"kind":""}}', '', '', ''),
+        ('vrcc_n_2', 'vrcc.note.map', '', '{"vrcc":{"kind":"yq","url":"https://example.test/note"},"other":[1]}', '', '', ''),
+        ('vrcc_n_3', 'vrcc.note.gift', '', '{"vrcc":{"kind":"conflict"}}', 'explicit', '', ''),
+        ('vrcc_n_4', 'vrcc.note.link', '', '{ invalid', '', '', ''),
+        ('other', 'vrcc.future-type', '刚刚有一颗星和你星轨相交。', NULL, '', '', ''),
+        ('vrchat', ' VRCC.notice', '刚刚有一颗星和你星轨相交。', '{ "vrcc": { "kind": "leave-alone" } }', '', 'VRChat', 'https://example.test')"#,
+    );
+    set_migration_version(&db, 17);
+    let store = VersionStore::Config(galaxies::DATA_VERSION_KEY);
+    let migrations = galaxies::migrations();
+    run_with_store(&db, &migrations[..1], &NoopProgress, store).unwrap();
+    assert!(
+        !crate::database::schema::table_column_names(&db, "owner_notifications_v2")
+            .unwrap()
+            .contains("source")
+    );
+    exec(
+        &db,
+        "CREATE TRIGGER preserve_vrchat_row BEFORE UPDATE ON owner_notifications_v2
+        WHEN OLD.id = 'vrchat' BEGIN SELECT RAISE(ABORT, 'VRChat row was rewritten'); END",
+    );
+    crate::realtime::ensure_realtime_tables(&db, "fresh").unwrap();
+    let report = galaxies::run(&db, &NoopProgress).unwrap();
+    assert_eq!(report.applied, [2]);
+    assert_eq!(migration_version(&db).unwrap(), 17);
+    let read = |sql: &str| db.execute(sql, &Default::default()).unwrap();
+    assert_eq!(
+        read("SELECT type, source, event_kind FROM owner_notifications ORDER BY id"),
+        vec![
+            vec![json!("vrcc.notice"), json!("vrcc"), json!("gift")],
+            vec![json!(null), json!(""), json!("")],
+        ]
+    );
+    assert_eq!(
+        read("SELECT source, event_kind FROM owner_app_notification_log"),
+        vec![vec![json!(""), json!("")]]
+    );
+    assert_eq!(
+        json!(read(
+            "SELECT id, source, type, event_kind, details FROM owner_notifications_v2 ORDER BY id"
+        )),
+        json!([
+            ["other", "vrcc", "vrcc.notice", "", null],
+            [
+                "vrcc_1",
+                "vrcc",
+                "vrcc.notice",
+                "cross",
+                r#"{"vrcc":{"url":"https://example.test/notice"}}"#
+            ],
+            ["vrcc_2", "vrcc", "vrcc.notice", "", "not_json"],
+            [
+                "vrcc_3",
+                "vrcc",
+                "vrcc.notice",
+                "future KIND",
+                r#"{"vrcc":{}}"#
+            ],
+            [
+                "vrcc_4",
+                "vrcc",
+                "vrcc.notice",
+                "",
+                r#"{"vrcc":{"kind":23}}"#
+            ],
+            [
+                "vrcc_n_1",
+                "vrcc",
+                "vrcc.notice",
+                "",
+                r#"{"vrcc":{"kind":""}}"#
+            ],
+            [
+                "vrcc_n_2",
+                "vrcc",
+                "vrcc.notice",
+                "yq",
+                r#"{"vrcc":{"url":"https://example.test/note"},"other":[1]}"#
+            ],
+            [
+                "vrcc_n_3",
+                "vrcc",
+                "vrcc.notice",
+                "explicit",
+                r#"{"vrcc":{}}"#
+            ],
+            ["vrcc_n_4", "vrcc", "vrcc.notice", "link", "{ invalid"],
+            [
+                "vrchat",
+                "vrchat",
+                " VRCC.notice",
+                "",
+                r#"{ "vrcc": { "kind": "leave-alone" } }"#
+            ],
+        ])
+    );
+    assert_eq!(
+        read("SELECT title, link, message FROM owner_notifications_v2 WHERE id = 'vrcc_1'"),
+        vec![vec![
+            json!("Title"),
+            json!("vrcc:notifications"),
+            json!("\t刚刚有一颗星和你星轨相交。\u{3000}")
+        ]]
+    );
+    for prefix in ["owner", "fresh"] {
+        for suffix in ["notifications", "notifications_v2", "app_notification_log"] {
+            let table = format!("{prefix}_{suffix}");
+            let indexes = read(&format!("SELECT sql FROM sqlite_schema WHERE tbl_name = '{table}' AND name LIKE '%source%idx' ORDER BY name"));
+            assert!(indexes[0][0]
+                .as_str()
+                .unwrap()
+                .contains("(source, created_at_ms DESC, id DESC)"));
+            if suffix == "notifications_v2" {
+                assert!(indexes[1][0]
+                    .as_str()
+                    .unwrap()
+                    .contains("(source, event_kind, created_at_ms DESC, id DESC)"));
+            }
+        }
+    }
+    assert!(galaxies::run(&db, &NoopProgress)
+        .unwrap()
+        .applied
+        .is_empty());
+}
+
+#[test]
+fn galaxies_v2_verification_rolls_back_notification_rows_and_schema() {
+    use crate::galaxies_migrations as galaxies;
+    use serde_json::json;
+
+    let (_dir, db) = test_db("galaxies-notification-source-rollback");
+    for table in ["ownera_notifications", "ownerz_notifications"] {
+        exec(
+            &db,
+            &format!("CREATE TABLE {table} (id TEXT PRIMARY KEY, created_at TEXT, type TEXT)"),
+        );
+        exec(
+            &db,
+            &format!("INSERT INTO {table} (id, type) VALUES ('legacy', 'vrcc.note.invite')"),
+        );
+    }
+    let migrations = galaxies::migrations();
+    run_with_store(
+        &db,
+        &migrations[..1],
+        &NoopProgress,
+        VersionStore::Config(galaxies::DATA_VERSION_KEY),
+    )
+    .unwrap();
+    exec(&db, "CREATE TRIGGER corrupt_notification_kind AFTER UPDATE OF type ON ownerz_notifications
+        BEGIN UPDATE ownerz_notifications SET event_kind = 'unexpected' WHERE rowid = NEW.rowid; END");
+    let read = |sql: &str| db.execute(sql, &Default::default()).unwrap();
+    let schema_before = read("SELECT name, sql FROM sqlite_schema ORDER BY name");
+    let error = galaxies::run(&db, &NoopProgress).unwrap_err();
+    assert!(
+        error.to_string().contains("failed its verification step"),
+        "{error}"
+    );
+    assert_eq!(galaxies::data_version(&db).unwrap(), 1);
+    assert_eq!(
+        read("SELECT name, sql FROM sqlite_schema ORDER BY name"),
+        schema_before
+    );
+    assert_eq!(
+        read(
+            "SELECT type FROM ownera_notifications UNION ALL SELECT type FROM ownerz_notifications"
+        ),
+        vec![vec![json!("vrcc.note.invite")]; 2]
+    );
+    exec(&db, "DROP TRIGGER corrupt_notification_kind");
+    assert_eq!(galaxies::run(&db, &NoopProgress).unwrap().applied, [2]);
+}
+
+#[test]
 fn config_store_failure_rolls_back_and_rejects_invalid_markers_and_keys() {
     let (_dir, db) = test_db("galaxies-invalid");
     let store = VersionStore::Config(crate::galaxies_migrations::DATA_VERSION_KEY);

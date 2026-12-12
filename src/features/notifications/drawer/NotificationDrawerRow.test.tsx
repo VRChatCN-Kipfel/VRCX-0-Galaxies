@@ -51,6 +51,7 @@ describe('NotificationDrawerRow', () => {
     it('promotes generic source text without inferring an event or repeating notice label', () => {
         renderNotification({
             id: 'vrcc_n_1',
+            source: 'vrcc',
             type: 'vrcc.notice',
             message: '未知的站外消息。',
             title: 'Orbitune'
@@ -62,10 +63,12 @@ describe('NotificationDrawerRow', () => {
         ).toBeNull();
         expect(screen.queryByText('Orbitune')).toBeNull();
     });
-    it('labels the confirmed legacy crossing while keeping original text', () => {
+    it('labels the structured crossing while keeping original text', () => {
         renderNotification({
             id: 'vrcc_1',
+            source: 'vrcc',
             type: 'vrcc.notice',
+            eventKind: 'cross',
             message: '刚刚有一颗星和你星轨相交。'
         });
         expect(
@@ -79,11 +82,13 @@ describe('NotificationDrawerRow', () => {
     it('retains the event title and secondary original text for known source types', () => {
         renderNotification({
             id: 'vrcc_n_2',
-            type: 'vrcc.note.mutual',
+            source: 'vrcc',
+            type: 'vrcc.notice',
+            eventKind: 'mutual',
             message: '有颗星和你互相连上了。'
         });
         expect(
-            screen.getByText('view.notification.filters.vrcc.note.mutual')
+            screen.getByText('view.notification.filters.vrcc.mutual')
         ).toBeTruthy();
         expect(
             screen.getByText('有颗星和你互相连上了。').closest('p')?.className

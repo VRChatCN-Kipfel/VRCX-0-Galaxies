@@ -130,15 +130,7 @@ export const NOTIFICATION_TYPES = Object.freeze([
     'promo.redeem',
     'twitchdrop.fulfilled',
     'text.adventure',
-    // 行类型来自 Rust source contract；未知 kind 在后端回退通用提醒。
-    VRCC_NOTIFICATION_SOURCE.noticeType,
-    VRCC_NOTIFICATION_SOURCE.noteTypes.link,
-    VRCC_NOTIFICATION_SOURCE.noteTypes.mutual,
-    VRCC_NOTIFICATION_SOURCE.noteTypes.gift,
-    VRCC_NOTIFICATION_SOURCE.noteTypes.invite,
-    VRCC_NOTIFICATION_SOURCE.noteTypes.yq,
-    VRCC_NOTIFICATION_SOURCE.noteTypes.map,
-    VRCC_NOTIFICATION_SOURCE.noteTypes.about
+    VRCC_NOTIFICATION_SOURCE.noticeType
 ]);
 
 function normalizeUserId(value?: string | null): string {
@@ -185,25 +177,35 @@ function unwrapVrchatNotificationResponse<TJson = NotificationRecord>(
     });
 }
 
+type VrccKindQuery = {
+    vrccKinds?: readonly string[];
+    vrccOther?: boolean;
+};
+
+const VRCC_DEFAULT_HISTORY_LIMIT = 50;
+
 export async function queryNotifications({
     userId,
     search = '',
     source = '',
     filters = [],
+    vrccKinds,
+    vrccOther,
     before,
     after,
     limit: requestedLimit
-}: NotificationUserOptions & {
-    search?: string;
-    source?: '' | 'vrchat' | 'vrcc';
-    filters?: string[];
-    /** 向前翻页：上一页最后一行的游标。不给就是第一页（最新）。 */
-    before?: NotificationCursor;
-    /** 紧邻的新页：SQL按ASC取LIMIT后返回DESC；不可与before同时使用。 */
-    after?: NotificationCursor;
-    /** 每页几条。翻页时由调用方指定；不传沿用配置里的上限。 */
-    limit?: number;
-} = {}): Promise<NotificationListRow[]> {
+}: NotificationUserOptions &
+    VrccKindQuery & {
+        search?: string;
+        source?: '' | 'vrchat' | 'vrcc';
+        filters?: string[];
+        /** 向前翻页：上一页最后一行的游标。不给就是第一页（最新）。 */
+        before?: NotificationCursor;
+        /** 紧邻的新页：SQL按ASC取LIMIT后返回DESC；不可与before同时使用。 */
+        after?: NotificationCursor;
+        /** 每页几条。翻页时由调用方指定；不传沿用配置里的上限。 */
+        limit?: number;
+    } = {}): Promise<NotificationListRow[]> {
     const normalizedUserId = normalizeUserId(userId);
     if (!normalizedUserId) {
         return [];
@@ -215,6 +217,7 @@ export async function queryNotifications({
         );
     const normalizedSearch = String(search || '').trim();
     const normalizedFilters = normalizeNotificationFilters(filters);
+    const isVrcc = source === VRCC_NOTIFICATION_SOURCE.source;
     const [maxTableSize, searchLimit] = await Promise.all([
         configRepository.getInt('maxTableSize_v2', 500),
         configRepository.getInt('searchLimit', 50000)
@@ -222,8 +225,13 @@ export async function queryNotifications({
     const isSearchOrFiltered =
         Boolean(normalizedSearch) || normalizedFilters.length > 0;
     const limit = normalizeNotificationLimit(
-        requestedLimit ?? (isSearchOrFiltered ? searchLimit : maxTableSize),
-        isSearchOrFiltered ? 50000 : 500
+        requestedLimit ??
+            (isVrcc
+                ? VRCC_DEFAULT_HISTORY_LIMIT
+                : isSearchOrFiltered
+                  ? searchLimit
+                  : maxTableSize),
+        isVrcc ? VRCC_DEFAULT_HISTORY_LIMIT : isSearchOrFiltered ? 50000 : 500
     );
     const perTableLimit = isSearchOrFiltered ? limit : limit * 2;
     const isDefaultList = !normalizedSearch && normalizedFilters.length === 0;
@@ -232,16 +240,22 @@ export async function queryNotifications({
         search: normalizedSearch,
         source,
         filters: normalizedFilters,
+        ...(isVrcc && vrccKinds?.length
+            ? { vrccKinds: normalizeNotificationFilters(vrccKinds) }
+            : {}),
+        ...(isVrcc && vrccOther ? { vrccOther } : {}),
         perTableLimit,
         limit,
-        // 翻页时不展开未读：那条 SQL 没有 LIMIT，会把整张未读表拖进来。
-        includeUnseen: isDefaultList && !before && !after,
+        // 星遇历史和游标分页的结果都受页大小约束。
+        includeUnseen: !isVrcc && isDefaultList && !before && !after,
         beforeCreatedAt: before?.createdAt ?? '',
         beforeId: before?.id ?? '',
         afterCreatedAt: after?.createdAt ?? '',
         afterId: after?.id ?? ''
     } satisfies NotificationListQueryInput;
     const rows = await commands.appNotificationListQuery(query);
+    if (isVrcc && rows.length > limit)
+        throw new Error('History query exceeded page size');
     return rows.map(normalizeNotificationListRow);
 }
 
@@ -305,7 +319,7 @@ export async function queryPendingNotifications({
     return { ...page, rows: page.rows.map(normalizeNotificationListRow) };
 }
 
-/** 查询完整 VRChat 历史，在 SQL LIMIT 前按来源排除 vrcc. 类型。 */
+/** 在 SQL LIMIT 前按来源查询完整 VRChat 历史。 */
 export async function queryVrchatNotifications({
     userId,
     search = '',
@@ -328,26 +342,31 @@ export async function queryVrchatNotifications({
     });
 }
 
-/** 查询账号通知历史，来源前缀筛选包含未来新增 vrcc. 类型。 */
+/** 按来源和事件种类查询有界的星遇历史。 */
 export async function queryVrccNotifications({
     userId,
     search = '',
     before,
     after,
-    limit
-}: NotificationUserOptions & {
-    search?: string;
-    before?: NotificationCursor;
-    after?: NotificationCursor;
-    limit?: number;
-}): Promise<NotificationRow[]> {
+    limit,
+    vrccKinds,
+    vrccOther
+}: NotificationUserOptions &
+    VrccKindQuery & {
+        search?: string;
+        before?: NotificationCursor;
+        after?: NotificationCursor;
+        limit?: number;
+    }): Promise<NotificationRow[]> {
     return queryNotifications({
         userId,
         search,
         before,
         after,
         limit,
-        source: 'vrcc'
+        source: VRCC_NOTIFICATION_SOURCE.source,
+        vrccKinds,
+        vrccOther
     });
 }
 

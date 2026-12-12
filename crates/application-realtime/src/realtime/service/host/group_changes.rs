@@ -110,6 +110,8 @@ mod tests {
         let rows = notification_list_query(
             runtime.database(),
             NotificationListQueryInput {
+                vrcc_kinds: Vec::new(),
+                vrcc_other: false,
                 user_id: session.user_id.clone(),
                 search: String::new(),
                 source: String::new(),

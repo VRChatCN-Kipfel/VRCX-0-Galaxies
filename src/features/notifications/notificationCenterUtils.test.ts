@@ -8,15 +8,14 @@ import { openExternalLink } from '@/services/entityMediaService';
 import { openVrccNotificationCenter } from '@/services/vrccNotificationService';
 import { openVrcNotificationCenter } from '@/services/vrcNotificationService';
 import { NAV_NAVIGATE_REQUESTED_EVENT } from '@/shared/events/navLayoutEvents';
-import { VRCC_NOTIFICATION_TYPE } from '@/shared/utils/vrccNotification';
 import { useVrcNotificationStore } from '@/state/vrcNotificationStore';
 
 import {
     canDeclineNotification,
-    getSafeVrccNotificationUrl,
     openSender,
     shouldShowDeleteLog
 } from './notificationCenterUtils';
+import { getSafeVrccNotificationUrl } from './vrccNotificationTarget';
 
 vi.mock('@/services/entityMediaService', () => ({
     openExternalLink: vi.fn(),
@@ -45,7 +44,8 @@ function vrccRow(): NotificationRow {
     return {
         id: 'vrcc_7',
         version: 2,
-        type: VRCC_NOTIFICATION_TYPE,
+        source: 'vrcc',
+        type: 'vrcc.notice',
         link: 'vrcc:notifications',
         linkText: '',
         title: '星遇同频',
@@ -75,10 +75,7 @@ describe('openSender', () => {
         const navigate = captureNavigateRequests();
         useVrcNotificationStore.setState({ isCenterOpen: true });
         try {
-            openSender(
-                { ...vrccRow(), message: '刚刚有一颗星和你星轨相交。' },
-                t
-            );
+            openSender({ ...vrccRow(), eventKind: 'cross' }, t);
             expect(navigate.targets).toEqual(['/vrcc?tab=crossings']);
             expect(useVrcNotificationStore.getState().isCenterOpen).toBe(false);
         } finally {
@@ -152,6 +149,18 @@ describe('VRCC source entry', () => {
 });
 
 describe('safe VRCC notification targets', () => {
+    it.each([
+        ['today', 'https://vrcc.cc/match/?tab=today'],
+        ['xd', 'https://vrcc.cc/match/?tab=xd'],
+        ['support', 'https://vrcc.cc/match/?support'],
+        ['chat', 'https://vrcc.cc/match/?tab=inbox']
+    ])('为 %s 打开已确认的官网入口', (eventKind, url) => {
+        openSender({ ...vrccRow(), eventKind }, t);
+        expect(openExternalLink).toHaveBeenCalledExactlyOnceWith(url, {
+            directAccess: true
+        });
+    });
+
     // 旧 toAbsolute 的 URL 用例迁到实际消费者；不再替不可信路径拼接域名。
     it.each([
         'https://vrcc.cc/post/12?q=a#reply',
@@ -197,7 +206,8 @@ describe('safe VRCC notification targets', () => {
             openSender(
                 {
                     ...vrccRow(),
-                    type: 'vrcc.note.map',
+                    type: 'vrcc.notice',
+                    eventKind: 'map',
                     details: { vrcc: { url: 'https://vrcc.cc/map' } }
                 },
                 t

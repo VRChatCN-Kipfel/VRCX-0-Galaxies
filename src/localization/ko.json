@@ -1370,6 +1370,10 @@
                 "crossings": "스쳐간 인연",
                 "maps": "맵",
                 "feed": "피드",
+                "daily": "일일",
+                "chat": "채팅",
+                "xd": "별 모임",
+                "support": "지원",
                 "other": "기타",
                 "empty": "이 유형의 알림이 없습니다",
                 "search": "Orbitune 알림 검색",
@@ -2170,17 +2174,19 @@
                     "fulfilled": "Twitch 드롭 지급"
                 },
                 "vrcc": {
-                    "notice": "Notice",
+                    "notice": "알림",
                     "cross": "스쳐간 인연",
-                    "note": {
-                        "link": "새 연결",
-                        "mutual": "상호 연결",
-                        "gift": "선물",
-                        "invite": "초대",
-                        "yq": "피드",
-                        "map": "맵 평가",
-                        "about": "프로필"
-                    }
+                    "link": "새 연결",
+                    "mutual": "상호 연결",
+                    "gift": "선물",
+                    "invite": "초대 코드 사용",
+                    "yq": "피드",
+                    "map": "맵 평가",
+                    "about": "프로필",
+                    "today": "새로운 오늘의 별",
+                    "chat": "개인 메시지",
+                    "xd": "별 모임",
+                    "support": "공식 메시지"
                 }
             },
             "description": {

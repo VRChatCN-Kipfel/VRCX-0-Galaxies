@@ -392,7 +392,9 @@ describe('notification view model', () => {
     it('uses the linked VRChat user as the actor for out-of-app rows', () => {
         const linked = viewModel(
             row({
-                type: 'vrcc.note.link',
+                source: 'vrcc',
+                type: 'vrcc.notice',
+                eventKind: 'link',
                 title: '星遇同频',
                 senderUsername: '星遇同频',
                 details: { vrcc: { vrcUser: 'usr_alice' } }
@@ -402,12 +404,13 @@ describe('notification view model', () => {
             kind: 'user',
             id: 'usr_alice',
             // 标题是**类型标签**，不是服务名：来源已经是这一栏了。
-            name: 'view.notification.filters.vrcc.note.link',
+            name: 'view.notification.filters.vrcc.link',
             imageUrl: ''
         });
 
         const anonymous = viewModel(
             row({
+                source: 'vrcc',
                 type: 'vrcc.notice',
                 title: '星遇同频',
                 senderUsername: '星遇同频',
@@ -422,7 +425,9 @@ describe('notification view model', () => {
         // 空白串也不能被当成用户 ID：`openSender` 会去开一个不存在的资料页。
         const blank = viewModel(
             row({
-                type: 'vrcc.note.map',
+                source: 'vrcc',
+                type: 'vrcc.notice',
+                eventKind: 'map',
                 title: '星遇同频',
                 senderUsername: '星遇同频',
                 details: { vrcc: { vrcUser: '   ' } }

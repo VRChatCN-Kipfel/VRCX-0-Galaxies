@@ -1447,6 +1447,10 @@
                 "crossings": "Setkání",
                 "maps": "Mapy",
                 "feed": "Kanál",
+                "daily": "Denní",
+                "chat": "Chaty",
+                "xd": "Setkání hvězd",
+                "support": "Podpora",
                 "other": "Ostatní",
                 "empty": "Žádná oznámení tohoto typu",
                 "search": "Hledat oznámení Orbitune",
@@ -2262,17 +2266,19 @@
                     "fulfilled": "Twitch Drop přijat"
                 },
                 "vrcc": {
-                    "notice": "Notice",
+                    "notice": "Oznámení",
                     "cross": "Setkání",
-                    "note": {
-                        "link": "Nové propojení",
-                        "mutual": "Vzájemné propojení",
-                        "gift": "Dar",
-                        "invite": "Pozvánka",
-                        "yq": "Kanál",
-                        "map": "Hodnocení mapy",
-                        "about": "O mně"
-                    }
+                    "link": "Nové propojení",
+                    "mutual": "Vzájemné propojení",
+                    "gift": "Dar",
+                    "invite": "Použití zvacího kódu",
+                    "yq": "Kanál",
+                    "map": "Hodnocení mapy",
+                    "about": "O mně",
+                    "today": "Nové denní hvězdy",
+                    "chat": "Soukromá zpráva",
+                    "xd": "Setkání hvězd",
+                    "support": "Oficiální zpráva"
                 }
             },
             "description": {

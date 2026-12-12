@@ -1748,9 +1748,13 @@
                 "label": "通知類型",
                 "all": "全部",
                 "relationships": "關係",
-                "crossings": "交匯",
+                "crossings": "星軌相交",
                 "maps": "地圖",
                 "feed": "星友圈",
+                "daily": "今日星",
+                "chat": "私聊",
+                "xd": "星搭",
+                "support": "官方訊息",
                 "other": "其他",
                 "empty": "此類型暫無通知",
                 "search": "搜尋星遇通知",
@@ -2553,15 +2557,17 @@
                 "vrcc": {
                     "notice": "提醒",
                     "cross": "星軌相交",
-                    "note": {
-                        "link": "有人連了你",
-                        "mutual": "互相連上",
-                        "gift": "禮物",
-                        "invite": "邀請",
-                        "yq": "星友圈",
-                        "map": "地圖評分",
-                        "about": "關於我"
-                    }
+                    "link": "有人連了你",
+                    "mutual": "互相連上",
+                    "gift": "禮物",
+                    "invite": "口令點亮",
+                    "yq": "星友圈",
+                    "map": "地圖評分",
+                    "about": "關於我",
+                    "today": "新一輪今日星",
+                    "chat": "私聊訊息",
+                    "xd": "星搭提醒",
+                    "support": "官方訊息"
                 }
             },
             "description": {

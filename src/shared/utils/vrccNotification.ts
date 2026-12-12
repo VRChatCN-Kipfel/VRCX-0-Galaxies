@@ -2,18 +2,6 @@
 
 import { VRCC_NOTIFICATION_SOURCE } from '@/shared/constants/vrccNotificationSource';
 
-/** 通用提醒 type，值由 Rust source contract 生成。 */
-export const VRCC_NOTIFICATION_TYPE = VRCC_NOTIFICATION_SOURCE.noticeType;
-
-/**
- * 站外提醒的 type 前缀。
- *
- * `vrcc.notice` 是通用提醒，`vrcc.note.<kind>` 是 `me/notes` 细分出来的族
- * （`link` / `mutual` / `gift` / `invite` / `yq` / `map` / `about`）。两者都
- * 属于站外来源，所以判定按前缀而不是等值——**新增一种 kind 时这里不用改**。
- */
-const VRCC_NOTIFICATION_TYPE_PREFIX = VRCC_NOTIFICATION_SOURCE.typePrefix;
-
 /**
  * 站外提醒的落点 scheme。
  *
@@ -22,15 +10,16 @@ const VRCC_NOTIFICATION_TYPE_PREFIX = VRCC_NOTIFICATION_SOURCE.typePrefix;
  */
 const VRCC_LINK_SCHEME = 'vrcc:';
 
-type NotificationTypeLike = { link?: string; type?: string } | null | undefined;
+type NotificationTypeLike =
+    | { source?: string; type?: string }
+    | null
+    | undefined;
 
 /** 这一行是不是站外提醒。 */
 export function isVrccNotification(
     notification: NotificationTypeLike
 ): boolean {
-    return String(notification?.type || '')
-        .trim()
-        .startsWith(VRCC_NOTIFICATION_TYPE_PREFIX);
+    return notification?.source === VRCC_NOTIFICATION_SOURCE.source;
 }
 
 /** 这个 link 是不是跳回本应用的指令（而不是要交给浏览器的地址）。 */

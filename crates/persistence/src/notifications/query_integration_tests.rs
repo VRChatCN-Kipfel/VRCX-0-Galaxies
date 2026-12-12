@@ -116,6 +116,8 @@ fn query(
     notification_list_query(
         db,
         NotificationListQueryInput {
+            vrcc_kinds: Vec::new(),
+            vrcc_other: false,
             user_id: user_id.into(),
             search: String::new(),
             source: String::new(),
@@ -140,6 +142,8 @@ fn query_page(
     notification_list_query(
         db,
         NotificationListQueryInput {
+            vrcc_kinds: Vec::new(),
+            vrcc_other: false,
             user_id: user_id.into(),
             search: String::new(),
             source: String::new(),
@@ -162,6 +166,8 @@ fn after_query_input(
     page_size: i64,
 ) -> NotificationListQueryInput {
     NotificationListQueryInput {
+        vrcc_kinds: Vec::new(),
+        vrcc_other: false,
         user_id: user_id.into(),
         search: String::new(),
         source: String::new(),
@@ -384,7 +390,7 @@ fn after_cursor_filters_source_types_before_limit_and_isolates_accounts() -> Res
                 &db,
                 owner.into(),
                 json!({
-                    "id": format!("n{index}c"), "createdAt": at, "type": "vrcc.notice",
+                    "id": format!("n{index}c"), "createdAt": at, "type": "vrcc.notice", "source": "vrcc", "eventKind": "chat",
                     "message": owner, "seen": true
                 }),
             )?;
@@ -394,12 +400,13 @@ fn after_cursor_filters_source_types_before_limit_and_isolates_accounts() -> Res
         &db,
         "usr_owner_b".into(),
         json!({
-            "id": "n0d", "createdAt": at, "type": "vrcc.note.link", "seen": true
+            "id": "n0d", "createdAt": at, "type": "vrcc.notice", "source": "vrcc", "eventKind": "link", "seen": true
         }),
     )?;
     for owner in ["usr_owner_a", "usr_owner_b"] {
         let mut input = after_query_input(owner, at, "n0b", 2);
-        input.filters = vec!["vrcc.notice".into(), "vrcc.note.link".into()];
+        input.source = "vrcc".into();
+        input.vrcc_kinds = vec!["chat".into(), "link".into()];
         let rows = notification_list_query(&db, input)?;
         let expected = if owner == "usr_owner_a" {
             vec!["n1c", "n0c"]
@@ -858,6 +865,8 @@ fn app_notifications_list_with_their_message_key_and_can_be_deleted() -> Result<
     let filtered = notification_list_query(
         &db,
         NotificationListQueryInput {
+            vrcc_kinds: Vec::new(),
+            vrcc_other: false,
             user_id: user_id.into(),
             search: "club".into(),
             source: String::new(),
@@ -880,21 +889,12 @@ fn app_notifications_list_with_their_message_key_and_can_be_deleted() -> Result<
 
 /// 星遇搜索必须在数据库限页之前筛选，不能只搜索默认最新的 500 条。
 #[test]
-fn vrcc_type_filtered_substring_search_reaches_old_history_and_isolates_accounts(
+fn vrcc_event_filtered_substring_search_reaches_old_history_and_isolates_accounts(
 ) -> Result<(), Error> {
     let (_dir, db) = test_db("vrcc-history-search")?;
     let owner = "usr_owner_a";
     let other_owner = "usr_owner_b";
-    let vrcc_types = [
-        "vrcc.notice",
-        "vrcc.note.link",
-        "vrcc.note.mutual",
-        "vrcc.note.gift",
-        "vrcc.note.invite",
-        "vrcc.note.yq",
-        "vrcc.note.map",
-        "vrcc.note.about",
-    ];
+    let vrcc_kinds = ["cross", "link"];
 
     // 同类型的新记录也填满窗口：只把 type 提前到 SQL、仍在限页后搜索也会失败。
     for index in 0..501 {
@@ -905,6 +905,8 @@ fn vrcc_type_filtered_substring_search_reaches_old_history_and_isolates_accounts
                 "id": format!("vrcc_recent_{index:04}"),
                 "createdAt": "2026-09-01T00:00:00Z",
                 "type": "vrcc.notice",
+                "source": "vrcc",
+                "eventKind": if index % 2 == 0 { "cross" } else { "today" },
                 "message": "recent unrelated notice",
                 "seen": true
             }),
@@ -914,26 +916,21 @@ fn vrcc_type_filtered_substring_search_reaches_old_history_and_isolates_accounts
         (
             owner,
             "vrcc_old_notice",
-            "vrcc.notice",
+            "cross",
             "before MiXeDNeEdLe after",
         ),
-        (
-            owner,
-            "vrcc_old_link",
-            "vrcc.note.link",
-            "prefix mixedneedle suffix",
-        ),
+        (owner, "vrcc_old_link", "link", "prefix mixedneedle suffix"),
         // 同 id 在另一账号中仍是独立的一行；额外 id 可发现跨账号合并泄漏。
         (
             other_owner,
             "vrcc_old_notice",
-            "vrcc.notice",
+            "cross",
             "other MIXEDNEEDLE account",
         ),
         (
             other_owner,
             "vrcc_other_link",
-            "vrcc.note.link",
+            "link",
             "other MixedNeedle link",
         ),
     ] {
@@ -943,7 +940,9 @@ fn vrcc_type_filtered_substring_search_reaches_old_history_and_isolates_accounts
             json!({
                 "id": id,
                 "createdAt": "2026-01-01T00:00:00Z",
-                "type": kind,
+                "type": "vrcc.notice",
+                "source": "vrcc",
+                "eventKind": kind,
                 "message": message,
                 "seen": true
             }),
@@ -966,14 +965,16 @@ fn vrcc_type_filtered_substring_search_reaches_old_history_and_isolates_accounts
         "",
     )?;
 
-    let search_rows = |account: &str, search: &str, filters: &[&str]| {
+    let search_rows = |account: &str, search: &str, kinds: &[&str]| {
         notification_list_query(
             &db,
             NotificationListQueryInput {
+                vrcc_kinds: kinds.iter().map(|kind| (*kind).into()).collect(),
+                vrcc_other: false,
                 user_id: account.into(),
                 search: search.into(),
-                source: String::new(),
-                filters: filters.iter().map(|kind| (*kind).into()).collect(),
+                source: if kinds.is_empty() { "" } else { "vrcc" }.into(),
+                filters: Vec::new(),
                 // 使用实际默认值（500），而不是用人为缩小的窗口代替。
                 per_table_limit: 0,
                 limit: 0,
@@ -992,15 +993,15 @@ fn vrcc_type_filtered_substring_search_reaches_old_history_and_isolates_accounts
     let latest = query(&db, owner, 0, 0, false)?;
     assert_eq!(latest.len(), 500);
     assert!(!latest.iter().any(|row| row.id.starts_with("vrcc_old_")));
-    let type_only = search_rows(owner, "", &vrcc_types)?;
-    assert_eq!(type_only.len(), 500);
+    let type_only = search_rows(owner, "", &vrcc_kinds)?;
+    assert_eq!(type_only.len(), 253);
     assert!(type_only
         .iter()
-        .all(|row| row.id.starts_with("vrcc_recent_")));
+        .all(|row| matches!(row.event_kind.as_str(), "cross" | "link")));
 
     // 两端都有额外文字，证明是子串而非全字匹配；三种输入大小写结果一致。
     for search in ["mixedneedle", "MIXEDNEEDLE", "MiXeDnEeDlE"] {
-        let rows = search_rows(owner, search, &vrcc_types)?;
+        let rows = search_rows(owner, search, &vrcc_kinds)?;
         assert_eq!(
             row_ids(&rows),
             vec!["vrcc_old_notice", "vrcc_old_link"],
@@ -1019,15 +1020,15 @@ fn vrcc_type_filtered_substring_search_reaches_old_history_and_isolates_accounts
         ]
     );
     assert_eq!(
-        row_ids(&search_rows(owner, "mixedneedle", &["vrcc.note.link"])?),
+        row_ids(&search_rows(owner, "mixedneedle", &["link"])?),
         vec!["vrcc_old_link"]
     );
     assert_eq!(
-        row_ids(&search_rows(other_owner, "mixedneedle", &vrcc_types)?),
+        row_ids(&search_rows(other_owner, "mixedneedle", &vrcc_kinds)?),
         vec!["vrcc_other_link", "vrcc_old_notice"]
     );
     assert_eq!(
-        search_rows(other_owner, "mixedneedle", &["vrcc.notice"])?[0].message,
+        search_rows(other_owner, "mixedneedle", &["cross"])?[0].message,
         "other MIXEDNEEDLE account"
     );
     Ok(())
@@ -1035,6 +1036,8 @@ fn vrcc_type_filtered_substring_search_reaches_old_history_and_isolates_accounts
 
 fn search_query_input(owner: &str, search: &str, page_size: i64) -> NotificationListQueryInput {
     NotificationListQueryInput {
+        vrcc_kinds: Vec::new(),
+        vrcc_other: false,
         user_id: owner.into(),
         search: search.into(),
         source: String::new(),
@@ -1066,7 +1069,7 @@ fn source_filters_all_tables_before_limit_and_walks_unknown_types_in_both_direct
             ("cc", "vrcc.future.kind"),
         ] {
             for table in ["v1", "v2", "app"] {
-                // 故意不按 id 来源分类：合同只认 literal type 前缀。
+                // 各表都投影存储的来源，来源不依赖 ID 字符串。
                 let id = format!("n{index}_{source}_{table}");
                 match table {
                     "v1" => notification_add_v1(
@@ -1094,6 +1097,15 @@ fn source_filters_all_tables_before_limit_and_walks_unknown_types_in_both_direct
                 if source == "chat" {
                     expected_vrchat.push(id);
                 } else {
+                    let suffix = match table {
+                        "v1" => "notifications",
+                        "v2" => "notifications_v2",
+                        _ => "app_notification_log",
+                    };
+                    db.execute_non_query(
+                        &format!("UPDATE usrowner_{suffix} SET type = 'vrcc.notice', source = 'vrcc', event_kind = 'unknown' WHERE id = '{id}'"),
+                        &Default::default(),
+                    )?;
                     expected_vrcc.push(id);
                 }
             }
@@ -1129,9 +1141,7 @@ fn source_filters_all_tables_before_limit_and_walks_unknown_types_in_both_direct
                     2,
                     "excluded rows must not consume a page: {source}, after={after}"
                 );
-                assert!(rows
-                    .iter()
-                    .all(|row| row.r#type.starts_with("vrcc.") == (source == "vrcc")));
+                assert!(rows.iter().all(|row| row.source == source));
                 let cursor = if after {
                     &rows[0]
                 } else {
@@ -1166,12 +1176,14 @@ fn source_condition_also_filters_unseen_expansion_and_combines_with_search_and_t
                 owner.into(),
                 json!({
                     "id": format!("{kind}_{index}"), "createdAt": "2026-04-04T00:00:00Z",
-                    "type": kind, "message": if index == 0 { "unrelated" } else { "needle" }, "seen": false
+                    "type": if kind == "unknown.vrchat" { kind } else { "vrcc.notice" },
+                    "source": if kind == "unknown.vrchat" { "vrchat" } else { "vrcc" },
+                    "eventKind": "future.kind", "message": if index == 0 { "unrelated" } else { "needle" }, "seen": false
                 }),
             )?;
         }
     }
-    for (source, kind) in [("vrchat", "unknown.vrchat"), ("vrcc", "vrcc.future.kind")] {
+    for (source, kind) in [("vrchat", "unknown.vrchat"), ("vrcc", "vrcc.notice")] {
         let mut input = search_query_input(owner, "needle", 1);
         input.source = source.into();
         input.limit = 50;
@@ -1195,12 +1207,31 @@ fn source_condition_also_filters_unseen_expansion_and_combines_with_search_and_t
         let mut input = search_query_input(owner, "needle", 10);
         input.source = source.into();
         input.filters = vec![if source == "vrchat" {
-            "vrcc.future.kind".into()
+            "vrcc.notice".into()
         } else {
             "unknown.vrchat".into()
         }];
         assert!(notification_list_query(&db, input)?.is_empty());
     }
+    for kind in ["about", "today", ""] {
+        notification_add_v2(
+            &db,
+            owner.into(),
+            json!({
+                "id": format!("extra-{kind}"), "createdAt": "2026-04-04T00:00:00Z",
+                "type": "vrcc.notice", "source": "vrcc", "eventKind": kind,
+                "message": "needle"
+            }),
+        )?;
+    }
+    let mut other = search_query_input(owner, "needle", 10);
+    other.source = "vrcc".into();
+    other.vrcc_kinds = vec!["about".into()];
+    other.vrcc_other = true;
+    let others = notification_list_query(&db, other)?;
+    assert_eq!(others.len(), 5);
+    assert!(!others.iter().any(|row| row.event_kind == "today"));
+
     for source in ["all", "VRChat", " vrchat ", "vrcc%", "vrcc_"] {
         let mut input = search_query_input(owner, "", 10);
         input.source = source.into();
@@ -1764,7 +1795,7 @@ fn stored_key_stays_with_winning_v2_and_unseen_search_source_projection() -> Res
     notification_add_v2(
         &db,
         owner.into(),
-        json!({"id":"shared", "createdAt":"bad-display", "type":"vrcc.notice", "message":"needle", "seen":false}),
+        json!({"id":"shared", "createdAt":"bad-display", "type":"vrcc.notice", "source":"vrcc", "message":"needle", "seen":false}),
     )?;
     add_v1(&db, owner, "other", "2020-01-01T00:00:00Z", "needle")?;
     set_stored_key(&db, "app_notification_log", "shared", 9000)?;

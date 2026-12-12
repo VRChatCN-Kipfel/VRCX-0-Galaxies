@@ -3,7 +3,6 @@ import { useTranslation } from 'react-i18next';
 
 import type { NotificationRow } from '@/repositories/notificationPersistenceRepository';
 import { isUnseenNotification } from '@/shared/utils/notificationSeen';
-import { resolveVrccNotificationEvent } from '@/shared/utils/vrccNotificationEvent';
 
 import { NotificationIconDisc } from '../components/NotificationRowParts';
 import { getNotificationTypeLabel } from './notificationDrawerRowUtils';
@@ -20,10 +19,7 @@ export function VrccNotificationStackSummary({
     const { t } = useTranslation();
     const first = rows[0];
     if (!first) return null;
-    const label =
-        resolveVrccNotificationEvent(first).kind === 'cross'
-            ? t('view.notification.filters.vrcc.cross')
-            : getNotificationTypeLabel(first, t);
+    const label = getNotificationTypeLabel(first, t);
     const unseen = rows.some(isUnseenNotification);
     const Chevron = expanded ? ChevronDownIcon : ChevronRightIcon;
     return (

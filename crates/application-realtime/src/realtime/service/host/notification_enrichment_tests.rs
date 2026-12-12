@@ -93,6 +93,8 @@ fn notification_cache_hits_enrich_projection_and_persistence() -> Result<()> {
     let rows = notification_list_query(
         runtime.database(),
         NotificationListQueryInput {
+            vrcc_kinds: Vec::new(),
+            vrcc_other: false,
             user_id: active_session.user_id,
             search: String::new(),
             source: String::new(),
@@ -496,6 +498,8 @@ fn unresolved_person_location_notification_persists_without_runtime_projection()
     let rows = notification_list_query(
         runtime.database(),
         NotificationListQueryInput {
+            vrcc_kinds: Vec::new(),
+            vrcc_other: false,
             user_id: active_session.user_id,
             search: String::new(),
             source: String::new(),
@@ -780,6 +784,8 @@ fn notification_v2_update_sanitizes_id_like_names_before_persistence() -> Result
     let rows = notification_list_query(
         runtime.database(),
         NotificationListQueryInput {
+            vrcc_kinds: Vec::new(),
+            vrcc_other: false,
             user_id: active_session.user_id,
             search: String::new(),
             source: String::new(),

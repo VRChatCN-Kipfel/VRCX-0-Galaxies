@@ -2840,18 +2840,22 @@ export const commands = {
 /* Constants */
 export const VRCC_NOTIFICATION_SOURCE = {
     idPrefixes: { note: 'vrcc_n_', notice: 'vrcc_' },
-    noteTypePrefix: 'vrcc.note.',
-    noteTypes: {
-        about: 'vrcc.note.about',
-        gift: 'vrcc.note.gift',
-        invite: 'vrcc.note.invite',
-        link: 'vrcc.note.link',
-        map: 'vrcc.note.map',
-        mutual: 'vrcc.note.mutual',
-        yq: 'vrcc.note.yq'
-    },
+    kinds: [
+        'link',
+        'mutual',
+        'gift',
+        'invite',
+        'yq',
+        'map',
+        'about',
+        'cross',
+        'today',
+        'chat',
+        'xd',
+        'support'
+    ],
     noticeType: 'vrcc.notice',
-    typePrefix: 'vrcc.'
+    source: 'vrcc'
 } as const;
 
 /* Types */
@@ -6903,6 +6907,10 @@ export type NotificationListItemOutput = {
     updatedAt?: string;
     expiresAt?: string;
     type: string;
+    /**  通知来源。只有历史上没有 `type` 的行才是空串。 */
+    source: string;
+    /**  外部来源的上游事件值。没有该值时为空串。 */
+    eventKind: string;
     link: string;
     linkText: string;
     message: string;
@@ -6923,9 +6931,13 @@ export type NotificationListItemOutput = {
 export type NotificationListQueryInput = {
     userId: string;
     search?: string;
-    /**  来源筛选：空串为全部，vrchat 为非 vrcc. 类型，vrcc 为 vrcc. 类型。 */
+    /**  空串表示不按来源筛选；`vrchat` 只查 VRChat 提醒，`vrcc` 只查星遇提醒。 */
     source?: string;
     filters?: string[];
+    /**  星遇历史里精确匹配的上游事件种类。 */
+    vrccKinds?: string[];
+    /**  同时匹配缺失或无法识别事件种类的星遇行。 */
+    vrccOther?: boolean;
     perTableLimit?: number;
     limit?: number;
     includeUnseen?: boolean;
@@ -9643,6 +9655,8 @@ export type VrccRatedMaps = {
 /**  `recent` 里的提醒条目：`Notice` 加上站内跳转路径。 */
 export type VrccRecentNotificationItem = {
     id?: number;
+    /**  服务端提供的事件种类，保留原始字符串。 */
+    kind?: string | null;
     title?: string | null;
     body?: string | null;
     /**  产生时间（毫秒时间戳）。 */

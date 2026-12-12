@@ -4,12 +4,16 @@ use crate::migration::{self, Migration, Preview, ProgressSink, Report, VersionSt
 use crate::{DatabaseService, Result};
 
 mod notification_epoch;
+mod notification_source;
 
 pub const DATA_VERSION_KEY: &str = "config:vrcx_0_galaxies_dataversion";
 const STORE: VersionStore = VersionStore::Config(DATA_VERSION_KEY);
 
 pub fn migrations() -> Vec<Migration> {
-    vec![notification_epoch::migration()]
+    vec![
+        notification_epoch::migration(),
+        notification_source::migration(),
+    ]
 }
 
 pub fn data_version(db: &DatabaseService) -> Result<i64> {

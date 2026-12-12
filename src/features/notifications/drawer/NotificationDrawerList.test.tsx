@@ -1,12 +1,6 @@
 // @vitest-environment jsdom
 
-import {
-    act,
-    cleanup,
-    fireEvent,
-    render,
-    screen
-} from '@testing-library/react';
+import { cleanup, fireEvent, render, screen } from '@testing-library/react';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 
 import type { NotificationRow } from '@/repositories/notificationPersistenceRepository';
@@ -222,6 +216,7 @@ describe('NotificationDrawerList', () => {
             rows: [
                 {
                     id: 'vrcc_12',
+                    source: 'vrcc',
                     type: 'vrcc.notice',
                     version: 2,
                     seen: false,
@@ -243,15 +238,20 @@ describe('NotificationDrawerList', () => {
     it('filters only the source rows, preserves counts and restores the selection across sources', () => {
         const rows = [
             {
-                ...activity('vrcc_n_1', 3, 'vrcc.note.map', ''),
+                ...activity('vrcc_n_1', 3, 'vrcc.notice', ''),
+                source: 'vrcc',
+                eventKind: 'map',
                 message: 'world reminder'
             },
             {
-                ...activity('vrcc_n_2', 2, 'vrcc.note.mutual', ''),
+                ...activity('vrcc_n_2', 2, 'vrcc.notice', ''),
+                source: 'vrcc',
+                eventKind: 'mutual',
                 message: 'mutual reminder'
             },
             {
                 ...activity('vrcc_n_3', 1, 'vrcc.notice', ''),
+                source: 'vrcc',
                 message: 'crossing without typed kind'
             }
         ];
@@ -310,7 +310,9 @@ describe('NotificationDrawerList', () => {
     it('expands same-day event stacks while keeping different dates separate', () => {
         const rows = [1, 2, 3].map((id) => ({
             id: `vrcc_${id}`,
+            source: 'vrcc',
             type: 'vrcc.notice',
+            eventKind: 'cross',
             message: '刚刚有一颗星和你星轨相交。',
             createdAt:
                 id === 3 ? '2026-10-28T12:00:00Z' : '2026-10-29T12:00:00Z',
@@ -347,13 +349,17 @@ describe('NotificationDrawerList', () => {
             rows: [
                 {
                     id: 'vrcc_n_today',
-                    type: 'vrcc.note.map',
+                    source: 'vrcc',
+                    type: 'vrcc.notice',
+                    eventKind: 'map',
                     message: 'today world',
                     createdAt: today.toISOString()
                 },
                 {
                     id: 'vrcc_n_yesterday',
-                    type: 'vrcc.note.mutual',
+                    source: 'vrcc',
+                    type: 'vrcc.notice',
+                    eventKind: 'mutual',
                     message: 'yesterday relationship',
                     createdAt: yesterday.toISOString()
                 }
@@ -507,12 +513,24 @@ describe('NotificationDrawerList', () => {
 
 it('uses only the owned history window and exposes previous/latest recovery', () => {
     history.rows = [
-        { id: 'window', type: 'vrcc.notice', message: 'owned window' }
+        {
+            id: 'window',
+            source: 'vrcc',
+            type: 'vrcc.notice',
+            message: 'owned window'
+        }
     ];
     history.hasNewer = true;
     history.hasNewLatest = true;
     useVrcNotificationStore.setState({
-        rows: [{ id: 'store', type: 'vrcc.notice', message: 'outside window' }]
+        rows: [
+            {
+                id: 'store',
+                source: 'vrcc',
+                type: 'vrcc.notice',
+                message: 'outside window'
+            }
+        ]
     });
     render(
         <NotificationDrawerList
@@ -645,86 +663,6 @@ describe('logged-in VRChat empty state', () => {
                 expect(screen.getByText('reply pending_visible')).toBeTruthy();
         }
     );
-});
-
-it('bounds sparse-filter observer initial callbacks across raw history window changes', () => {
-    let callback!: IntersectionObserverCallback;
-    const observe = vi.fn();
-    vi.stubGlobal(
-        'IntersectionObserver',
-        class {
-            constructor(cb: IntersectionObserverCallback) {
-                callback = cb;
-            }
-            observe = observe;
-            disconnect() {}
-        }
-    );
-    const initialCallback = () =>
-        act(() => {
-            callback(
-                [{ isIntersecting: true } as IntersectionObserverEntry],
-                {} as IntersectionObserver
-            );
-        });
-    useVrcNotificationStore.getState().setCenterSource('vrcc');
-    const props = ownedDrawerProps();
-    const sparsePage = (page: number) => [
-        ...Array.from({ length: 49 }, (_, i) => ({
-            id: `other_${page}_${i}`,
-            type: 'vrcc.note.mutual',
-            message: 'other'
-        })),
-        { id: `match_${page}`, type: 'vrcc.note.map', message: 'one match' }
-    ];
-    history.rows = sparsePage(0);
-    const { rerender } = render(<NotificationDrawerList {...props} />);
-    fireEvent.click(
-        screen.getByRole('button', {
-            name: 'side_panel.notification_center.vrcc_filter.maps'
-        })
-    );
-    // Simulate the IO initial callback after each replacement raw page. The
-    // client category result stays at one row; it must never renew the budget.
-    for (let page = 1; page <= 12; page += 1) {
-        initialCallback();
-        history.rows = sparsePage(page);
-        rerender(<NotificationDrawerList {...props} />);
-    }
-    expect(observe.mock.calls.length).toBeGreaterThan(12);
-    expect(history.loadOlder).toHaveBeenCalledTimes(5);
-    expect(screen.getByText('one match')).toBeTruthy();
-    const viewport = document.querySelector(
-        '[data-notification-scroll-viewport]'
-    )!;
-    // Browser/virtualizer layout adjustments are not user reactivation.
-    viewport.scrollTop = 100;
-    fireEvent.scroll(viewport);
-    initialCallback();
-    expect(history.loadOlder).toHaveBeenCalledTimes(5);
-    fireEvent.wheel(viewport);
-    fireEvent.scroll(viewport);
-    initialCallback();
-    expect(history.loadOlder).toHaveBeenCalledTimes(5);
-    viewport.scrollTop = 200;
-    fireEvent.scroll(viewport);
-    for (let i = 0; i < 12; i += 1) initialCallback();
-    expect(history.loadOlder).toHaveBeenCalledTimes(10);
-    // Explicit continuation exists even when the current filter has a match.
-    fireEvent.click(
-        screen.getByRole('button', {
-            name: 'side_panel.notification_center.loading_older'
-        })
-    );
-    for (let i = 0; i < 12; i += 1) initialCallback();
-    expect(history.loadOlder).toHaveBeenCalledTimes(15);
-    fireEvent.click(
-        screen.getByRole('button', {
-            name: 'side_panel.notification_center.vrcc_filter.feed'
-        })
-    );
-    for (let i = 0; i < 12; i += 1) initialCallback();
-    expect(history.loadOlder).toHaveBeenCalledTimes(20);
 });
 
 it.each(['ready', 'loading', 'error'])(
