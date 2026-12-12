@@ -141,6 +141,9 @@ impl VrccSession {
         state.scope = scope;
         state.expired = false;
         // 换了授权，游标作废，下次从头问。
+        //
+        // 「从头」指的是**这一代会话**：同一个账号退出前读到哪儿，由应用层记在
+        // 仓库里，连上之后用 [`Self::resume_poll`] 交回来。
         state.notifications_cursor = None;
         state.last_poll_at = None;
         state.generation = state.generation.wrapping_add(1);
@@ -214,6 +217,21 @@ impl VrccSession {
     #[cfg(test)]
     pub(crate) fn point_client_at(&mut self, base: String) {
         self.client.set_base(base);
+    }
+
+    /// 把存下来的游标放回会话，让下一轮从那里接着问。
+    ///
+    /// 只在恢复会话时用一次（见应用层的 `resume_poll_position`）。**不改
+    /// `last_poll_at`**：那个字段说的是「上次真的轮询是什么时候」，拿退出前的
+    /// 时刻冒充它，界面会显示一个没发生过的轮询时刻。
+    ///
+    /// 没连上时什么也不做：没有令牌就没有「下一轮」，写进去也没有人问。
+    pub fn resume_poll(&self, cursor: i64) {
+        let mut state = self.state.write().unwrap_or_else(|e| e.into_inner());
+        if !state.is_connected() {
+            return;
+        }
+        state.notifications_cursor = Some(cursor);
     }
 
     /// 这个会话的客户端。每次返回的都是**同一个**客户端的克隆，限流、退避、
@@ -385,6 +403,26 @@ mod tests {
         session.connect("tok".into(), None, None, None);
         assert!(session.expire(session.generation()));
         assert_ne!(session.generation(), disconnected);
+    }
+
+    #[test]
+    fn resuming_puts_the_cursor_back_without_claiming_a_poll() {
+        let session = VrccSession::new("dev-test");
+        // 没连上时写不进去：没有令牌就没有「下一轮」。
+        session.resume_poll(40);
+        assert_eq!(session.snapshot().notifications_cursor, None);
+
+        session.connect("tok".into(), None, None, None);
+        session.resume_poll(41);
+        let snapshot = session.snapshot();
+        assert_eq!(snapshot.notifications_cursor, Some(41));
+        // 位置不是一次轮询：`last_poll_at` / `next_poll_at` 不该被它推出来。
+        assert_eq!(snapshot.last_poll_at, None);
+        assert_eq!(
+            VrccConnectionSnapshot::from(snapshot).next_poll_at,
+            None,
+            "接回位置不等于刚轮询过"
+        );
     }
 
     #[test]

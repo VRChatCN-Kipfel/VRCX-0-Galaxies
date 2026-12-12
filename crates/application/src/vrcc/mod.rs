@@ -62,6 +62,16 @@ pub trait VrccTokenStore: Send + Sync {
 
     /// 记下「首连引导讲到哪一步」。
     fn save_guidance(&self, state: VrccGuidanceState) -> Result<()>;
+
+    /// 读上次退出时的提醒轮询位置。没有记录时返回 `None`。
+    ///
+    /// **和令牌分开存**：游标说的是「这个账号读到哪儿了」，不是「令牌是什么」。
+    /// 重新授权换的是令牌，读到哪儿并没有变；把它塞进凭据里，`clear()` 就会
+    /// 顺手把位置也抹掉。
+    fn load_poll_position(&self) -> Result<Option<StoredPollPosition>>;
+
+    /// 记下这次轮询停在哪。
+    fn save_poll_position(&self, cursor: i64, at_ms: i64) -> Result<()>;
 }
 
 /// 一次异步调用的结果。前端/上层都按 [`VrccError`] 分类，所以这里固定用它的
@@ -226,6 +236,11 @@ pub trait VrccRemote: Send + Sync {
         cursor: Option<i64>,
         every_secs: Option<i64>,
     ) -> bool;
+    /// 把上次退出时记下的游标交回会话，让下一轮从那里接着问。
+    ///
+    /// **和 [`Self::note_poll`] 分开**：这里不该改「上次轮到什么时候」。拿退出前
+    /// 的时刻冒充一次刚发生的轮询，界面会显示一个没发生过的 `next_poll_at`。
+    fn resume_poll(&self, cursor: i64);
     /// 限流窗口容量（每分钟）。
     fn window_limit(&self) -> i64;
     /// 当前毫秒时间戳，由实现方提供以保持「时间来自一处」。
@@ -392,6 +407,18 @@ pub struct StoredCredential {
     pub client_id: Option<String>,
 }
 
+/// 上次轮询停在哪儿：游标 + 记下它的时刻。
+///
+/// 两个字段必须一起存。游标是个**没有时间含义**的递增编号，单看它分不出
+/// 「五分钟前」和「上个月」；能不能接着用由 [`resumable_cursor`] 判断。
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct StoredPollPosition {
+    /// `me/notifications` 的 `last`：下一轮要回传给服务器的 `since`。
+    pub cursor: i64,
+    /// 记下这个游标那一刻的毫秒时间戳。
+    pub at_ms: i64,
+}
+
 /// 一次设备授权的中间态。给前端显示用，不落盘。
 #[derive(Clone, Debug)]
 pub struct VrccDeviceAuthPrompt {
@@ -531,6 +558,55 @@ const MODEL_DETAIL_CACHE_MAX: usize = 200;
 /// 重新问服务器了，所以没有理由把负结果留得比窗口更久。
 const MODEL_MISSING_TTL: Duration = Duration::from_secs(30);
 
+/// 存下来的轮询位置最多能接多久。
+///
+/// 守的不是「服务器还愿不愿意答」，而是**一次最多补多少**：提醒只保留一天
+/// （`me/notifications/recent` 的窗口也是 24 小时），比这更早的位置接不回任何
+/// 东西；而接上一个放了很多天的游标，会把「几天前的积压」当成刚发生的，一次性
+/// 灌进通知中心和系统通知。
+const POLL_POSITION_MAX_AGE_MS: u64 = 24 * 60 * 60 * 1000;
+
+/// 记下的位置还能从哪儿接着问；不能接时返回 `None`（当作没有位置，从头开始）。
+///
+/// 纯函数：不读时钟、不碰仓库，于是「多旧算太旧」可以脱离网络单独验。
+///
+/// 用**绝对差**而不是 `now - at`：系统时间被拨回去时 `at_ms` 会落在未来，
+/// 那个位置照样是有效的；但差得太远（写坏的时间戳）同样不能接，否则一个
+/// 未来的时间戳会让这条记录永远「刚存过」。
+fn resumable_cursor(saved: Option<&StoredPollPosition>, now_ms: i64) -> Option<i64> {
+    let saved = saved?;
+    if now_ms.abs_diff(saved.at_ms) > POLL_POSITION_MAX_AGE_MS {
+        return None;
+    }
+    Some(saved.cursor)
+}
+
+/// 接上上次退出时的轮询位置。
+///
+/// 会话里的游标只在进程内活着，`connect` 会把它清空——所以每次启动的第一轮都
+/// 不带 `since`，服务器只告诉「现在到哪了」。那意味着**关着 VRCX 期间收到的
+/// 提醒大多进不了通知中心**：重启后从「现在」开始问，中间那批不会再给，只能靠
+/// `recent`（最近 24 小时的最后 5 条）兜底。
+///
+/// 这里把仓库里记下的位置交回会话。接不接由 [`resumable_cursor`] 判断。
+fn resume_poll_position(store: &Arc<dyn VrccTokenStore>, remote: &Arc<dyn VrccRemote>) {
+    let saved = match store.load_poll_position() {
+        Ok(saved) => saved,
+        Err(error) => {
+            tracing::warn!(%error, "vrcc: failed to read the stored poll position");
+            return;
+        }
+    };
+    let Some(cursor) = resumable_cursor(saved.as_ref(), remote.now_millis()) else {
+        return;
+    };
+    remote.resume_poll(cursor);
+    tracing::info!(
+        cursor,
+        "vrcc: resuming the notification poll from the stored cursor"
+    );
+}
+
 /// 从仓库恢复会话，并给出「这个账号处在哪一档」。
 ///
 /// 只有这里会做「令牌和当前 `X-Client` 是否匹配」的判断：令牌只能配签发它的那个
@@ -564,6 +640,9 @@ fn restore_credential(
                     credential.vrc_name,
                     credential.scope,
                 );
+                // 连上之后立刻接上次的轮询位置：把顺序反过来，`connect` 刚清空的
+                // 游标会被第一次轮询覆盖掉。
+                resume_poll_position(store, remote);
                 if missing.is_empty() {
                     return VrccCredentialState::Active;
                 }
@@ -971,11 +1050,6 @@ impl VrccService {
         self.remote.connection().poll_every_secs
     }
 
-    /// `me/notifications` 的游标；连上以后还没问过时为 `None`。
-    pub fn notifications_cursor(&self) -> Option<i64> {
-        self.remote.connection().notifications_cursor
-    }
-
     /// 用量快照。
     ///
     /// 口径：说「今日已用」多少，**全部来自服务端的 `RateLimit-*`**。还没拿到
@@ -1212,6 +1286,9 @@ impl VrccService {
                     credential.vrc_name,
                     credential.scope,
                 );
+                // 重新授权换的是令牌，不是「读到哪儿」：同一个账号接回原来的位置，
+                // 授权那几十秒里到达的提醒不会丢。第一次连的账号没有记录，这里是空操作。
+                resume_poll_position(&self.store, &self.remote);
                 // 新账号（或重新授权）不该先看到上一个账号的未读数和名次。
                 self.forget_unread();
                 self.set_credential_state(VrccCredentialState::Active);
@@ -1402,24 +1479,38 @@ impl VrccService {
     ///
     /// 响应里的 `dot` 是「星轨相交尚未查看的新人数」，**不是未读提醒数**，
     /// 所以这里不拿它更新腕表的 `unread`——两者混用会显示错误的数字。
+    ///
+    /// 每次游标前进都会落盘（见 [`resume_poll_position`]），所以「关掉 VRCX
+    /// 期间收到什么」不会因为重启而永久丢掉，只受 [`POLL_POSITION_MAX_AGE_MS`]
+    /// 的时限约束。
     pub async fn poll_notifications(
         &self,
     ) -> std::result::Result<vrcx_0_contracts::vrcc::VrccNotifications, VrccError> {
         self.ensure_connected()?;
         let generation = self.remote.generation();
-        let cursor = self.remote.connection().notifications_cursor;
+        let previous_cursor = self.remote.connection().notifications_cursor;
         let polled = self
             .remote
-            .notifications(cursor)
+            .notifications(previous_cursor)
             .await
             .map_err(|error| self.settle(generation, error))?;
         // 换号或重新授权之后才回来的结果不写：新会话的游标要从头问。
-        self.remote.note_poll(
-            generation,
-            self.remote.now_millis(),
-            polled.last,
-            polled.every,
-        );
+        let at_ms = self.remote.now_millis();
+        let noted = self
+            .remote
+            .note_poll(generation, at_ms, polled.last, polled.every);
+        // 位置落盘，重启后从这里接着问（见 `resume_poll_position`）。
+        //
+        // **只在游标前进时写**：服务端每轮都会回显同一个 `last`，照着写就是每分钟
+        // 一次没内容的配置写入。落盘失败只记日志——内存里的游标仍然是对的，最坏
+        // 情况是下次启动退回「只补 recent 那 5 条」，不该让一次写失败打断轮询。
+        if noted {
+            if let Some(cursor) = polled.last.filter(|last| Some(*last) != previous_cursor) {
+                if let Err(error) = self.store.save_poll_position(cursor, at_ms) {
+                    tracing::warn!(%error, "vrcc: failed to record the poll position");
+                }
+            }
+        }
         // 有新提醒到达时，未读数会变；下次打开页面拉 recent 时会修正。
         // 这里若把 items 长度加上去，会和 `read` 的语义打架。
         Ok(polled)

@@ -265,6 +265,10 @@ impl VrccRemote for VrccRemoteAdapter {
             .note_poll(generation, at_ms, cursor, every_secs)
     }
 
+    fn resume_poll(&self, cursor: i64) {
+        self.session.resume_poll(cursor);
+    }
+
     fn window_limit(&self) -> i64 {
         WINDOW_LIMIT as i64
     }

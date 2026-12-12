@@ -7,7 +7,8 @@ use std::time::{Duration, Instant};
 
 use serde_json::json;
 use vrcx_0_application::vrcc::{
-    classify_vrcc_error, StoredCredential, VrccErrorKind, VrccFailure, VrccService, VrccTokenStore,
+    classify_vrcc_error, StoredCredential, StoredPollPosition, VrccErrorKind, VrccFailure,
+    VrccService, VrccTokenStore,
 };
 use vrcx_0_application_core::{ConfigStore, RuntimeAuthScopeObserver, RuntimeAuthScopeSnapshot};
 use vrcx_0_contracts::vrcc::{
@@ -71,6 +72,19 @@ impl VrccTokenStore for TokenStoreAdapter {
 
     fn save_guidance(&self, state: VrccGuidanceState) -> vrcx_0_application_core::Result<()> {
         self.inner.save_guidance(state)
+    }
+
+    fn load_poll_position(&self) -> vrcx_0_application_core::Result<Option<StoredPollPosition>> {
+        let stored = self.inner.load_poll_position()?;
+        Ok(stored.map(|position| StoredPollPosition {
+            cursor: position.cursor,
+            at_ms: position.at_ms,
+        }))
+    }
+
+    fn save_poll_position(&self, cursor: i64, at_ms: i64) -> vrcx_0_application_core::Result<()> {
+        self.inner
+            .save_poll_position(vrcx_0_outbound_adapters::StoredPollPosition { cursor, at_ms })
     }
 }
 
@@ -698,9 +712,10 @@ impl DesktopVrccRuntime {
     /// [`Self::UNREAD_REFRESH_EVERY`]。真正浪费的是「没有新数据也照问」，那已经
     /// 按接口分开处理，而不是按游戏进程猜玩家想不想要提醒。
     ///
-    /// 顺带记一个容易踩反的点：游标是进程内的，跳过若干轮不会把它清空，游戏启
-    /// 动后的第一轮仍会带上一次 `since` 把中间那批拉回来；只有 VRCX 重启才会重
-    /// 新取位置（提醒只保留一天，`me/notifications/recent` 兜底）。
+    /// 顺带记一个容易踩反的点：游标跨轮次保留，跳过若干轮不会把它清空，游戏启
+    /// 动后的第一轮仍会带上一次 `since` 把中间那批拉回来。VRCX 重启也是一样：
+    /// 位置从仓库里接回来（`VrccService::resume_poll_position`），只有超过一天、
+    /// 或换了账号时才重新取位置。
     ///
     /// 页面也不依赖这条轮询：打开星遇同频页时前端自己按需拉
     /// `me/notifications/recent` 与 `me/unread`，所以这个任务在不在跑，不影响
@@ -792,6 +807,8 @@ impl DesktopVrccRuntime {
                             unread_at: &mut unread_at,
                             service_name: &service_name,
                             current_owner: current_owner.as_ref(),
+                            // 这一代任务的第一次：角标和腕表要先有个数，见 `poll_once`。
+                            cold_start: round == 1,
                         };
                         match poll_once(ctx).await {
                             Ok(outcome) => {
@@ -889,12 +906,12 @@ impl PollOutcome {
 /// 纯函数：不读时钟、不发请求，于是「多久问一次」可以脱离网络单独验。
 ///
 /// 三个条件任一成立就问：
-/// - 还没问过（刚连上）：角标和腕表要先有个数；
+/// - 这一代任务的第一轮（`cold_start`）：角标和腕表要先有个数；
 /// - 这一轮有新提醒：提醒变了，未读多半也变了；
 /// - 距上一次已经过了 [`DesktopVrccRuntime::UNREAD_REFRESH_EVERY`]：兜住
 ///   「没有新提醒、但某处红点悄悄变了」的情况——星轨相交、私聊就是这么来的。
-fn unread_refresh_due(first_poll: bool, fresh: usize, since_last: Option<Duration>) -> bool {
-    if first_poll || fresh > 0 {
+fn unread_refresh_due(cold_start: bool, fresh: usize, since_last: Option<Duration>) -> bool {
+    if cold_start || fresh > 0 {
         return true;
     }
     match since_last {
@@ -907,8 +924,10 @@ fn unread_refresh_due(first_poll: bool, fresh: usize, since_last: Option<Duratio
 /// 一次轮询。
 ///
 /// 1. `me/notifications?since=`：官方给桌面客户端设计的轮询，**没有每天上限**，
-///    每次只给游标之后的新提醒，所以每条只弹一次。第一次不带游标，服务器只
-///    告诉「现在到哪了」，不给旧提醒——启动时不会把一天的旧提醒全弹一遍。
+///    每次只给游标之后的新提醒，所以每条只弹一次。**手上没有位置时**（第一次
+///    连、或恢复的位置已过期）不带游标，服务器只告诉「现在到哪了」，不给旧
+///    提醒；能从仓库接回位置时，关掉 VRCX 期间到达的那些会在第一轮补进来——
+///    全部落库，最多 [`MAX_NOTIFIED_PER_POLL`] 条弹系统通知。
 /// 2. `me/unread`（1.13.0 起）：几处红点的数字，每天 1500 次单独计数，给腕表和
 ///    页面角标。**按 [`DesktopVrccRuntime::UNREAD_REFRESH_EVERY`] 自己的节奏
 ///    问**：有新提醒时立刻问，否则最多两分钟一次，不再跟着提醒的 60 秒走
@@ -932,6 +951,12 @@ struct PollContext<'a> {
     unread_at: &'a mut Option<Instant>,
     service_name: &'a str,
     current_owner: &'a (dyn Fn() -> Option<vrcx_0_core::OwnerId> + Send + Sync),
+    /// 这是这一代轮询任务的第一轮。
+    ///
+    /// 要单独传，**不能拿「有没有游标」代替**：游标会从仓库恢复（见
+    /// `VrccService::resume_poll_position`），重启后的第一轮照样带着上次的位置，
+    /// 但角标、腕表这些「启动就得有数」的东西仍然要重新问一遍。
+    cold_start: bool,
 }
 
 async fn poll_once(ctx: PollContext<'_>) -> Result<PollOutcome, VrccError> {
@@ -945,9 +970,9 @@ async fn poll_once(ctx: PollContext<'_>) -> Result<PollOutcome, VrccError> {
         unread_at,
         service_name,
         current_owner,
+        cold_start,
     } = ctx;
 
-    let first_poll = service.notifications_cursor().is_none();
     let fresh = match service.poll_notifications().await {
         Ok(result) => result.items,
         // 离上一次不到 25 秒（比如刚重新连上）：这一轮没有新的，下一轮补上。
@@ -993,7 +1018,7 @@ async fn poll_once(ctx: PollContext<'_>) -> Result<PollOutcome, VrccError> {
     );
     outcome.persisted = persisted;
 
-    if unread_refresh_due(first_poll, fresh.len(), unread_at.map(|at| at.elapsed())) {
+    if unread_refresh_due(cold_start, fresh.len(), unread_at.map(|at| at.elapsed())) {
         // 记账放在请求**之前**：失败也算「问过了」。否则一次网络抖动就让重试
         // 变成每轮都撞一次，额度正是这么被吃掉的。
         *unread_at = Some(Instant::now());
@@ -1003,7 +1028,7 @@ async fn poll_once(ctx: PollContext<'_>) -> Result<PollOutcome, VrccError> {
                 outcome.changed |= changed;
             }
             Ok(None) => {
-                if first_poll || !fresh.is_empty() {
+                if cold_start || !fresh.is_empty() {
                     match service.recent_notifications(false).await {
                         Ok(recent) => {
                             if current_owner().as_ref() != Some(owner) {
@@ -1055,8 +1080,9 @@ async fn poll_once(ctx: PollContext<'_>) -> Result<PollOutcome, VrccError> {
 /// - 未读 = `id > read`，决定界面角标；
 /// - 还没弹过 = 不在这个集合里，决定要不要发系统通知。
 ///
-/// 只在内存里：进程重启后集合清空，此时服务端游标通常已经因为玩家打开页面
-/// 而前进，最多重弹最近一条。为跨重启保存它需要落库，代价与收益不成比例。
+/// 只在内存里：它挡的是「同一代任务里游标不动」造成的重复弹窗。**跨重启的去重
+/// 不靠它**，靠游标本身——从仓库接回来的位置已经越过了弹过的那几条，服务端不会
+/// 再给一遍。
 #[derive(Default)]
 struct NotifiedIds {
     seen: std::sync::Mutex<std::collections::HashSet<i64>>,

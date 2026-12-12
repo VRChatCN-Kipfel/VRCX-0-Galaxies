@@ -37,6 +37,26 @@ const VRCC_OUTCOME_KEY: &str = "vrccOutcome";
 /// 星遇同频是什么了），换账号也不会继承别人的「已看过」。
 const VRCC_GUIDANCE_KEY: &str = "vrccGuidance";
 
+/// 「上次轮询停在哪」的两个配置键（**不含** owner 前缀）。
+///
+/// 拆成两个键而不是一个 JSON：读坏一个数只用退回「从头开始」，不该连带把
+/// 另一个也判死。**不加密**——游标只是个递增编号，时刻是个时间戳，两者都
+/// 不含玩家内容；走加密的是令牌，理由见文件开头。
+const VRCC_POLL_CURSOR_KEY: &str = "vrccPollCursor";
+const VRCC_POLL_AT_KEY: &str = "vrccPollAt";
+
+/// 上次轮询停在哪：游标 + 记下它的时刻。
+///
+/// 和 `application` 的 `StoredPollPosition` 形状一样，但那是应用层的端口类型，
+/// 这个是仓库自己的：适配器负责转换，仓库不跟着端口改字段。
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct StoredPollPosition {
+    /// 下一轮要回传给服务器的 `since`。
+    pub cursor: i64,
+    /// 记下这个游标那一刻的毫秒时间戳。
+    pub at_ms: i64,
+}
+
 /// 从配置表读写的令牌仓库。
 ///
 /// **按 VRChat 账号隔离**：星遇同频的令牌和其它玩家数据一样属于某个人，
@@ -198,7 +218,9 @@ impl LocalVrccTokenStore {
     /// 清除凭据。断开连接时调用。
     ///
     /// 只清**本账号**的键：断开一个账号的星遇连接，不该动到同一台机器上
-    /// 另一个账号的凭据。
+    /// 另一个账号的凭据。**轮询位置不在这里清**：它记的是「这个账号读到哪儿
+    /// 了」，不是令牌；隔天重新连上还想接着上次的位置问，能不能接由应用层
+    /// 按时效判断。
     pub fn clear(&self) -> crate::Result<()> {
         for key in [
             VRCC_TOKEN_KEY,
@@ -268,6 +290,32 @@ impl LocalVrccTokenStore {
             VrccGuidanceState::Unseen => "",
         };
         self.save_optional_string(VRCC_GUIDANCE_KEY, Some(value))
+    }
+
+    /// 读上次退出时的轮询位置。
+    ///
+    /// 两个键缺一、或读不成整数，一律当作**没有记录**：那不是错误，只是「从头
+    /// 开始」。只写了一半的记录（旧版本只写过游标）同样不接——分不清多旧的
+    /// 游标，就不该拿它去问服务器。
+    pub fn load_poll_position(&self) -> crate::Result<Option<StoredPollPosition>> {
+        let (Some(cursor), Some(at_ms)) = (
+            self.load_i64(VRCC_POLL_CURSOR_KEY)?,
+            self.load_i64(VRCC_POLL_AT_KEY)?,
+        ) else {
+            return Ok(None);
+        };
+        Ok(Some(StoredPollPosition { cursor, at_ms }))
+    }
+
+    /// 记下这次轮询停在哪。
+    ///
+    /// 和令牌**分开存**：断开连接、重新授权换的都是令牌，不是「读到哪儿」。
+    /// 这个位置只在超时之后才作废，判定在应用层（`resumable_cursor`）。
+    pub fn save_poll_position(&self, position: StoredPollPosition) -> crate::Result<()> {
+        let cursor = position.cursor.to_string();
+        let at_ms = position.at_ms.to_string();
+        self.save_optional_string(VRCC_POLL_CURSOR_KEY, Some(&cursor))?;
+        self.save_optional_string(VRCC_POLL_AT_KEY, Some(&at_ms))
     }
 }
 
@@ -525,5 +573,39 @@ mod tests {
             alice.load_guidance().expect("load guidance"),
             VrccGuidanceState::Unseen
         );
+    }
+
+    /// 轮询位置按账号存，**而且和令牌分开**：断开连接不清它。
+    ///
+    /// 这条钉的是「重新连上还想接着上次的位置问」：位置要是跟着 `clear()` 一起
+    /// 没了，隔夜重连就只能重新取一次位置，离线期间收到的提醒全部只能靠
+    /// `recent` 那 5 条兜。
+    #[test]
+    fn the_poll_position_is_per_account_and_outlives_the_token() {
+        let (db, _dir) = test_db();
+        let alice = store_for(Arc::clone(&db), Some("usr_aaaa"));
+        let bob = store_for(Arc::clone(&db), Some("usr_bbbb"));
+        let position = StoredPollPosition {
+            cursor: 42,
+            at_ms: 1_700_000_000_000,
+        };
+
+        assert_eq!(alice.load_poll_position().expect("fresh"), None);
+        alice.save_poll_position(position).expect("save position");
+        alice.save(&credential("token-alice")).expect("save token");
+        alice.clear().expect("clear token");
+
+        assert_eq!(
+            alice.load_poll_position().expect("load position"),
+            Some(position),
+            "清令牌不该顺手把「读到哪儿」也清掉"
+        );
+        assert_eq!(bob.load_poll_position().expect("bob"), None);
+
+        // 只写了一半的记录（旧版本只写过游标）不算位置：分不清多旧就不该拿去问。
+        let half = store_for(Arc::clone(&db), Some("usr_half"));
+        half.save_optional_string(VRCC_POLL_CURSOR_KEY, Some("42"))
+            .expect("write half");
+        assert_eq!(half.load_poll_position().expect("half"), None);
     }
 }
