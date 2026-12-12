@@ -158,6 +158,8 @@ pub(super) fn notification_v1_list_item(
         updated_at: String::new(),
         expires_at: String::new(),
         r#type: row.r#type,
+        // 兜底值。真实列值由 `KeyedNotification::from_projection` 覆盖；
+        // 待办查询不走那条路径，但它只放 VRChat 自己的类型，星遇行进不来。
         source: "vrchat".into(),
         event_kind: String::new(),
         link: String::new(),
@@ -196,6 +198,7 @@ pub(super) fn notification_v2_list_item(
         updated_at: row.updated_at,
         expires_at,
         r#type: row.r#type,
+        // 兜底值，同上：列表查询由 `from_projection` 覆盖成真实列值。
         source: "vrchat".into(),
         event_kind: String::new(),
         link: row.link,
@@ -475,6 +478,10 @@ fn append_notification_condition(where_sql: &mut String, condition: &str) {
     where_sql.push_str(condition);
 }
 
+/// 来源与事件条件。两者都与游标、搜索拼进同一个 WHERE，都在 LIMIT 之前生效。
+///
+/// `vrcc_kinds` 与 `vrcc_other` 取并集：命中任一即算匹配，所以两个条件 OR 进同一
+/// 括号。「其他」用 `NOT IN 已知种类` 表达，将来上游新增的事件值自动落进这里。
 fn append_notification_dimensions(
     where_sql: &mut String,
     params: &mut DbParams,

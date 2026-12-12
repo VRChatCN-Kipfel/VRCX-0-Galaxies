@@ -7,6 +7,7 @@ import {
     type NotificationRow
 } from '@/repositories/notificationPersistenceRepository';
 import { resetVrcNotificationState } from '@/services/vrcNotificationService';
+import { VRCC_NOTIFICATION_SOURCE } from '@/shared/constants/vrccNotificationSource';
 
 import { useVrccNotificationHistory } from './useVrccNotificationHistory';
 vi.mock('@/repositories/notificationPersistenceRepository', () => ({
@@ -17,6 +18,7 @@ afterEach(() => {
     vi.resetAllMocks();
 });
 const revision: NotificationRow[] = [];
+const KNOWN_KINDS = new Set<string>(VRCC_NOTIFICATION_SOURCE.kinds);
 const at = '2026-10-01T00:00:00Z';
 const makeRows = (count: number) =>
     Array.from({ length: count }, (_, i) => ({
@@ -25,12 +27,25 @@ const makeRows = (count: number) =>
     }));
 function database(rows: NotificationRow[]) {
     vi.mocked(queryVrccNotifications).mockImplementation(
-        async ({ before, after, search = '', vrccKinds, limit = 50 }) => {
-            const matches = rows.filter(
-                (row) =>
-                    (!search || String(row.message ?? '').includes(search)) &&
-                    (!vrccKinds || vrccKinds.includes(row.eventKind ?? ''))
-            );
+        async ({
+            before,
+            after,
+            search = '',
+            vrccKinds,
+            vrccOther,
+            limit = 50
+        }) => {
+            const matches = rows.filter((row) => {
+                if (search && !String(row.message ?? '').includes(search))
+                    return false;
+                if (!vrccKinds && !vrccOther) return true;
+                // 与后端一致：已知种类精确匹配，「其他」只收未识别或缺失的种类。
+                const kind = row.eventKind ?? '';
+                return (
+                    (vrccKinds?.includes(kind) ?? false) ||
+                    (Boolean(vrccOther) && !KNOWN_KINDS.has(kind))
+                );
+            });
             const selected = matches.filter((row) =>
                 before
                     ? String(row.id) < before.id
@@ -174,16 +189,48 @@ it('preserves browsed rows on revision, detects new latest and explicitly reload
         })
     );
     expect(result.current.hasNewLatest).toBe(false);
+});
+it('reports a row whose kind only arrives after the window was loaded', async () => {
+    const rows: NotificationRow[] = makeRows(60);
+    database(rows);
+    const { result, rerender } = renderHook(
+        ({ rev }) => useVrccNotificationHistory('usr_1', true, rev),
+        { initialProps: { rev: rows as NotificationRow[] } }
+    );
+    await waitFor(() => expect(result.current.status).toBe('ready'));
 
-    // The same ID and cursor can acquire a kind from a later response.
+    // 同一个 id、同一个游标，后到的响应才带来种类。
     rows[1] = { ...rows[1], eventKind: 'cross' };
     rerender({ rev: [...rows] });
+
     await waitFor(() => expect(result.current.hasNewLatest).toBe(true));
     await act(async () => {
         await result.current.reloadLatest();
     });
     expect(result.current.rows[1].eventKind).toBe('cross');
     expect(result.current.hasNewLatest).toBe(false);
+});
+it('reports a row whose kind changes after the window was loaded', async () => {
+    const rows: NotificationRow[] = makeRows(60).map((row, index) => ({
+        ...row,
+        eventKind: index % 2 ? 'chat' : 'map'
+    }));
+    database(rows);
+    const { result, rerender } = renderHook(
+        ({ rev }) => useVrccNotificationHistory('usr_1', true, rev),
+        { initialProps: { rev: rows as NotificationRow[] } }
+    );
+    await waitFor(() => expect(result.current.status).toBe('ready'));
+    expect(result.current.rows[1].eventKind).toBe('chat');
+
+    rows[1] = { ...rows[1], eventKind: 'cross' };
+    rerender({ rev: [...rows] });
+
+    await waitFor(() => expect(result.current.hasNewLatest).toBe(true));
+    await act(async () => {
+        await result.current.reloadLatest();
+    });
+    expect(result.current.rows[1].eventKind).toBe('cross');
 });
 it('retries the failed paging direction without discarding the window and ignores duplicate requests', async () => {
     database(makeRows(301));

@@ -131,6 +131,7 @@ export function getDiscIcon(
 ): LucideIcon {
     const type = String(notification?.type || '').trim();
     if (isVrccNotification(notification)) {
+        // 图标描述事件，不表示通知行为者；通用与未知类型保留铃铛。
         const kind = resolveVrccNotificationEvent(notification);
         return kind ? vrccEventIcons[kind] : BellIcon;
     }

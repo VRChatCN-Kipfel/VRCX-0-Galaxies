@@ -1,5 +1,7 @@
 import { describe, expect, it } from 'vitest';
 
+import { VRCC_NOTIFICATION_SOURCE } from '@/shared/constants/vrccNotificationSource';
+
 import {
     getVrccNotificationQueryFilter,
     matchesVrccNotificationFilter,
@@ -8,6 +10,19 @@ import {
 } from './vrccNotificationFilters';
 
 describe('星遇通知筛选', () => {
+    // 分类映射是唯一手工维护的一份。上游新增事件种类时，这里先红，
+    // 免得新种类从所有类别里消失、只剩「全部」能看到。
+    it('maps every declared kind into exactly one category', () => {
+        const declared = [...VRCC_NOTIFICATION_SOURCE.kinds].sort();
+        const covered = VRCC_NOTIFICATION_FILTERS.filter(
+            (filter) => filter !== 'all'
+        ).flatMap(
+            (filter) => getVrccNotificationQueryFilter(filter).vrccKinds ?? []
+        );
+
+        expect([...covered].sort()).toEqual(declared);
+        expect(new Set(covered).size).toBe(covered.length);
+    });
     const categories = [
         ['link', 'relationships'],
         ['mutual', 'relationships'],

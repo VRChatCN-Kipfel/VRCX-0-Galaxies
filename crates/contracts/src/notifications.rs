@@ -71,15 +71,15 @@ pub struct NotificationListQueryInput {
     pub user_id: String,
     #[serde(default)]
     pub search: String,
-    /// 空串查询所有来源；`vrchat` 和 `vrcc` 查询相应来源。
+    /// 空串表示不按来源筛选；`vrchat` 只查 VRChat 提醒，`vrcc` 只查星遇提醒。
     #[serde(default)]
     pub source: String,
     #[serde(default)]
     pub filters: Vec<String>,
-    /// Exact upstream event kinds in the Orbitune history.
+    /// 星遇历史里精确匹配的上游事件种类。
     #[serde(default)]
     pub vrcc_kinds: Vec<String>,
-    /// Also match Orbitune rows with a missing or unrecognized event kind.
+    /// 同时匹配缺失或无法识别事件种类的星遇行。
     #[serde(default)]
     pub vrcc_other: bool,
     #[serde(default)]
@@ -171,9 +171,9 @@ pub struct NotificationListItemOutput {
     #[serde(skip_serializing_if = "String::is_empty")]
     pub expires_at: String,
     pub r#type: String,
-    /// Notification origin. Empty only for a historical row without a type.
+    /// 通知来源。只有历史上没有 `type` 的行才是空串。
     pub source: String,
-    /// Upstream event code for an external source. Empty when it is unavailable.
+    /// 外部来源的上游事件值。没有该值时为空串。
     pub event_kind: String,
     pub link: String,
     pub link_text: String,

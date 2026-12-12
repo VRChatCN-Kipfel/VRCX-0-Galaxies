@@ -282,7 +282,8 @@ export function NotificationDrawerList({
         [t, unseenCount, vrccUnseenCount]
     );
 
-    // 折叠后占用空间较小，限制同一次滚动产生的自动翻页次数。
+    // 折叠后一屏行数变少，观察器回调可能在空页后继续触发。自动翻页上限 5 页，
+    // 用户滚动或点手动加载后计数清零。
     const automaticVrchatPages = useRef(0);
     const automaticVrccPages = useRef(0);
     useEffect(() => {

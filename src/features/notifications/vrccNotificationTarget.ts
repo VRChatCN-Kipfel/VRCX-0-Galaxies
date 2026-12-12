@@ -12,7 +12,7 @@ type VrccNotificationTarget =
     | { kind: 'tab'; tab: 'crossings' | 'maps' | 'mutuals' | 'me' }
     | { kind: 'external'; url: string };
 
-/** 只允许星遇主站的 HTTPS 地址；不接受认证信息或非默认端口。 */
+/** 只允许 `https://vrcc.cc`。其他主机一律拒绝。带用户名、密码或非默认端口也拒绝。 */
 export function getSafeVrccNotificationUrl(value: unknown): string | null {
     if (typeof value !== 'string' || !value.trim()) return null;
     try {
@@ -51,12 +51,12 @@ export function getVrccNotificationTarget(
         ? getSafeVrccNotificationUrl(detail.url)
         : null;
     if (url) return { kind: 'external', url };
+    // 下面三条只带页签参数：官网据此决定页面，并按账号校验模块权限。
     switch (event) {
         case 'mutual':
             return { kind: 'tab', tab: 'mutuals' };
         case 'about':
             return { kind: 'tab', tab: 'me' };
-        // 官网处理这些导航参数，并按账号校验模块权限。
         case 'today':
             return { kind: 'external', url: `${VRCC_HOME}/?tab=today` };
         case 'xd':
