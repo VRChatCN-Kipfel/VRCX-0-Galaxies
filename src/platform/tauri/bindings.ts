@@ -6907,9 +6907,9 @@ export type NotificationListItemOutput = {
     updatedAt?: string;
     expiresAt?: string;
     type: string;
-    /**  Notification origin. Empty only for a historical row without a type. */
+    /**  通知来源。只有历史上没有 `type` 的行才是空串。 */
     source: string;
-    /**  Upstream event code for an external source. Empty when it is unavailable. */
+    /**  外部来源的上游事件值。没有该值时为空串。 */
     eventKind: string;
     link: string;
     linkText: string;
@@ -6931,12 +6931,12 @@ export type NotificationListItemOutput = {
 export type NotificationListQueryInput = {
     userId: string;
     search?: string;
-    /**  空串查询所有来源；`vrchat` 和 `vrcc` 查询相应来源。 */
+    /**  空串表示不按来源筛选；`vrchat` 只查 VRChat 提醒，`vrcc` 只查星遇提醒。 */
     source?: string;
     filters?: string[];
-    /**  Exact upstream event kinds in the Orbitune history. */
+    /**  星遇历史里精确匹配的上游事件种类。 */
     vrccKinds?: string[];
-    /**  Also match Orbitune rows with a missing or unrecognized event kind. */
+    /**  同时匹配缺失或无法识别事件种类的星遇行。 */
     vrccOther?: boolean;
     perTableLimit?: number;
     limit?: number;
