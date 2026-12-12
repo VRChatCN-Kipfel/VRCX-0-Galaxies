@@ -588,6 +588,9 @@ fn resumable_cursor(saved: Option<&StoredPollPosition>, now_ms: i64) -> Option<i
 /// 提醒大多进不了通知中心**：重启后从「现在」开始问，中间那批不会再给，只能靠
 /// `recent`（最近 24 小时的最后 5 条）兜底。
 ///
+/// 接回位置之后能补的是**最多 5 条**（官方对该接口的上限），而且只到最近
+/// 24 小时为止：`last` 回的是当前最新的提醒编号，中间那些照样跳过。
+///
 /// 这里把仓库里记下的位置交回会话。接不接由 [`resumable_cursor`] 判断。
 fn resume_poll_position(store: &Arc<dyn VrccTokenStore>, remote: &Arc<dyn VrccRemote>) {
     let saved = match store.load_poll_position() {
@@ -1479,6 +1482,11 @@ impl VrccService {
     ///
     /// 响应里的 `dot` 是「星轨相交尚未查看的新人数」，**不是未读提醒数**，
     /// 所以这里不拿它更新腕表的 `unread`——两者混用会显示错误的数字。
+    ///
+    /// 它也不进 [`Self::refresh_unread`] 的口径：`dot` 与 `me/unread` 的 `cross`
+    /// 指同一个量，而后者在同一轮里已经问到了（同一项权限、同样的成本），
+    /// 用两个刷新时刻不同的来源填同一个红点只会多一种数字对不上的可能。见
+    /// [`vrcx_0_contracts::vrcc::VrccNotifications::dot`]。
     ///
     /// 每次游标前进都会落盘（见 [`resume_poll_position`]），所以「关掉 VRCX
     /// 期间收到什么」不会因为重启而永久丢掉，只受 [`POLL_POSITION_MAX_AGE_MS`]

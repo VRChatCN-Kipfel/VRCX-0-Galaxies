@@ -927,7 +927,8 @@ fn unread_refresh_due(cold_start: bool, fresh: usize, since_last: Option<Duratio
 ///    每次只给游标之后的新提醒，所以每条只弹一次。**手上没有位置时**（第一次
 ///    连、或恢复的位置已过期）不带游标，服务器只告诉「现在到哪了」，不给旧
 ///    提醒；能从仓库接回位置时，关掉 VRCX 期间到达的那些会在第一轮补进来——
-///    全部落库，最多 [`MAX_NOTIFIED_PER_POLL`] 条弹系统通知。
+///    全部落库，最多 [`MAX_NOTIFIED_PER_POLL`] 条弹系统通知。补的上限是 5 条：
+///    这是官方对该接口的限制，不是我们截断的。
 /// 2. `me/unread`（1.13.0 起）：几处红点的数字，每天 1500 次单独计数，给腕表和
 ///    页面角标。**按 [`DesktopVrccRuntime::UNREAD_REFRESH_EVERY`] 自己的节奏
 ///    问**：有新提醒时立刻问，否则最多两分钟一次，不再跟着提醒的 60 秒走
