@@ -1311,7 +1311,7 @@ fn notice_row(
     with_vrcc_notification_fields(row, notice.kind.as_deref())
 }
 
-/// 统一星遇通知的来源、类型和上游事件种类。
+/// 统一星遇通知行的三列：来源、固定的 `vrcc.notice` 类型、上游事件种类。
 fn with_vrcc_notification_fields(
     mut row: serde_json::Value,
     kind: Option<&str>,
@@ -2375,7 +2375,7 @@ mod tests {
             let details: serde_json::Value = serde_json::from_str(details).unwrap();
             assert_eq!(details["vrcc"]["url"], "https://vrcc.cc/match/inbox");
             assert_eq!(rows[1].0, "vrcc_43");
-            assert_eq!(rows[1].4.as_deref(), Some(" Future.Poll "));
+            assert_eq!(rows[1].4.as_deref(), Some("Future.Poll"));
             assert_eq!(rows[2].0, "vrcc_n_42");
             assert_eq!(rows[2].1, 1);
             assert_eq!(rows[2].4.as_deref(), Some("link"));

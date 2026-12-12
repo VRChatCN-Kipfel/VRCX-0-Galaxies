@@ -61,9 +61,9 @@ fn backfill_vrcc(tx: &dyn MigrationTx, table: &str, columns: &NotificationColumn
     let expected = format!("temp.{table}_galaxies_source_v2");
     let details = columns.expression("details");
     let message = columns.expression("message");
-    // Keep only changed VRCC rows in the temporary plan so verify can detect changes made by
-    // legacy AFTER UPDATE triggers. Match the old UI's JavaScript trim whitespace when
-    // checking the exact crossing template.
+    // 临时表只装需要改写的行，回填没碰的行不参与校验，遗留的 AFTER UPDATE 触发器
+    // 改坏了才能被 verify 抓到。交汇判定沿用旧前端的 trim 语义：那个函数本次已删，
+    // 只在迁移里保留一次。只处理 `vrcc.` 开头的行，VRChat 自己的提醒不改写。
     tx.execute_non_query(&format!(
         "CREATE TEMP TABLE {expected} AS
          WITH legacy AS (
@@ -78,9 +78,9 @@ fn backfill_vrcc(tx: &dyn MigrationTx, table: &str, columns: &NotificationColumn
              FROM legacy
          ), classified AS (
              SELECT *, COALESCE(
-                 NULLIF(event_kind COLLATE BINARY, ''),
-                 NULLIF(details_kind, ''),
-                 CASE WHEN substr(type, 1, 10) = 'vrcc.note.' THEN NULLIF(substr(type, 11), '') END,
+                 NULLIF(trim(event_kind), ''),
+                 NULLIF(trim(details_kind), ''),
+                 CASE WHEN substr(type, 1, 10) = 'vrcc.note.' THEN NULLIF(trim(substr(type, 11)), '') END,
                  CASE WHEN type COLLATE BINARY = 'vrcc.notice' AND source IS NOT 'vrcc'
                           AND COALESCE(substr(id, 1, 7), '') <> 'vrcc_n_'
                           AND (json_type(valid_details, '$.vrcc.kind') IS NULL OR details_kind = '')

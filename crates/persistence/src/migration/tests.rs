@@ -441,7 +441,7 @@ fn galaxies_v2_upgrades_mixed_legacy_notification_tables_once() {
                 "vrcc_3",
                 "vrcc",
                 "vrcc.notice",
-                "future KIND ",
+                "future KIND",
                 r#"{"vrcc":{}}"#
             ],
             [

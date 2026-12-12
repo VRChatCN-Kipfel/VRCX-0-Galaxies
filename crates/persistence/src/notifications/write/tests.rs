@@ -1084,3 +1084,69 @@ fn mark_seen_up_to_treats_a_blank_prefix_as_no_match() -> Result<(), Error> {
     assert_eq!(seen_flag(&db, "vrcc_1")?, 0);
     Ok(())
 }
+
+/// `type` 是来源的唯一判据：聚合方只给类型、没重复声明 `source` 时，
+/// 星遇行不能被当成 VRChat 通知写进去。
+#[test]
+fn an_external_row_is_classified_by_type_without_an_explicit_source() -> Result<(), Error> {
+    let (_dir, db) = test_db("v2-source-from-type")?;
+    notification_add_v2(
+        &db,
+        "usr_self".into(),
+        json!({
+            "id":"vrcc_7", "createdAt":"2026-07-22T00:00:00Z",
+            "type":"vrcc.notice", "eventKind":"chat"
+        }),
+    )?;
+    notification_add_v2(
+        &db,
+        "usr_self".into(),
+        json!({"id":"vr_1", "createdAt":"2026-07-22T00:00:00Z", "type":"invite"}),
+    )?;
+
+    let external = rows_by_id(
+        &db,
+        "SELECT source, event_kind FROM usrself_notifications_v2 WHERE id = @id",
+        "vrcc_7",
+    )?;
+    assert_eq!(external[0][0], json!("vrcc"));
+    assert_eq!(external[0][1], json!("chat"));
+
+    let vrchat = rows_by_id(
+        &db,
+        "SELECT source, event_kind FROM usrself_notifications_v2 WHERE id = @id",
+        "vr_1",
+    )?;
+    assert_eq!(vrchat[0][0], json!("vrchat"));
+    assert_eq!(vrchat[0][1], json!(""));
+    Ok(())
+}
+
+/// 筛选按事件种类精确匹配，带首尾空白的值会落进「其他」，所以落库前归一。
+/// 后续一次只知道类型、没带事件种类的写入，保留库里已有的种类。
+#[test]
+fn an_event_kind_is_normalized_and_survives_a_later_write_without_one() -> Result<(), Error> {
+    let (_dir, db) = test_db("v2-kind-normalized")?;
+    notification_add_v2(
+        &db,
+        "usr_self".into(),
+        json!({
+            "id":"vrcc_8", "createdAt":"2026-07-22T00:00:00Z",
+            "type":"vrcc.notice", "eventKind":"  cross  "
+        }),
+    )?;
+    notification_add_v2(
+        &db,
+        "usr_self".into(),
+        json!({"id":"vrcc_8", "createdAt":"2026-07-22T00:00:01Z", "type":"vrcc.notice"}),
+    )?;
+
+    let rows = rows_by_id(
+        &db,
+        "SELECT source, event_kind FROM usrself_notifications_v2 WHERE id = @id",
+        "vrcc_8",
+    )?;
+    assert_eq!(rows[0][0], json!("vrcc"));
+    assert_eq!(rows[0][1], json!("cross"));
+    Ok(())
+}

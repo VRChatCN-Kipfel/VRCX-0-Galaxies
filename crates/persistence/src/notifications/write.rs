@@ -163,6 +163,10 @@ pub fn notification_friend_requests_sync(
     })
 }
 
+/// 行来源与事件种类。`type` 是唯一判据：写 `vrcc.notice` 的行必然来自星遇，
+/// 不再要求载荷重复声明 `source`——漏一个字段会让整行落进错误的来源。
+///
+/// 缺 `type` 时返回空来源，`ON CONFLICT` 据此保留库里已有的来源，不覆盖。
 fn notification_metadata(notification: &Value) -> (&'static str, &str) {
     let Some(row_type) = notification
         .get("type")
@@ -170,21 +174,26 @@ fn notification_metadata(notification: &Value) -> (&'static str, &str) {
     else {
         return ("", "");
     };
-    if row_type.as_str() != Some(VRCC_NOTIFICATION_SOURCE.notice_type)
-        || notification.get("source").and_then(Value::as_str)
-            != Some(VRCC_NOTIFICATION_SOURCE.source)
-    {
+    if row_type.as_str() != Some(VRCC_NOTIFICATION_SOURCE.notice_type) {
         return ("vrchat", "");
     }
+    // 落库前统一去掉首尾空白：筛选按事件种类精确匹配，带空白的值会落进「其他」。
     let kind = notification
         .get("eventKind")
         .and_then(Value::as_str)
-        .filter(|kind| !kind.trim().is_empty())
+        .map(str::trim)
+        .filter(|kind| !kind.is_empty())
         .unwrap_or_default();
     (VRCC_NOTIFICATION_SOURCE.source, kind)
 }
 
-/// Poll and recent can provide different fields for the same external reminder.
+/// 缺 `type` 的写入保留已有来源，其余情况以新值为准。
+fn notification_source_update(table: &str) -> String {
+    format!("CASE WHEN excluded.source = '' THEN {table}.source ELSE excluded.source END")
+}
+
+/// `recent` 比 `poll` 多带 URL，所以星遇行按对象合并 `details`；
+/// 其余来源的行仍整体替换。
 fn notification_details_update(table: &str) -> String {
     format!(
         "CASE WHEN excluded.source = '{source}' AND {table}.source = excluded.source \
@@ -201,9 +210,14 @@ fn notification_details_update(table: &str) -> String {
     )
 }
 
+/// 新值没带事件种类时保留库里已有的值。
+///
+/// 同来源才保留：来源不同的行是另一条记录，不该继承旧种类。
+/// 新写入没带来源时按同来源处理，因为来源也一并保留。
 fn notification_event_kind_update(table: &str) -> String {
     format!(
-        "CASE WHEN {table}.source = excluded.source AND excluded.event_kind = '' \
+        "CASE WHEN excluded.event_kind = '' \
+              AND (excluded.source = '' OR {table}.source = excluded.source) \
          THEN {table}.event_kind ELSE excluded.event_kind END"
     )
 }
@@ -233,6 +247,7 @@ pub fn notification_add_v2(
         .filter(|column| **column != "id" && **column != "seen")
         .map(|column| match *column {
             "details" => format!("details = {}", notification_details_update(&table)),
+            "source" => format!("source = {}", notification_source_update(&table)),
             "event_kind" => format!("event_kind = {}", notification_event_kind_update(&table)),
             _ => format!("{column} = excluded.{column}"),
         })
