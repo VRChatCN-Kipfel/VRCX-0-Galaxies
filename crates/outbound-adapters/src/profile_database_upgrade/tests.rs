@@ -563,7 +563,9 @@ fn galaxies_data_only_upgrade_preserves_other_version_lines_and_is_idempotent() 
         DatabaseUpgradeRunStatus::Upgraded,
         "{result:?}"
     );
-    assert_eq!(migration_version(&db).unwrap(), 0);
+    // 升级本身会跑 schema 迁移，把 PRAGMA user_version 推到目标版本。
+    // 这条断言验证的是 galaxies 迁移没有额外改动这条版本线。
+    assert_eq!(migration_version(&db).unwrap(), target_migration_version());
     assert_eq!(
         vrcx_0_persistence::galaxies_migrations::data_version(&db).unwrap(),
         2
