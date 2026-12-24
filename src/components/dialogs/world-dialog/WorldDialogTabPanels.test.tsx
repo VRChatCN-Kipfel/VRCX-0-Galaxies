@@ -23,8 +23,8 @@ vi.mock('./WorldDialogInstancesPanel', () => ({
         return <div>instances panel</div>;
     }
 }));
-vi.mock('../previous-instances-table/InstanceHistoryListPanel', () => ({
-    InstanceHistoryListPanel: () => <div>history panel</div>
+vi.mock('../previous-instances-table/DialogInstanceHistoryList', () => ({
+    DialogInstanceHistoryList: () => <div>history panel</div>
 }));
 vi.mock('@/components/economy/EconomyStoreListings', () => ({
     EconomyStoreListings: () => <div>store panel</div>

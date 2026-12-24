@@ -4,9 +4,6 @@
         "dashboard_description": "よく見る画面を追加して、必要な情報を一か所ですぐ確認できるようにしましょう。",
         "theme_catalog_title": "現在利用できるテーマはありません",
         "theme_catalog_description": "カタログが利用できるようになると、コミュニティテーマがここに表示されます。",
-        "installed_themes_title": "コミュニティテーマはまだありません",
-        "installed_themes_description": "カタログからテーマをインストールして、VRCX-0 の見た目を変えてみましょう。",
-        "browse_themes": "テーマを探す",
         "app_launcher_title": "VRChat と一緒に起動するものを選びましょう",
         "app_launcher_description": "アプリまたはショートカットを追加し、起動するタイミングを選びます。",
         "app_launcher_selection_title": "アプリまたはショートカットを選択",
@@ -67,7 +64,7 @@
         "prints_description": "VRChat で作成したプリントがここに表示されます。",
         "world_screenshots_description": "このワールドで撮影したスクリーンショットがここに表示されます。",
         "schedule_rules_title": "時間ルールはまだありません",
-        "schedule_rules_description": "時間ルールを追加すると、ステータスやステータスメッセージを自動で変更できます。",
+        "schedule_rules_description": "時間ルールを追加すると、ステータスやステータスメッセージ、代名詞を自動で変更できます。",
         "context_rules_title": "インスタンスルールはまだありません",
         "context_rules_description": "インスタンス、ワールド、一緒にいるフレンドに合わせてステータスを変えるルールを追加できます。"
     },
@@ -631,7 +628,8 @@
             "two_factor": "再ログインに二要素認証のコードが必要なとき",
             "storage_failed": "ディスクがいっぱいになるなどして、記録を保存できないとき",
             "recovered": "問題が解決して記録を再開したとき",
-            "records_dropped": "保存容量の上限により、まだ補完していない記録を削除したとき"
+            "records_dropped": "保存容量の上限により、まだ補完していない記録を削除したとき",
+            "update_available": "レコーダーの新しいバージョンが公開されたとき"
         },
         "webhook_format_text": "テキスト",
         "webhook_url": "Webhook の URL",
@@ -658,6 +656,13 @@
             "totp": "認証アプリ",
             "otp": "リカバリーコード",
             "emailOtp": "メールのコード"
+        },
+        "update": {
+            "available": "レコーダーの新しいバージョン {version} があります",
+            "up_to_date": "最新バージョンです",
+            "legacy": "このレコーダーは古いため、アップデートを確認できません。一度アップデートしてください",
+            "docker": "インストール先でインストールスクリプトをもう一度実行するか、そのフォルダーで下のコマンドを実行してください。NAS では管理画面からイメージを取得し直してください。",
+            "download": "新しいバージョンをダウンロードして、今のファイルと置き換えてください："
         },
         "health": {
             "unreachable": "レコーダーに接続できません",
@@ -2279,9 +2284,6 @@
             "loading": {
                 "loading_emojis": "絵文字を読み込み中"
             },
-            "label": {
-                "notifications_in_view": "表示中の通知 {total} 件"
-            },
             "feed": {
                 "today": "今日",
                 "yesterday": "昨日",
@@ -2629,7 +2631,7 @@
                 "invite_request_auto_reply": "招待リクエストの自動返信",
                 "invite_request_auto_reply_description": "許可リストのフレンドから招待リクエストが届いたら自動で招待",
                 "schedule_rules": "スケジュールルール",
-                "schedule_rules_description": "時間帯ごとにステータス、ステータスメッセージ、またはその両方を変更できます。",
+                "schedule_rules_description": "時間帯ごとにステータス、ステータスメッセージ、代名詞を変更できます。",
                 "add_rule": "ルールを追加",
                 "scheduled_presence_default": "スケジュール済みステータス",
                 "schedule_rule_default": "スケジュールルール",
@@ -2651,12 +2653,13 @@
                 "restore_previous_status_description": "時間帯終了後にステータスを元に戻します。オフにすると変更後の値を保持します。",
                 "status": "ステータス",
                 "signature": "ステータスメッセージ",
+                "pronouns": "代名詞",
                 "do_not_change": "変更しない",
                 "remove_schedule_rule": "スケジュールルールを削除",
                 "remove_room_rule": "インスタンスルールを削除",
                 "no_schedule_rules": "スケジュールルールはまだ設定されていません。",
                 "room_social_rules": "インスタンスのカスタムルール",
-                "room_social_rules_description": "追加ルールで、優先度に応じてステータスやステータスメッセージを変更できます。",
+                "room_social_rules_description": "追加ルールで、優先度に応じてステータスやステータスメッセージ、代名詞を変更できます。",
                 "when": "条件",
                 "friend_groups": "フレンドグループ",
                 "world_groups": "ワールドのお気に入りグループ",
@@ -3739,7 +3742,7 @@
                     "header": "Discord でのゲームステータス表示",
                     "enable": "有効化する",
                     "enable_tooltip": "競合を防ぐため、VRChat 側の Discord Rich Presence を無効化します。",
-                    "instance_type_player_count": "インスタンスタイプとプレイヤー数",
+                    "instance_type_player_count": "インスタンスタイプ",
                     "join_button": "Join ボタン",
                     "join_button_description": "パブリックインスタンスでのみ表示されます。",
                     "show_details_in_private": "プライベートでもワールド詳細を表示",
@@ -3747,7 +3750,13 @@
                     "show_current_platform": "現在のプラットフォームを表示",
                     "world_integration": "再生中のメディアを表示",
                     "world_integration_tooltip": "Discord のステータスに再生中の動画と進行状況を表示します。Popcorn Palace、PyPyDance、VRDancing、LS Media と、ProTV の再生情報に対応したプレイヤーがあるワールドで使えます",
-                    "display_world_name_as_discord_status": "ワールド名を Discord のアクティビティに表示"
+                    "display_world_name_as_discord_status": "ワールド名を Discord のアクティビティに表示",
+                    "show_player_count": "プレイヤー数を表示",
+                    "listening_mode": "リスニングモード",
+                    "listening_mode_description": "ステータスを「VRChat を聴いています」として表示し、インスタンス情報の下に好きなテキストを 1 行追加します。対応ワールドでメディアを再生中は、再生中の内容が優先されます。",
+                    "listening_text": "カスタムテキスト",
+                    "listening_text_description": "リスニングモードで 1 行として表示されます。イベントのジャンルや雰囲気などにどうぞ。128 文字まで。",
+                    "listening_text_placeholder": "House、Techno、フリードリンク"
                 },
                 "rpc": {
                     "vr": "VR",
@@ -4288,7 +4297,8 @@
                 "no_group_selected": "グループが選択されていません"
             },
             "description": {
-                "this_user": "このユーザー"
+                "this_user": "このユーザー",
+                "not_friend": "フレンド外"
             },
             "error": {
                 "world_details_unavailable": "ワールド詳細を利用できません。",
@@ -4367,19 +4377,22 @@
         },
         "community_themes": {
             "tabs": {
-                "browse": "探す",
-                "installed": "インストール済み"
+                "all": "すべて",
+                "installed": "インストール済み",
+                "updates": "アップデート"
             },
+            "search_placeholder": "テーマを検索",
             "status": {
                 "active": "有効",
                 "installed": "インストール済み",
-                "tested_with_older": "{version} で動作確認済み。このバージョンでは表示が崩れる可能性があります"
+                "update_available": "アップデートあり",
+                "tested_with": "{version} で動作確認済み",
+                "mode_switch": "ライト・ダーク対応"
             },
             "field": {
                 "name": "名前",
-                "author": "作者",
                 "version": "バージョン",
-                "tested_with": "テスト済みバージョン",
+                "tested_with": "動作確認バージョン",
                 "downloads": "ダウンロード数",
                 "accent_mode": "アクセントカラーをカスタマイズ可能"
             },
@@ -4390,6 +4403,9 @@
             "action": {
                 "install": "インストールして有効化",
                 "update": "更新",
+                "update_all": "すべて更新",
+                "check_updates": "アップデートを確認",
+                "view_on_github": "GitHub で見る",
                 "enable_theme": "テーマを有効化",
                 "disable_theme": "テーマを無効化",
                 "delete_theme": "テーマを削除",
@@ -4400,12 +4416,7 @@
                 "contribute_tooltip": "GitHub でテーマ作成と投稿の手順を表示します。"
             },
             "browse": {
-                "empty": "カタログにはまだコミュニティテーマがありません。"
-            },
-            "installed": {
-                "header": "インストール済みテーマ",
-                "empty": "コミュニティテーマはまだインストールされていません。",
-                "accent_controlled": "このコミュニティテーマがアクセントカラーを制御しているため、内蔵のアクセント選択は無効です。"
+                "no_results": "検索に一致するテーマはありません。"
             },
             "override": {
                 "placeholder": ":root {\n  --vrcx-0-main-content-surface: transparent;\n}"
@@ -4435,7 +4446,9 @@
                 "disable_failed": "コミュニティテーマ設定の更新に失敗しました。",
                 "update_available": "テーマ「{name}」の新しいバージョンがあります",
                 "theme_updated": "コミュニティテーマを {version} に更新しました。",
-                "update_failed": "コミュニティテーマを更新できませんでした。"
+                "update_failed": "コミュニティテーマを更新できませんでした。",
+                "all_updated": "コミュニティテーマをすべて更新しました。",
+                "check_failed": "テーマのアップデートを確認できませんでした。"
             },
             "confirm": {
                 "delete_theme_title": "このテーマを削除しますか？",
@@ -4456,8 +4469,8 @@
                 "custom_css_on": "カスタム CSS オン"
             },
             "source": {
-                "built_in": "既定テーマ",
-                "built_in_description": "VRCX-0 既定のライト/ダークテーマを使用します。",
+                "built_in": "デフォルトテーマ",
+                "built_in_description": "VRCX-0 標準のライト/ダークテーマを使用します。",
                 "background": "背景画像",
                 "community": "コミュニティテーマ"
             },
@@ -4488,14 +4501,13 @@
                 "header": "テーマ"
             },
             "toast": {
-                "built_in_enabled": "既定テーマを有効化しました。",
+                "built_in_enabled": "デフォルトテーマを有効化しました。",
                 "source_failed": "テーマソースの更新に失敗しました。"
             }
         },
         "background_image": {
             "settings": {
                 "header": "背景画像",
-                "apod_note": "NASA APOD は著作権情報のない画像のみを使用します。",
                 "folder_recursive_note": "サブフォルダ内の画像も読み込みます。",
                 "current_image": "現在の画像",
                 "image_count": "{count} 枚の画像",
@@ -4711,7 +4723,8 @@
         "alertdialog": {
             "ok": "OK",
             "cancel": "キャンセル",
-            "confirm": "確認"
+            "confirm": "確認",
+            "details": "詳細"
         },
         "app_launcher": {
             "header": "アプリランチャー",
@@ -6139,6 +6152,12 @@
                     "favorite": "お気に入りのアバター"
                 }
             },
+            "profile": {
+                "toggle": "起動プロファイル",
+                "input": "プロファイル番号",
+                "hint": "--profile を付けて VRChat クライアントをもう 1 つ起動します。ログイン情報はプロファイルごとに保存されます。起動オプションの --profile より優先されます。Steam の起動オプションには --profile を書かないでください（VRCX-0 からは確認できません）。",
+                "already_running": "プロファイル {profile} はすでに起動中です。もう一度起動すると、そのクライアントがログアウトされます"
+            },
             "tile": {
                 "vr": "VR",
                 "desktop": "デスクトップ",
@@ -6717,8 +6736,7 @@
             "description": {
                 "select_an_instance_row_to_view_its_details": "詳細を表示する訪問記録を選択してください",
                 "instance_details": "インスタンス詳細",
-                "open_instance_details": "インスタンス詳細を開く",
-                "details": "詳細"
+                "open_instance_details": "インスタンス詳細を開く"
             },
             "loading": {
                 "loading_instance_details": "インスタンス詳細を読み込み中"
@@ -6730,13 +6748,12 @@
             },
             "label": {
                 "showing_recent_only": "直近 {count} 件のみ表示中 — 全履歴を開く",
+                "showing_recent_count": "直近 {count} 件のみ表示中",
                 "search_limited_to_recent": "直近 {count} 件から検索中 — 全履歴から検索",
                 "players_count": "{count} 人",
                 "recorded_instance_visits": "件のインスタンス訪問記録",
                 "recorded_instance_visits_count": "{count} 件のインスタンス訪問記録",
-                "rows": "表示件数",
                 "location": "場所",
-                "page": "ページ",
                 "sort_by": "並べ替え",
                 "sort_descending": "降順で並べ替え"
             },
@@ -6747,6 +6764,9 @@
         },
         "group_member_moderation": {
             "filter_type": "種類でフィルタリング",
+            "date_range": "期間",
+            "clear_user_filter": "ユーザーの絞り込みを解除",
+            "group_history": "このグループでの履歴を表示",
             "members": "メンバー",
             "bans": "BAN",
             "invites": "招待",
@@ -7672,7 +7692,6 @@
             "instance_creator": "インスタンス作成者",
             "avatars": "アバター",
             "time": "時間",
-            "action": "アクション",
             "joined": "参加",
             "left": "退出"
         },
@@ -8086,8 +8105,10 @@
     "repository": {
         "sqlite_repository": {
             "modal": {
-                "please_repair_or_delete_your_database_file_by_fo": "VRCX-0 のデータベース修復手順に従って、データベースファイルを修復または削除してください",
-                "your_database_is_corrupted": "データベースが破損しています",
+                "database_corrupted_title": "データベースの読み込みエラー",
+                "database_corrupted_description": "VRCX-0 がデータベースの一部を読み込めませんでした。普段どおり動いていればそのまま使えますが、念のため今のうちにバックアップを取っておいてください。何度も表示される場合は、下の詳細を添えてお知らせください。",
+                "open_backup_tools": "バックアップ画面を開く",
+                "not_now": "あとで",
                 "disk_full_description": "データベースを含むディスクがいっぱいです",
                 "disk_full_title": "データベースを含むディスクがいっぱいです",
                 "database_locked_description": "データベースファイルを使用している可能性のある他のアプリケーションを閉じてください",

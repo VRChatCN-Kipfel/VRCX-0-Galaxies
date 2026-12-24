@@ -21,7 +21,7 @@ describe('vrcNotificationStore projection', () => {
                 version: 2,
                 seen: false
             }
-        ]);
+        ], null, 500);
         const state = useVrcNotificationStore.getState();
         expect(state.unseenCount).toBe(2);
         expect(state.vrccUnseenCount).toBe(1);
@@ -50,7 +50,7 @@ describe('vrcNotificationStore projection', () => {
                 createdAt: new Date().toISOString(),
                 responses: [{ type: 'delete' }]
             }
-        ]);
+        ], null, 500);
         const state = useVrcNotificationStore.getState();
         expect(state.recentDismissibleCount).toBe(1);
         expect(selectCanMarkAllSeenForSource(state, 'vrchat')).toBe(true);
@@ -106,7 +106,7 @@ describe('vrcNotificationStore projection', () => {
         const store = useVrcNotificationStore.getState();
         store.setLoadedRows([
             { id: 'chat', type: 'message', details: { worldId: 'wrld_1' } }
-        ]);
+        ], null, 500);
         const rows = useVrcNotificationStore.getState().rows;
         store.patchNotification('chat', { worldName: '  ' });
         expect(useVrcNotificationStore.getState().rows).toBe(rows);

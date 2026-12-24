@@ -4,9 +4,6 @@
         "dashboard_description": "자주 확인하는 화면을 추가해 필요한 정보를 한곳에서 바로 볼 수 있게 해 보세요.",
         "theme_catalog_title": "지금은 사용할 수 있는 테마가 없습니다",
         "theme_catalog_description": "카탈로그를 사용할 수 있게 되면 커뮤니티 테마가 여기에 표시됩니다.",
-        "installed_themes_title": "아직 설치한 커뮤니티 테마가 없습니다",
-        "installed_themes_description": "카탈로그에서 테마를 설치해 VRCX-0의 분위기를 바꿔 보세요.",
-        "browse_themes": "테마 둘러보기",
         "app_launcher_title": "VRChat과 함께 실행할 항목을 선택하세요",
         "app_launcher_description": "앱이나 바로가기를 추가하고 언제 실행할지 선택하세요.",
         "app_launcher_selection_title": "앱 또는 바로가기 선택",
@@ -67,7 +64,7 @@
         "prints_description": "VRChat에서 만든 프린트가 여기에 표시됩니다.",
         "world_screenshots_description": "이 월드에서 찍은 스크린샷이 여기에 표시됩니다.",
         "schedule_rules_title": "아직 시간 규칙이 없습니다",
-        "schedule_rules_description": "시간 규칙을 추가해 상태나 상태 메시지를 자동으로 변경하세요.",
+        "schedule_rules_description": "시간 규칙을 추가해 상태, 상태 메시지, 대명사를 자동으로 변경하세요.",
         "context_rules_title": "아직 인스턴스 규칙이 없습니다",
         "context_rules_description": "인스턴스, 월드 또는 함께 있는 친구에 맞춰 상태를 바꾸는 규칙을 추가하세요."
     },
@@ -631,7 +628,8 @@
             "two_factor": "다시 로그인하는 데 2단계 인증 코드가 필요할 때",
             "storage_failed": "디스크가 가득 차는 등의 이유로 기록을 저장할 수 없을 때",
             "recovered": "문제가 해결되어 다시 기록할 때",
-            "records_dropped": "저장 용량 한도 때문에 아직 채우지 않은 기록을 삭제했을 때"
+            "records_dropped": "저장 용량 한도 때문에 아직 채우지 않은 기록을 삭제했을 때",
+            "update_available": "기록기 새 버전이 나왔을 때"
         },
         "webhook_format_text": "일반 텍스트",
         "webhook_url": "Webhook URL",
@@ -658,6 +656,13 @@
             "totp": "인증 앱",
             "otp": "복구 코드",
             "emailOtp": "이메일 코드"
+        },
+        "update": {
+            "available": "기록기 새 버전 {version} 사용 가능",
+            "up_to_date": "최신 버전",
+            "legacy": "오래된 기록기라 업데이트를 확인할 수 없습니다. 한 번 업데이트하세요",
+            "docker": "설치 폴더에서 설치 스크립트를 다시 실행하거나, 그 폴더에서 아래 명령을 실행하세요. NAS에서는 관리 화면에서 이미지를 다시 받으세요.",
+            "download": "새 버전을 내려받아 지금 파일을 바꾸세요:"
         },
         "health": {
             "unreachable": "기록기에 연결할 수 없음",
@@ -2220,9 +2225,6 @@
             "loading": {
                 "loading_emojis": "이모지 불러오는 중"
             },
-            "label": {
-                "notifications_in_view": "표시 중인 알림 {total}개"
-            },
             "feed": {
                 "today": "오늘",
                 "yesterday": "어제",
@@ -2570,7 +2572,7 @@
                 "invite_request_auto_reply": "참가 요청 자동 응답",
                 "invite_request_auto_reply_description": "참가를 요청한 허용 목록의 친구를 자동 초대",
                 "schedule_rules": "일정 규칙",
-                "schedule_rules_description": "시간대별로 상태, 상태 메시지 또는 둘 다를 바꿀 수 있습니다.",
+                "schedule_rules_description": "시간대별로 상태, 상태 메시지, 대명사를 바꿀 수 있습니다.",
                 "add_rule": "규칙 추가",
                 "scheduled_presence_default": "예정된 상태",
                 "schedule_rule_default": "일정 규칙",
@@ -2592,12 +2594,13 @@
                 "restore_previous_status_description": "기간이 끝나면 상태를 되돌립니다. 예약된 값을 유지하려면 끄세요.",
                 "status": "상태",
                 "signature": "상태 메시지",
+                "pronouns": "대명사",
                 "do_not_change": "변경하지 않음",
                 "remove_schedule_rule": "일정 규칙 삭제",
                 "remove_room_rule": "인스턴스 규칙 삭제",
                 "no_schedule_rules": "구성된 일정 규칙이 없습니다.",
                 "room_social_rules": "맞춤 인스턴스 규칙",
-                "room_social_rules_description": "추가 규칙은 우선순위에 따라 상태 또는 상태 메시지를 변경할 수 있습니다.",
+                "room_social_rules_description": "추가 규칙은 우선순위에 따라 상태, 상태 메시지, 대명사를 변경할 수 있습니다.",
                 "when": "언제",
                 "friend_groups": "친구 그룹",
                 "world_groups": "월드 즐겨찾기 그룹",
@@ -3680,7 +3683,7 @@
                     "header": "디스코드 연동 (Rich Presence)",
                     "enable": "사용",
                     "enable_tooltip": "충돌을 막기 위해 VRChat 설정 파일(config.json)에서 Rich Presence를 비활성화하는 편이 좋습니다",
-                    "instance_type_player_count": "인스턴스 유형/인원수 표시",
+                    "instance_type_player_count": "인스턴스 유형 표시",
                     "join_button": "참가 버튼",
                     "join_button_description": "퍼블릭 인스턴스에서만 표시됩니다.",
                     "show_details_in_private": "프라이빗 인스턴스에 세부 정보 표시",
@@ -3688,7 +3691,13 @@
                     "show_current_platform": "현재 플랫폼 표시",
                     "world_integration": "재생 중인 미디어 표시",
                     "world_integration_tooltip": "Discord 상태에 재생 중인 영상과 진행 상황을 표시합니다. Popcorn Palace, PyPyDance, VRDancing, LS Media와 ProTV 재생 정보를 지원하는 플레이어가 있는 월드에서 작동합니다",
-                    "display_world_name_as_discord_status": "월드 이름을 활동으로 사용"
+                    "display_world_name_as_discord_status": "월드 이름을 활동으로 사용",
+                    "show_player_count": "인원수 표시",
+                    "listening_mode": "듣기 모드",
+                    "listening_mode_description": "상태를 \"VRChat 듣는 중\"으로 표시하고 인스턴스 정보 아래에 사용자 지정 문구를 한 줄 추가합니다. 지원되는 월드에서 미디어를 재생 중이면 재생 중인 내용이 우선합니다.",
+                    "listening_text": "사용자 지정 문구",
+                    "listening_text_description": "듣기 모드에서 한 줄로 표시됩니다. 이벤트의 장르나 분위기 등을 적어 보세요. 최대 128자.",
+                    "listening_text_placeholder": "House, Techno, 오픈 바"
                 },
                 "rpc": {
                     "vr": "VR",
@@ -4229,7 +4238,8 @@
                 "no_group_selected": "선택된 그룹이 없습니다"
             },
             "description": {
-                "this_user": "이 사용자"
+                "this_user": "이 사용자",
+                "not_friend": "친구 아님"
             },
             "error": {
                 "world_details_unavailable": "월드 정보를 불러올 수 없습니다.",
@@ -4308,19 +4318,22 @@
         },
         "community_themes": {
             "tabs": {
-                "browse": "찾아보기",
-                "installed": "설치됨"
+                "all": "전체",
+                "installed": "설치됨",
+                "updates": "업데이트"
             },
+            "search_placeholder": "테마 검색",
             "status": {
                 "active": "활성",
                 "installed": "설치됨",
-                "tested_with_older": "{version}에서 테스트됨. 현재 버전에서는 제대로 보이지 않을 수 있습니다"
+                "update_available": "업데이트 있음",
+                "tested_with": "{version}에서 테스트됨",
+                "mode_switch": "라이트·다크 지원"
             },
             "field": {
                 "name": "이름",
-                "author": "작성자",
                 "version": "버전",
-                "tested_with": "테스트한 버전",
+                "tested_with": "테스트 버전",
                 "downloads": "다운로드",
                 "accent_mode": "강조 색상 맞춤 설정 가능"
             },
@@ -4331,6 +4344,9 @@
             "action": {
                 "install": "설치 및 활성화",
                 "update": "업데이트",
+                "update_all": "모두 업데이트",
+                "check_updates": "업데이트 확인",
+                "view_on_github": "GitHub에서 보기",
                 "enable_theme": "테마 활성화",
                 "disable_theme": "테마 비활성화",
                 "delete_theme": "테마 삭제",
@@ -4341,12 +4357,7 @@
                 "contribute_tooltip": "GitHub에서 테마 제작 및 제출 지침을 확인하세요."
             },
             "browse": {
-                "empty": "카탈로그에 등록된 커뮤니티 테마가 아직 없습니다."
-            },
-            "installed": {
-                "header": "설치된 테마",
-                "empty": "아직 커뮤니티 테마가 설치되어 있지 않습니다.",
-                "accent_controlled": "이 커뮤니티 테마가 강조 색상을 제어하므로 기본 강조 색상은 선택할 수 없습니다."
+                "no_results": "검색과 일치하는 테마가 없습니다."
             },
             "override": {
                 "placeholder": ":root {\n  --vrcx-0-main-content-surface: transparent;\n}"
@@ -4376,7 +4387,9 @@
                 "disable_failed": "커뮤니티 테마 설정을 업데이트하지 못했습니다.",
                 "update_available": "{name} 테마의 새 버전이 있습니다",
                 "theme_updated": "커뮤니티 테마를 {version}(으)로 업데이트했습니다.",
-                "update_failed": "커뮤니티 테마를 업데이트하지 못했습니다."
+                "update_failed": "커뮤니티 테마를 업데이트하지 못했습니다.",
+                "all_updated": "커뮤니티 테마를 모두 업데이트했습니다.",
+                "check_failed": "테마 업데이트를 확인할 수 없습니다."
             },
             "confirm": {
                 "delete_theme_title": "이 테마를 삭제할까요?",
@@ -4436,7 +4449,6 @@
         "background_image": {
             "settings": {
                 "header": "배경 이미지",
-                "apod_note": "저작권 표시가 없는 NASA APOD 이미지만 사용합니다.",
                 "folder_recursive_note": "하위 폴더의 이미지도 읽습니다.",
                 "current_image": "현재 이미지",
                 "image_count": "이미지 {count}개",
@@ -4652,7 +4664,8 @@
         "alertdialog": {
             "ok": "확인",
             "cancel": "취소",
-            "confirm": "확인"
+            "confirm": "확인",
+            "details": "세부 정보"
         },
         "app_launcher": {
             "header": "앱 런처",
@@ -4820,7 +4833,7 @@
                 "unfriended": "친구 삭제 일시",
                 "relationship_history": "친구 관계 기록",
                 "avatar_cloning": "아바타 복제",
-                "booping": "부핑",
+                "booping": "콕찌르기",
                 "avatar_cloning_allow": "허용",
                 "avatar_cloning_deny": "거부",
                 "home_location": "홈 월드",
@@ -4997,7 +5010,7 @@
                 "status_preset_saved": "상태 프리셋이 저장되었습니다.",
                 "status_updated": "상태가 업데이트되었습니다.",
                 "avatar_cloning_setting_updated": "아바타 복제 설정이 업데이트되었습니다.",
-                "booping_setting_updated": "부핑 설정이 업데이트되었습니다.",
+                "booping_setting_updated": "콕찌르기 설정이 업데이트되었습니다.",
                 "shared_connections_setting_updated": "공유 연결 설정이 업데이트되었습니다.",
                 "discord_connections_setting_updated": "Discord 연결 설정이 업데이트되었습니다.",
                 "report_sent": "신고가 전송되었습니다.",
@@ -5039,7 +5052,7 @@
                 "failed_to_update_social_status": "소셜 상태를 업데이트하지 못했습니다.",
                 "failed_to_update_profile_details": "프로필 세부정보를 업데이트하지 못했습니다.",
                 "failed_to_update_avatar_cloning_setting": "아바타 복제 설정을 업데이트하지 못했습니다.",
-                "failed_to_update_booping_setting": "부핑 설정을 업데이트하지 못했습니다.",
+                "failed_to_update_booping_setting": "콕찌르기 설정을 업데이트하지 못했습니다.",
                 "failed_to_update_shared_connections_setting": "공유 연결 설정을 업데이트하지 못했습니다.",
                 "failed_to_update_discord_connections_setting": "Discord 연결 설정을 업데이트하지 못했습니다.",
                 "failed_to_update_badge": "배지를 업데이트하지 못했습니다.",
@@ -5970,7 +5983,7 @@
                     "inactive": "미가입",
                     "requested": "신청함",
                     "invited": "초대받음",
-                    "banned": "차단됨",
+                    "banned": "밴됨",
                     "userblocked": "차단함"
                 }
             }
@@ -6080,6 +6093,12 @@
                     "own": "내 아바타",
                     "favorite": "즐겨찾기 아바타"
                 }
+            },
+            "profile": {
+                "toggle": "실행 프로필",
+                "input": "프로필 번호",
+                "hint": "--profile로 VRChat 클라이언트를 하나 더 실행합니다. 프로필마다 로그인 정보가 따로 저장됩니다. 실행 옵션의 --profile을 대체합니다. Steam 실행 옵션에는 --profile을 넣지 마세요. VRCX-0에서 확인할 수 없습니다.",
+                "already_running": "프로필 {profile}이(가) 이미 실행 중입니다. 다시 실행하면 해당 클라이언트가 로그아웃됩니다"
             },
             "tile": {
                 "vr": "VR",
@@ -6659,8 +6678,7 @@
             "description": {
                 "select_an_instance_row_to_view_its_details": "자세히 볼 방문 기록을 선택하세요.",
                 "instance_details": "인스턴스 세부정보",
-                "open_instance_details": "인스턴스 세부정보 열기",
-                "details": "세부정보"
+                "open_instance_details": "인스턴스 세부정보 열기"
             },
             "loading": {
                 "loading_instance_details": "인스턴스 세부정보 불러오는 중"
@@ -6672,13 +6690,12 @@
             },
             "label": {
                 "showing_recent_only": "최근 {count}건만 표시 중 — 전체 기록 열기",
+                "showing_recent_count": "최근 {count}건만 표시 중",
                 "search_limited_to_recent": "최근 {count}건에서 검색 중 — 전체 기록에서 검색",
                 "players_count": "플레이어 {count}명",
                 "recorded_instance_visits": "기록된 인스턴스 방문",
                 "recorded_instance_visits_count": "인스턴스 방문 기록 {count}건.",
-                "rows": "행",
                 "location": "위치",
-                "page": "페이지",
                 "sort_by": "정렬 기준",
                 "sort_descending": "내림차순 정렬"
             },
@@ -6689,6 +6706,9 @@
         },
         "group_member_moderation": {
             "filter_type": "필터 유형",
+            "date_range": "기간",
+            "clear_user_filter": "사용자 필터 해제",
+            "group_history": "그룹 기록 보기",
             "members": "멤버",
             "bans": "밴 목록",
             "invites": "초대",
@@ -7614,7 +7634,6 @@
             "instance_creator": "인스턴스 생성자",
             "avatars": "아바타",
             "time": "시간",
-            "action": "작업",
             "joined": "입장",
             "left": "퇴장"
         },
@@ -8028,8 +8047,10 @@
     "repository": {
         "sqlite_repository": {
             "modal": {
-                "please_repair_or_delete_your_database_file_by_fo": "VRCX-0 데이터베이스 복구 지침에 따라 데이터베이스 파일을 복구하거나 삭제하십시오.",
-                "your_database_is_corrupted": "데이터베이스가 손상되었습니다",
+                "database_corrupted_title": "데이터베이스 읽기 오류",
+                "database_corrupted_description": "VRCX-0이 데이터베이스 일부를 읽지 못했습니다. 문제없이 동작한다면 계속 사용해도 되지만, 지금 데이터를 백업해 두세요. 계속 나타나면 아래 세부 정보를 함께 보내 주세요.",
+                "open_backup_tools": "백업 도구 열기",
+                "not_now": "나중에",
                 "disk_full_description": "데이터베이스가 포함된 디스크가 가득 찼습니다.",
                 "disk_full_title": "데이터베이스가 포함된 디스크가 가득 찼습니다.",
                 "database_locked_description": "데이터베이스 파일을 사용하고 있는 다른 응용 프로그램을 닫으세요.",

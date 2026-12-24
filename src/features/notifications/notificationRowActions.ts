@@ -36,7 +36,10 @@ import type {
 } from '@/repositories/notificationPersistenceRepository';
 import { hasGroupIdPrefix } from '@/shared/constants/vrchatIds';
 import { isInviteNotificationType } from '@/shared/utils/notificationLifecycle';
-import { isUnseenNotification } from '@/shared/utils/notificationSeen';
+import {
+    isUnreadInvite,
+    isUnseenNotification
+} from '@/shared/utils/notificationSeen';
 import { isVrccNotification } from '@/shared/utils/vrccNotification';
 import {
     resolveVrccNotificationEvent,
@@ -333,7 +336,7 @@ export function buildOrderedActions({
         });
     }
     if (
-        isInviteNotificationType(type) ||
+        isUnreadInvite(notification) ||
         ((type === 'friendRequest' || type === 'boop') &&
             isUnseenNotification(notification))
     ) {

@@ -1,5 +1,6 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 
+import type { NotificationMarkSeenBatchItem } from '@/platform/tauri/bindings';
 import type { NotificationRow } from '@/repositories/notificationPersistenceRepository';
 import i18n from '@/services/i18nService';
 import {
@@ -44,9 +45,15 @@ vi.mock('@/platform/tauri/bindings', () => ({
     }
 }));
 
-vi.mock('@/repositories/notificationPersistenceRepository', () => ({
-    default: notificationRepositoryMock
-}));
+vi.mock(
+    '@/repositories/notificationPersistenceRepository',
+    async (importOriginal) => ({
+        ...(await importOriginal<
+            typeof import('@/repositories/notificationPersistenceRepository')
+        >()),
+        default: notificationRepositoryMock
+    })
+);
 
 vi.mock('@/services/notificationActionService', () => ({
     sendNotificationButtonResponse:
@@ -69,6 +76,7 @@ import {
 
 import {
     expireVrcNotifications,
+    loadOlderVrcNotificationsForCurrentUser,
     loadVrcNotificationsForCurrentUser,
     markAllVrcNotificationsSeen,
     markVrcNotificationRead,
@@ -94,12 +102,7 @@ describe('vrcNotificationService', () => {
             async ({
                 items
             }: {
-                items: Array<{
-                    id: string;
-                    version: number;
-                    type: string;
-                    location: 'local' | 'remote';
-                }>;
+                items: NotificationMarkSeenBatchItem[];
             }) => ({
                 total: items.length,
                 succeeded: items.length,
@@ -109,8 +112,7 @@ describe('vrcNotificationService', () => {
                     state: 'succeeded',
                     effect:
                         item.version < 2 &&
-                        (item.type === 'invite' ||
-                            item.type === 'requestInvite')
+                        (item.type === 'invite' || item.type === 'requestInvite')
                             ? 'expired'
                             : 'seen',
                     attempts: 1,
@@ -245,7 +247,7 @@ describe('vrcNotificationService', () => {
                     version: 2,
                     seen: false
                 },
-                { id: 'invite', type: 'invite', version: 2, seen: true }
+                { id: 'invite', type: 'invite', version: 2, seen: false }
             ];
             rows.forEach((row) => upsertVrcNotification(row));
             notificationRepositoryMock.queryNotifications.mockImplementation(
@@ -305,6 +307,7 @@ describe('vrcNotificationService', () => {
             unseenCount: 2,
             vrccUnseenCount: 2,
             pendingInviteCount: 0,
+            unreadInviteCount: 0,
             recentDismissibleCount: 0,
             markAllSeenProgress: null
         };
@@ -318,7 +321,7 @@ describe('vrcNotificationService', () => {
                     ...state,
                     unseenCount: 0,
                     vrccUnseenCount: 0,
-                    pendingInviteCount: 1
+                    unreadInviteCount: 1
                 },
                 'vrchat'
             )
@@ -329,7 +332,7 @@ describe('vrcNotificationService', () => {
                     ...state,
                     unseenCount: 0,
                     vrccUnseenCount: 0,
-                    pendingInviteCount: 1
+                    unreadInviteCount: 1
                 },
                 'vrcc'
             )
@@ -392,7 +395,7 @@ describe('vrcNotificationService', () => {
                 ...(effect === 'expired' ? { expired: true } : {})
             });
             expect(state.unseenCount).toBe(0);
-            expect(state.pendingInviteCount).toBe(0);
+            expect(state.unreadInviteCount).toBe(0);
             expect(selectCanMarkAllSeenForSource(state, 'vrchat')).toBe(true);
             expect(selectCanMarkAllSeenForSource(state, 'vrcc')).toBe(false);
             expect(selectCanMarkAllSeen(state)).toBe(true);
@@ -680,6 +683,80 @@ describe('vrcNotificationService', () => {
         expect(rows.some((row) => row.id === 'notif_0')).toBe(false);
     });
 
+    function pagedRows(prefix: string, start: number, count: number) {
+        return Array.from({ length: count }, (_, index) => ({
+            id: `${prefix}_${start + index}`,
+            type: 'inviteResponse',
+            version: 2,
+            seen: true,
+            createdAt: new Date(
+                1800000000000 - (start + index) * 1000
+            ).toISOString()
+        }));
+    }
+
+    it('reloads as deep as the reader scrolled and restarts from the top on entry', async () => {
+        const firstPage = pagedRows('notif', 0, 500);
+        notificationRepositoryMock.queryNotifications.mockResolvedValueOnce(
+            firstPage
+        );
+        await loadVrcNotificationsForCurrentUser();
+        expect(useVrcNotificationStore.getState().olderCursor).toEqual({
+            createdAt: firstPage[499].createdAt,
+            id: 'notif_499'
+        });
+
+        notificationRepositoryMock.queryNotifications.mockResolvedValueOnce(
+            pagedRows('notif', 500, 100)
+        );
+        await loadOlderVrcNotificationsForCurrentUser();
+        expect(
+            notificationRepositoryMock.queryNotifications
+        ).toHaveBeenLastCalledWith({
+            userId: 'usr_me',
+            before: { createdAt: firstPage[499].createdAt, id: 'notif_499' },
+            limit: 100
+        });
+        expect(useVrcNotificationStore.getState().rows).toHaveLength(600);
+
+        notificationRepositoryMock.queryNotifications.mockResolvedValueOnce(
+            pagedRows('notif', 0, 600)
+        );
+        await loadVrcNotificationsForCurrentUser();
+        expect(
+            notificationRepositoryMock.queryNotifications
+        ).toHaveBeenLastCalledWith({ userId: 'usr_me', limit: 600 });
+
+        notificationRepositoryMock.queryNotifications.mockResolvedValueOnce(
+            pagedRows('notif', 0, 500)
+        );
+        await loadVrcNotificationsForCurrentUser({ fromTop: true });
+        expect(
+            notificationRepositoryMock.queryNotifications
+        ).toHaveBeenLastCalledWith({ userId: 'usr_me', limit: 500 });
+        expect(useVrcNotificationStore.getState().rows).toHaveLength(500);
+    });
+
+    it('keeps unchanged row objects when a reload returns the same data', async () => {
+        notificationRepositoryMock.queryNotifications.mockResolvedValueOnce(
+            pagedRows('notif', 0, 2)
+        );
+        await loadVrcNotificationsForCurrentUser();
+        const [first, second] = useVrcNotificationStore.getState().rows;
+
+        const reloaded = pagedRows('notif', 0, 2);
+        reloaded[1] = { ...reloaded[1], seen: false };
+        notificationRepositoryMock.queryNotifications.mockResolvedValueOnce(
+            reloaded
+        );
+        await loadVrcNotificationsForCurrentUser();
+
+        const rows = useVrcNotificationStore.getState().rows;
+        expect(rows[0]).toBe(first);
+        expect(rows[1]).not.toBe(second);
+        expect(rows[1].seen).toBe(false);
+    });
+
     it('never truncates a list that was loaded from the database', async () => {
         const loaded = Array.from({ length: 2400 }, (_, index) => ({
             id: `notif_loaded_${index}`,
@@ -746,10 +823,10 @@ describe('vrcNotificationService', () => {
         });
         expect(
             notificationRepositoryMock.queryNotifications
-        ).toHaveBeenCalledWith({ userId: 'usr_me' });
+        ).toHaveBeenCalledWith({ userId: 'usr_me', limit: 500 });
         expect(
             notificationRepositoryMock.queryNotifications
-        ).toHaveBeenCalledWith({ userId: 'usr_other' });
+        ).toHaveBeenCalledWith({ userId: 'usr_other', limit: 500 });
     });
 
     it('preserves a realtime notification received while persisted rows load', async () => {
@@ -1023,16 +1100,16 @@ describe('vrcNotificationService', () => {
         ).not.toHaveBeenCalled();
     });
 
-    it('marks a pending invite read on VRChat and clears it from pending invites', async () => {
+    it('marks a v1 invite read and expired and clears its unread count', async () => {
         const invite = {
             id: 'notif_invite',
             type: 'invite',
             version: 1,
-            seen: true,
+            seen: false,
             created_at: new Date().toISOString()
         };
         upsertVrcNotification(invite);
-        expect(useVrcNotificationStore.getState().pendingInviteCount).toBe(1);
+        expect(useVrcNotificationStore.getState().unreadInviteCount).toBe(1);
 
         await markVrcNotificationRead(invite);
 
@@ -1046,13 +1123,14 @@ describe('vrcNotificationService', () => {
                 }
             ]
         });
-        expect(useVrcNotificationStore.getState()).toMatchObject({
-            pendingInviteCount: 0
-        });
-        expect(useVrcNotificationStore.getState().rows[0]).toMatchObject({
+        const state = useVrcNotificationStore.getState();
+        expect(state.unreadInviteCount).toBe(0);
+        expect(state.rows[0]).toMatchObject({
             id: 'notif_invite',
+            seen: true,
             expired: true
         });
+        expect(state.categories.friend.recent).toEqual([]);
     });
 
     it('keeps every row read locally when part of mark-all-seen fails remotely', async () => {
@@ -1305,19 +1383,20 @@ describe('vrcNotificationService', () => {
         });
     });
 
-    it('marks pending invites read on VRChat during mark-all-seen', async () => {
+    it('marks only unread invites read on VRChat during mark-all-seen', async () => {
         const invite = {
             id: 'notif_invite',
             type: 'invite',
-            seen: true,
+            seen: false,
             created_at: new Date().toISOString()
         };
         const requestInvite = {
             id: 'notif_request_invite',
             type: 'requestInvite',
-            seen: true,
+            seen: false,
             created_at: new Date().toISOString()
         };
+        const readInvite = { ...invite, id: 'notif_read_invite', seen: true };
         const expiredInvite = {
             id: 'notif_expired_invite',
             type: 'invite',
@@ -1327,10 +1406,11 @@ describe('vrcNotificationService', () => {
         };
         upsertVrcNotification(invite);
         upsertVrcNotification(requestInvite);
+        upsertVrcNotification(readInvite);
         upsertVrcNotification(expiredInvite);
         expect(useVrcNotificationStore.getState()).toMatchObject({
             unseenCount: 0,
-            pendingInviteCount: 2
+            unreadInviteCount: 2
         });
 
         await markAllVrcNotificationsSeen();
@@ -1341,12 +1421,77 @@ describe('vrcNotificationService', () => {
                 .map((item: { id: string }) => item.id)
                 .sort()
         ).toEqual(['notif_invite', 'notif_request_invite']);
-        expect(useVrcNotificationStore.getState()).toMatchObject({
-            pendingInviteCount: 0
-        });
-        expect(selectCanMarkAllSeen(useVrcNotificationStore.getState())).toBe(
-            false
+        const state = useVrcNotificationStore.getState();
+        expect(state.unreadInviteCount).toBe(0);
+        expect(state.rows.find((row) => row.id === readInvite.id)).toEqual(
+            readInvite
         );
+        expect(selectCanMarkAllSeen(state)).toBe(false);
+    });
+
+    it('keeps mark-all enabled for a read dismissible boop hidden from the drawer', () => {
+        upsertVrcNotification({
+            id: 'notif_read_dismissible_boop',
+            type: 'boop',
+            version: 2,
+            seen: true,
+            responses: [{ type: 'delete', data: '' }],
+            created_at: new Date().toISOString()
+        });
+
+        const state = useVrcNotificationStore.getState();
+        expect(state.categories.friend.recent).toEqual([]);
+        expect(selectCanMarkAllSeen(state)).toBe(true);
+    });
+
+    it('keeps read pending actions in the list but out of the drawer', async () => {
+        const readBoop = {
+            id: 'notif_read_boop',
+            type: 'boop',
+            version: 2,
+            seen: true,
+            responses: [],
+            created_at: new Date().toISOString()
+        };
+        const groupInvite = {
+            id: 'notif_group_invite',
+            type: 'group.invite',
+            version: 2,
+            seen: false,
+            responses: [
+                { type: 'accept', data: 'grp_a' },
+                { type: 'decline', data: 'grp_a' },
+                { type: 'block', data: 'grp_a' }
+            ],
+            created_at: new Date().toISOString()
+        };
+        const friendRequest = {
+            id: 'notif_friend_request_recent',
+            type: 'friendRequest',
+            version: 1,
+            seen: false,
+            created_at: new Date().toISOString()
+        };
+        upsertVrcNotification(groupInvite);
+        upsertVrcNotification(friendRequest);
+        upsertVrcNotification(readBoop);
+
+        await expect(markAllVrcNotificationsSeen()).resolves.toEqual({
+            failedCount: 0
+        });
+
+        expect(
+            notificationActionMocks.sendNotificationButtonResponse
+        ).not.toHaveBeenCalled();
+        const state = useVrcNotificationStore.getState();
+        for (const id of [groupInvite.id, friendRequest.id]) {
+            const row = state.rows.find((entry) => entry.id === id);
+            expect(row).toMatchObject({ seen: true });
+            expect(row?.expired).toBeUndefined();
+        }
+        expect(state.unseenCount).toBe(0);
+        expect(state.categories.group).toEqual({ unseen: [], recent: [] });
+        expect(state.categories.friend).toEqual({ unseen: [], recent: [] });
     });
 
     it('marks non-system v2 notifications read after mark-all-seen', async () => {
@@ -1903,7 +2048,7 @@ describe('vrcNotificationService', () => {
         expect(commandMocks.sync).toHaveBeenCalledOnce();
         expect(
             notificationRepositoryMock.queryNotifications
-        ).toHaveBeenCalledWith({ userId: 'usr_me' });
+        ).toHaveBeenCalledWith({ userId: 'usr_me', limit: 500 });
     });
 
     it('swallows a refresh failure triggered by opening the center', async () => {

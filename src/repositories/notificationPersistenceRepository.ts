@@ -2,6 +2,7 @@ import {
     commands,
     type HttpApiExecuteResponse,
     type NotificationDiagnosticsQueryOutput,
+    type NotificationListCursor,
     type NotificationListItemOutput,
     type NotificationListQueryInput,
     type NotificationPendingQueryOutput,
@@ -69,17 +70,6 @@ export type NotificationRow = Omit<
 
 type NotificationRecord = NotificationRow;
 
-/**
- * 向前翻页的复合游标：上一页最后一行的 `(created_at, id)`。
- *
- * 两段必须一起给。只用时间的话，同一毫秒里的多行会在页边界上整秒跳过或
- * 整秒重来一遍——`notification_list_query` 的排序键正是这两列。
- */
-export type NotificationCursor = {
-    createdAt: string;
-    id: string;
-};
-
 interface NotificationUserOptions {
     userId?: string;
 }
@@ -92,6 +82,11 @@ interface NotificationActionOptions {
     inventoryItemId?: string;
     params?: RequestInviteRequest;
 }
+
+export type { NotificationListCursor };
+
+export const NOTIFICATION_LIST_LOAD_LIMIT = 500;
+export const NOTIFICATION_OLDER_PAGE_SIZE = 100;
 
 export const NOTIFICATION_TYPES = Object.freeze([
     'requestInvite',
@@ -184,6 +179,14 @@ type VrccKindQuery = {
 
 const VRCC_DEFAULT_HISTORY_LIMIT = 50;
 
+export function notificationListCursorOf(
+    row: Pick<NotificationListRow, 'createdAt' | 'id'> | undefined
+): NotificationListCursor | null {
+    return row?.id && row.createdAt
+        ? { createdAt: row.createdAt, id: row.id }
+        : null;
+}
+
 export async function queryNotifications({
     userId,
     search = '',
@@ -191,8 +194,8 @@ export async function queryNotifications({
     filters = [],
     vrccKinds,
     vrccOther,
-    before,
-    after,
+    before = null,
+    after = null,
     limit: requestedLimit
 }: NotificationUserOptions &
     VrccKindQuery & {
@@ -200,9 +203,9 @@ export async function queryNotifications({
         source?: '' | 'vrchat' | 'vrcc';
         filters?: string[];
         /** 向前翻页：上一页最后一行的游标。不给就是第一页（最新）。 */
-        before?: NotificationCursor;
+        before?: NotificationListCursor | null;
         /** 紧邻的新页：SQL按ASC取LIMIT后返回DESC；不可与before同时使用。 */
-        after?: NotificationCursor;
+        after?: NotificationListCursor | null;
         /** 每页几条。翻页时由调用方指定；不传沿用配置里的上限。 */
         limit?: number;
     } = {}): Promise<NotificationListRow[]> {
@@ -219,7 +222,7 @@ export async function queryNotifications({
     const normalizedFilters = normalizeNotificationFilters(filters);
     const isVrcc = source === VRCC_NOTIFICATION_SOURCE.source;
     const [maxTableSize, searchLimit] = await Promise.all([
-        configRepository.getInt('maxTableSize_v2', 500),
+        configRepository.getInt('maxTableSize_v2', NOTIFICATION_LIST_LOAD_LIMIT),
         configRepository.getInt('searchLimit', 50000)
     ]);
     const isSearchOrFiltered =
@@ -248,10 +251,8 @@ export async function queryNotifications({
         limit,
         // 星遇历史和游标分页的结果都受页大小约束。
         includeUnseen: !isVrcc && isDefaultList && !before && !after,
-        beforeCreatedAt: before?.createdAt ?? '',
-        beforeId: before?.id ?? '',
-        afterCreatedAt: after?.createdAt ?? '',
-        afterId: after?.id ?? ''
+        before,
+        after
     } satisfies NotificationListQueryInput;
     const rows = await commands.appNotificationListQuery(query);
     if (isVrcc && rows.length > limit)
@@ -282,8 +283,8 @@ export async function queryPendingNotifications({
     after,
     limit = 50
 }: NotificationUserOptions & {
-    before?: NotificationCursor;
-    after?: NotificationCursor;
+    before?: NotificationListCursor;
+    after?: NotificationListCursor;
     limit?: number;
 } = {}): Promise<NotificationPendingPage> {
     if (!Number.isInteger(limit) || limit < 1 || limit > 200)
@@ -328,8 +329,8 @@ export async function queryVrchatNotifications({
     limit
 }: NotificationUserOptions & {
     search?: string;
-    before?: NotificationCursor;
-    after?: NotificationCursor;
+    before?: NotificationListCursor;
+    after?: NotificationListCursor;
     limit?: number;
 }): Promise<NotificationRow[]> {
     return queryNotifications({
@@ -354,8 +355,8 @@ export async function queryVrccNotifications({
 }: NotificationUserOptions &
     VrccKindQuery & {
         search?: string;
-        before?: NotificationCursor;
-        after?: NotificationCursor;
+        before?: NotificationListCursor;
+        after?: NotificationListCursor;
         limit?: number;
     }): Promise<NotificationRow[]> {
     return queryNotifications({

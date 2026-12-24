@@ -7,8 +7,8 @@ use super::{
     notification_add_v1, notification_add_v2, notification_delete,
     notification_friend_requests_sync, notification_has_unseen_action_required,
     notification_has_unseen_action_required_excluding, notification_list_query,
-    notification_mark_read_bulk, NotificationListItemOutput, NotificationListQueryInput,
-    NotificationRead,
+    notification_mark_read_bulk, NotificationListCursor, NotificationListItemOutput,
+    NotificationListQueryInput, NotificationRead,
 };
 use crate::{DatabaseService, Error};
 
@@ -125,19 +125,24 @@ fn query(
             per_table_limit,
             limit,
             include_unseen,
-            before_created_at: String::new(),
-            before_id: String::new(),
-            after_created_at: String::new(),
-            after_id: String::new(),
+            before: None,
+            after: None,
         },
     )
+}
+
+fn list_cursor(created_at: &str, id: &str) -> NotificationListCursor {
+    NotificationListCursor {
+        created_at: created_at.into(),
+        id: id.into(),
+    }
 }
 
 fn query_page(
     db: &DatabaseService,
     user_id: &str,
     page_size: i64,
-    cursor: Option<&(String, String)>,
+    cursor: Option<&NotificationListCursor>,
 ) -> Result<Vec<NotificationListItemOutput>, Error> {
     notification_list_query(
         db,
@@ -151,10 +156,8 @@ fn query_page(
             per_table_limit: page_size,
             limit: page_size,
             include_unseen: false,
-            before_created_at: cursor.map(|(at, _)| at.clone()).unwrap_or_default(),
-            before_id: cursor.map(|(_, id)| id.clone()).unwrap_or_default(),
-            after_created_at: String::new(),
-            after_id: String::new(),
+            before: cursor.cloned(),
+            after: None,
         },
     )
 }
@@ -175,10 +178,8 @@ fn after_query_input(
         per_table_limit: page_size,
         limit: page_size,
         include_unseen: false,
-        before_created_at: String::new(),
-        before_id: String::new(),
-        after_created_at: at.into(),
-        after_id: id.into(),
+        before: None,
+        after: Some(list_cursor(at, id)),
     }
 }
 
@@ -230,7 +231,7 @@ fn independent_legal_cursor_pages_invalid_legacy_text_in_all_sources() -> Result
             break;
         }
         let last = page.last().unwrap();
-        before = Some((last.cursor_created_at.clone(), last.id.clone()));
+        before = Some(list_cursor(&last.cursor_created_at, &last.id));
         descending.extend(page.into_iter().map(|row| row.id));
     }
     assert_eq!(descending, ["c", "b", "a"]);
@@ -294,7 +295,7 @@ fn mixed_rfc3339_formats_page_both_directions_by_millisecond_key() -> Result<(),
                 break;
             }
             let last = rows.last().unwrap();
-            before = Some((last.created_at.clone(), last.id.clone()));
+            before = Some(list_cursor(&last.created_at, &last.id));
             descending.extend(rows.into_iter().map(|row| row.id));
         }
         assert_eq!(descending, expected);
@@ -319,8 +320,8 @@ fn mixed_rfc3339_formats_page_both_directions_by_millisecond_key() -> Result<(),
         notification_list_query(&db, invalid),
         Err(Error::InvalidData(_))
     ));
-    invalid = after_query_input(owner, "", "", 2);
-    invalid.before_created_at = "not-a-date".into();
+    invalid = search_query_input(owner, "", 2);
+    invalid.before = Some(list_cursor("not-a-date", ""));
     assert!(matches!(
         notification_list_query(&db, invalid),
         Err(Error::InvalidData(_))
@@ -441,17 +442,12 @@ fn after_cursor_validation_and_timestamp_only_semantics_are_explicit() -> Result
         vec!["later"]
     );
     let mut invalid = after_query_input(owner, at, "same", 2);
-    invalid.before_created_at = at.into();
-    assert!(
-        matches!(notification_list_query(&db, invalid), Err(Error::InvalidData(message)) if message.contains("cannot be combined"))
-    );
-    let mut invalid = after_query_input(owner, at, "same", 2);
-    invalid.before_id = "same".into();
+    invalid.before = Some(list_cursor(at, ""));
     assert!(
         matches!(notification_list_query(&db, invalid), Err(Error::InvalidData(message)) if message.contains("cannot be combined"))
     );
     assert!(
-        matches!(notification_list_query(&db, after_query_input(owner, "", "same", 2)), Err(Error::InvalidData(message)) if message.contains("requires after_created_at"))
+        matches!(notification_list_query(&db, after_query_input(owner, " \t ", "same", 2)), Err(Error::InvalidData(message)) if message.contains("RFC3339"))
     );
     let mut invalid = after_query_input(owner, at, "same", 2);
     invalid.include_unseen = true;
@@ -478,20 +474,17 @@ fn valid_before_and_after_cursors_reject_unseen_expansion() -> Result<(), Error>
     for after in [false, true] {
         for id in ["", "same"] {
             let mut input = search_query_input(owner, "", 10);
+            let cursor = Some(list_cursor(&format!(" {at} "), id));
             if after {
-                input.after_created_at = format!(" {at} ");
-                input.after_id = id.into();
+                input.after = cursor;
             } else {
-                input.before_created_at = format!(" {at} ");
-                input.before_id = id.into();
+                input.before = cursor;
             }
             let rows = notification_list_query(
                 &db,
                 NotificationListQueryInput {
-                    before_created_at: input.before_created_at.clone(),
-                    before_id: input.before_id.clone(),
-                    after_created_at: input.after_created_at.clone(),
-                    after_id: input.after_id.clone(),
+                    before: input.before.clone(),
+                    after: input.after.clone(),
                     ..search_query_input(owner, "", 10)
                 },
             )?;
@@ -508,10 +501,8 @@ fn valid_before_and_after_cursors_reject_unseen_expansion() -> Result<(), Error>
         }
     }
 
-    // 空白时间不是有效游标；初次加载仍允许未读扩展。
+    // 无游标的初次加载允许未读扩展。
     let mut initial = search_query_input(owner, "", 10);
-    initial.before_created_at = " \t ".into();
-    initial.after_created_at = " \t ".into();
     initial.include_unseen = true;
     assert_eq!(
         notification_list_query(&db, initial)?
@@ -524,14 +515,12 @@ fn valid_before_and_after_cursors_reject_unseen_expansion() -> Result<(), Error>
 }
 
 #[test]
-fn old_notification_query_payload_defaults_after_fields() {
+fn notification_query_payload_defaults_history_cursors() {
     let input: NotificationListQueryInput =
         serde_json::from_value(json!({ "userId": "usr_owner" })).unwrap();
     assert!(input.source.is_empty());
-    assert!(input.before_created_at.is_empty());
-    assert!(input.before_id.is_empty());
-    assert!(input.after_created_at.is_empty());
-    assert!(input.after_id.is_empty());
+    assert!(input.before.is_none());
+    assert!(input.after.is_none());
 }
 
 /// 游标翻页：同一毫秒里的多行也不能重、不能漏。
@@ -553,7 +542,7 @@ fn cursor_paging_walks_history_without_duplicates_or_gaps() -> Result<(), Error>
     }
 
     let mut collected: Vec<String> = Vec::new();
-    let mut cursor: Option<(String, String)> = None;
+    let mut cursor = None;
     // 五条、每页两条：最多三页就该翻完，给十次是防死循环。
     for _ in 0..10 {
         let page = query_page(&db, user_id, 2, cursor.as_ref())?;
@@ -561,11 +550,50 @@ fn cursor_paging_walks_history_without_duplicates_or_gaps() -> Result<(), Error>
             break;
         }
         let last = page.last().expect("non-empty page");
-        cursor = Some((last.created_at.clone(), last.id.clone()));
+        cursor = Some(list_cursor(&last.created_at, &last.id));
         collected.extend(page.into_iter().map(|row| row.id));
     }
 
     assert_eq!(collected, vec!["n4", "n3", "n2", "n1", "n0"]);
+    Ok(())
+}
+
+#[test]
+fn cursor_pages_continue_after_the_last_row_without_overlap() -> Result<(), Error> {
+    let (_dir, db) = test_db("cursor")?;
+    let user_id = "usr_owner";
+    add_v1(&db, user_id, "v1_a", "2026-09-05T00:00:00Z", "a")?;
+    add_v2(&db, user_id, "v2_b", "2026-09-04T00:00:00Z", true, "")?;
+    add_v1(&db, user_id, "v1_c", "2026-09-03T00:00:00Z", "c")?;
+    add_v2(&db, user_id, "v2_d", "2026-09-03T00:00:00Z", true, "")?;
+    add_v2(
+        &db,
+        user_id,
+        "v2_old_unseen",
+        "2026-09-01T00:00:00Z",
+        false,
+        "",
+    )?;
+    let page = |cursor: Option<NotificationListCursor>| {
+        notification_list_query(
+            &db,
+            NotificationListQueryInput {
+                include_unseen: cursor.is_none(),
+                before: cursor,
+                ..search_query_input(user_id, "", 2)
+            },
+        )
+        .map(|rows| rows.into_iter().map(|row| row.id).collect::<Vec<_>>())
+    };
+
+    assert_eq!(page(None)?, ["v1_a", "v2_b"]);
+    let next = |id: &str| Some(list_cursor("2026-09-03T00:00:00Z", id));
+    assert_eq!(
+        page(Some(list_cursor("2026-09-04T00:00:00Z", "v2_b")))?,
+        ["v2_d", "v1_c"]
+    );
+    assert_eq!(page(next("v1_c"))?, ["v2_old_unseen"]);
+    assert_eq!(page(next("v2_d"))?, ["v1_c", "v2_old_unseen"]);
     Ok(())
 }
 
@@ -874,10 +902,8 @@ fn app_notifications_list_with_their_message_key_and_can_be_deleted() -> Result<
             per_table_limit: 10,
             limit: 10,
             include_unseen: true,
-            before_created_at: String::new(),
-            before_id: String::new(),
-            after_created_at: String::new(),
-            after_id: String::new(),
+            before: None,
+            after: None,
         },
     )?;
     assert_eq!(filtered.len(), 1);
@@ -979,10 +1005,8 @@ fn vrcc_event_filtered_substring_search_reaches_old_history_and_isolates_account
                 per_table_limit: 0,
                 limit: 0,
                 include_unseen: false,
-                before_created_at: String::new(),
-                before_id: String::new(),
-                after_created_at: String::new(),
-                after_id: String::new(),
+                before: None,
+                after: None,
             },
         )
     };
@@ -1045,10 +1069,8 @@ fn search_query_input(owner: &str, search: &str, page_size: i64) -> Notification
         limit: page_size,
         filters: Vec::new(),
         include_unseen: false,
-        before_created_at: String::new(),
-        before_id: String::new(),
-        after_created_at: String::new(),
-        after_id: String::new(),
+        before: None,
+        after: None,
     }
 }
 
@@ -1115,22 +1137,15 @@ fn source_filters_all_tables_before_limit_and_walks_unknown_types_in_both_direct
     for (source, mut expected) in [("vrchat", expected_vrchat), ("vrcc", expected_vrcc)] {
         expected.sort_by(|a, b| b.cmp(a));
         for after in [false, true] {
-            let mut cursor_at = if after {
-                "2025-01-01T00:00:00Z".to_string()
-            } else {
-                String::new()
-            };
-            let mut cursor_id = String::new();
+            let mut cursor = after.then(|| list_cursor("2025-01-01T00:00:00Z", ""));
             let mut collected = Vec::new();
             for _ in 0..10 {
                 let mut input = search_query_input(owner, "", 2);
                 input.source = source.into();
                 if after {
-                    input.after_created_at = cursor_at.clone();
-                    input.after_id = cursor_id.clone();
+                    input.after = cursor;
                 } else {
-                    input.before_created_at = cursor_at.clone();
-                    input.before_id = cursor_id.clone();
+                    input.before = cursor;
                 }
                 let rows = notification_list_query(&db, input)?;
                 if rows.is_empty() {
@@ -1142,13 +1157,12 @@ fn source_filters_all_tables_before_limit_and_walks_unknown_types_in_both_direct
                     "excluded rows must not consume a page: {source}, after={after}"
                 );
                 assert!(rows.iter().all(|row| row.source == source));
-                let cursor = if after {
+                let boundary = if after {
                     &rows[0]
                 } else {
                     rows.last().unwrap()
                 };
-                cursor_at = cursor.created_at.clone();
-                cursor_id = cursor.id.clone();
+                cursor = Some(list_cursor(&boundary.cursor_created_at, &boundary.id));
                 if after {
                     collected.extend(rows.into_iter().rev().map(|row| row.id));
                 } else {
@@ -1279,7 +1293,7 @@ fn search_json_noise_cannot_fill_pages_before_readable_matches() -> Result<(), E
     for after in [false, true] {
         let mut input = search_query_input(owner, "needle", 20);
         if after {
-            input.after_created_at = "2025-01-01T00:00:00Z".into();
+            input.after = Some(list_cursor("2025-01-01T00:00:00Z", ""));
         }
         let mut collected = Vec::new();
         let mut page_lengths = Vec::new();
@@ -1287,21 +1301,18 @@ fn search_json_noise_cannot_fill_pages_before_readable_matches() -> Result<(), E
             let page = notification_list_query(
                 &db,
                 NotificationListQueryInput {
-                    before_created_at: input.before_created_at.clone(),
-                    before_id: input.before_id.clone(),
-                    after_created_at: input.after_created_at.clone(),
-                    after_id: input.after_id.clone(),
+                    before: input.before.clone(),
+                    after: input.after.clone(),
                     ..search_query_input(owner, "needle", 20)
                 },
             )?;
             page_lengths.push(page.len());
-            if let Some(cursor) = if after { page.first() } else { page.last() } {
+            if let Some(boundary) = if after { page.first() } else { page.last() } {
+                let cursor = Some(list_cursor(&boundary.cursor_created_at, &boundary.id));
                 if after {
-                    input.after_created_at = cursor.created_at.clone();
-                    input.after_id = cursor.id.clone();
+                    input.after = cursor;
                 } else {
-                    input.before_created_at = cursor.created_at.clone();
-                    input.before_id = cursor.id.clone();
+                    input.before = cursor;
                 }
             }
             collected.extend(page.iter().map(|row| row.id.clone()));
@@ -1744,33 +1755,25 @@ fn stored_database_keys_override_display_text_for_merge_and_both_cursor_directio
     }
     for size in [1, 2, 4] {
         for after in [false, true] {
-            let mut at = if after {
-                "1970-01-01T00:00:00.999Z".into()
-            } else {
-                String::new()
-            };
-            let mut id = String::new();
+            let mut cursor = after.then(|| list_cursor("1970-01-01T00:00:00.999Z", ""));
             let mut collected = Vec::new();
             for _ in 0..20 {
                 let mut input = search_query_input(owner, "", size);
                 if after {
-                    input.after_created_at = at.clone();
-                    input.after_id = id.clone();
+                    input.after = cursor;
                 } else {
-                    input.before_created_at = at.clone();
-                    input.before_id = id.clone();
+                    input.before = cursor;
                 }
                 let rows = notification_list_query(&db, input)?;
                 if rows.is_empty() {
                     break;
                 }
-                let cursor = if after {
+                let boundary = if after {
                     rows.first().unwrap()
                 } else {
                     rows.last().unwrap()
                 };
-                at = cursor.cursor_created_at.clone();
-                id = cursor.id.clone();
+                cursor = Some(list_cursor(&boundary.cursor_created_at, &boundary.id));
                 if after {
                     collected.extend(rows.into_iter().rev().map(|r| r.id));
                 } else {
@@ -1913,8 +1916,7 @@ fn selected_corrupt_database_keys_are_excluded_and_counted_in_diagnostics() -> R
             let first = query(&db, "usr_owner", 1, 1, false)?;
             assert_eq!(first.len(), 1, "{suffix}: {value}");
             let mut next = search_query_input("usr_owner", "", 1);
-            next.before_created_at = first[0].cursor_created_at.clone();
-            next.before_id = first[0].id.clone();
+            next.before = Some(list_cursor(&first[0].cursor_created_at, &first[0].id));
             assert_eq!(notification_list_query(&db, next)?.len(), 1);
             let diagnostics = super::notification_diagnostics_query(
                 &db,

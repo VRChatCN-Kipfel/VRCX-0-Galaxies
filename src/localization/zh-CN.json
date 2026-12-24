@@ -4,9 +4,6 @@
         "dashboard_description": "把常看的页面加进来，之后就能在一个地方快速查看重要信息。",
         "theme_catalog_title": "暂时没有可用主题",
         "theme_catalog_description": "主题目录可用后，社区主题会显示在这里。",
-        "installed_themes_title": "还没有安装社区主题",
-        "installed_themes_description": "从目录中挑选并安装主题，换一种你喜欢的 VRCX-0 外观。",
-        "browse_themes": "浏览主题",
         "app_launcher_title": "选择随 VRChat 一起启动的内容",
         "app_launcher_description": "添加应用或快捷方式，并选择希望它在什么时候启动。",
         "app_launcher_selection_title": "选择应用或快捷方式",
@@ -67,7 +64,7 @@
         "prints_description": "你在 VRChat 中制作的拍立得会显示在这里。",
         "world_screenshots_description": "你在这个世界中拍摄的截图会显示在这里。",
         "schedule_rules_title": "还没有时间规则",
-        "schedule_rules_description": "添加时间规则，让状态或状态消息在指定时间自动变化。",
+        "schedule_rules_description": "添加时间规则，让状态、签名或人称代词在指定时间自动变化。",
         "context_rules_title": "还没有房间规则",
         "context_rules_description": "添加规则，根据所在房间、世界或身边好友自动调整状态。"
     },
@@ -631,7 +628,8 @@
             "two_factor": "重新登录时需要双重认证验证码",
             "storage_failed": "无法保存记录，例如磁盘已满",
             "recovered": "出问题后恢复记录",
-            "records_dropped": "因存储上限删除了尚未补回的记录"
+            "records_dropped": "因存储上限删除了尚未补回的记录",
+            "update_available": "记录端发布了新版本"
         },
         "webhook_format_text": "纯文本",
         "webhook_url": "Webhook 地址",
@@ -658,6 +656,13 @@
             "totp": "身份验证器",
             "otp": "恢复码",
             "emailOtp": "邮箱验证码"
+        },
+        "update": {
+            "available": "记录端有新版本 {version}",
+            "up_to_date": "已是最新",
+            "legacy": "此记录端版本较旧，不支持检查更新，建议更新一次",
+            "docker": "在安装目录重新运行安装脚本，或在该目录执行下面的命令；NAS 用户请在容器管理界面重新拉取镜像。",
+            "download": "下载新版本并替换现有文件："
         },
         "health": {
             "unreachable": "无法连接记录端",
@@ -2951,7 +2956,7 @@
                 "invite_request_auto_reply": "自动回复加入请求",
                 "invite_request_auto_reply_description": "白名单中的好友请求加入时，自动向其发送邀请",
                 "schedule_rules": "时间规则",
-                "schedule_rules_description": "根据时间切换状态、签名，或同时切换两者。",
+                "schedule_rules_description": "根据时间切换状态、签名和人称代词。",
                 "add_rule": "添加规则",
                 "scheduled_presence_default": "定时状态",
                 "schedule_rule_default": "时间规则",
@@ -2973,12 +2978,13 @@
                 "restore_previous_status_description": "时间段结束后恢复这条规则修改过的状态和签名。关闭后会保留自动切换后的值。",
                 "status": "状态",
                 "signature": "签名",
+                "pronouns": "人称代词",
                 "do_not_change": "不修改",
                 "remove_schedule_rule": "删除时间规则",
                 "remove_room_rule": "删除房间规则",
                 "no_schedule_rules": "尚未配置时间规则。",
                 "room_social_rules": "自定义房间规则",
-                "room_social_rules_description": "附加规则可按优先级修改状态或签名。",
+                "room_social_rules_description": "附加规则可按优先级修改状态、签名或人称代词。",
                 "when": "条件",
                 "friend_groups": "好友分组",
                 "world_groups": "世界收藏分组",
@@ -4061,7 +4067,7 @@
                     "header": "Discord 状态面板",
                     "enable": "启用",
                     "enable_tooltip": "建议在 VRChat 的 “config.json” 中停用原生的 Discord 状态面板来防止冲突",
-                    "instance_type_player_count": "显示房间类型和人数",
+                    "instance_type_player_count": "显示房间类型",
                     "join_button": "加入按钮",
                     "join_button_description": "仅在公开房间中显示。",
                     "show_details_in_private": "在私人房间时显示房间信息",
@@ -4069,7 +4075,13 @@
                     "show_current_platform": "显示当前所在的平台",
                     "world_integration": "显示正在播放",
                     "world_integration_tooltip": "在 Discord 状态中显示正在播放的视频和进度。支持 Popcorn Palace、PyPyDance、VRDancing、LS Media，以及播放器支持 ProTV 播放信息的世界",
-                    "display_world_name_as_discord_status": "在 Discord 状态中显示世界名称"
+                    "display_world_name_as_discord_status": "在 Discord 状态中显示世界名称",
+                    "show_player_count": "显示人数",
+                    "listening_mode": "聆听模式",
+                    "listening_mode_description": "将状态显示为“正在听 VRChat”，并在房间信息下方多显示一行自定义文字。在支持的世界里播放媒体时，仍优先显示正在播放的内容。",
+                    "listening_text": "自定义文字",
+                    "listening_text_description": "聆听模式下单独显示一行，比如活动的曲风或氛围。最多 128 个字符。",
+                    "listening_text_placeholder": "House、Techno、自由畅饮"
                 },
                 "rpc": {
                     "vr": "VR 模式",
@@ -4610,7 +4622,8 @@
                 "no_group_selected": "未选择分组"
             },
             "description": {
-                "this_user": "该用户"
+                "this_user": "该用户",
+                "not_friend": "非好友"
             },
             "error": {
                 "world_details_unavailable": "世界详情不可用。",
@@ -4689,19 +4702,22 @@
         },
         "community_themes": {
             "tabs": {
-                "browse": "浏览",
-                "installed": "已安装"
+                "all": "全部",
+                "installed": "已安装",
+                "updates": "可更新"
             },
+            "search_placeholder": "搜索主题",
             "status": {
                 "active": "已启用",
                 "installed": "已安装",
-                "tested_with_older": "仅在 {version} 测试过，当前版本可能显示异常"
+                "update_available": "有更新",
+                "tested_with": "测试于 {version}",
+                "mode_switch": "支持明暗"
             },
             "field": {
                 "name": "名称",
-                "author": "作者",
                 "version": "版本",
-                "tested_with": "已适配版本",
+                "tested_with": "测试版本",
                 "downloads": "下载量",
                 "accent_mode": "是否可自定义强调色"
             },
@@ -4712,6 +4728,9 @@
             "action": {
                 "install": "安装并启用",
                 "update": "更新",
+                "update_all": "全部更新",
+                "check_updates": "检查更新",
+                "view_on_github": "在 GitHub 查看",
                 "enable_theme": "启用主题",
                 "disable_theme": "禁用主题",
                 "delete_theme": "删除主题",
@@ -4722,12 +4741,7 @@
                 "contribute_tooltip": "在 GitHub 查看主题制作和提交说明。"
             },
             "browse": {
-                "empty": "目录中还没有社区主题。"
-            },
-            "installed": {
-                "header": "已安装主题",
-                "empty": "还没有安装社区主题。",
-                "accent_controlled": "当前主题会接管强调色，内置强调色选择器已禁用。"
+                "no_results": "没有符合搜索条件的主题。"
             },
             "override": {
                 "placeholder": ":root {\n  --vrcx-0-main-content-surface: transparent;\n}"
@@ -4757,7 +4771,9 @@
                 "disable_failed": "更新社区主题设置失败。",
                 "update_available": "主题“{name}”有新版本",
                 "theme_updated": "社区主题已更新到 {version}。",
-                "update_failed": "更新社区主题失败。"
+                "update_failed": "更新社区主题失败。",
+                "all_updated": "社区主题已全部更新。",
+                "check_failed": "无法检查主题更新。"
             },
             "confirm": {
                 "delete_theme_title": "删除这个主题？",
@@ -4817,7 +4833,6 @@
         "background_image": {
             "settings": {
                 "header": "背景图片",
-                "apod_note": "只使用没有版权声明的 NASA APOD 图片。",
                 "folder_recursive_note": "同时读取子文件夹中的图片。",
                 "current_image": "当前图片",
                 "image_count": "{count} 张图片",
@@ -5033,7 +5048,8 @@
         "alertdialog": {
             "ok": "确定",
             "cancel": "取消",
-            "confirm": "确认"
+            "confirm": "确认",
+            "details": "详情"
         },
         "app_launcher": {
             "header": "应用启动器",
@@ -6522,6 +6538,12 @@
                     "favorite": "模型收藏"
                 }
             },
+            "profile": {
+                "toggle": "启动 profile",
+                "input": "Profile 编号",
+                "hint": "用 --profile 再开一个 VRChat 客户端，每个 profile 各自保存登录账号。会覆盖启动选项里的 --profile。不要在 Steam 启动选项里写 --profile，VRCX-0 看不到它。",
+                "already_running": "Profile {profile} 已在运行，再启动会把它挤下线"
+            },
             "tile": {
                 "vr": "VR",
                 "desktop": "桌面模式",
@@ -7100,8 +7122,7 @@
             "description": {
                 "select_an_instance_row_to_view_its_details": "选择一条房间记录以查看详情",
                 "instance_details": "房间详情",
-                "open_instance_details": "打开房间详情",
-                "details": "详情"
+                "open_instance_details": "打开房间详情"
             },
             "loading": {
                 "loading_instance_details": "正在加载房间详情"
@@ -7113,13 +7134,12 @@
             },
             "label": {
                 "showing_recent_only": "仅显示最近 {count} 次访问 — 打开完整历史",
+                "showing_recent_count": "仅显示最近 {count} 次访问",
                 "search_limited_to_recent": "仅搜索最近 {count} 次访问 — 在完整历史中搜索",
                 "players_count": "{count} 名玩家",
                 "recorded_instance_visits": "条房间访问记录",
                 "recorded_instance_visits_count": "{count} 条房间访问记录",
-                "rows": "行",
                 "location": "位置变动",
-                "page": "页",
                 "sort_by": "排序方式",
                 "sort_descending": "降序"
             },
@@ -7130,6 +7150,9 @@
         },
         "group_member_moderation": {
             "filter_type": "筛选",
+            "date_range": "日期范围",
+            "clear_user_filter": "清除用户筛选",
+            "group_history": "查看群组记录",
             "members": "成员",
             "bans": "封禁列表",
             "invites": "邀请列表",
@@ -8055,7 +8078,6 @@
             "instance_creator": "房间创建者",
             "avatars": "虚拟形象",
             "time": "停留时间",
-            "action": "操作",
             "joined": "加入",
             "left": "离开"
         },
@@ -8476,8 +8498,10 @@
     "repository": {
         "sqlite_repository": {
             "modal": {
-                "please_repair_or_delete_your_database_file_by_fo": "请按照 VRCX-0 数据库修复说明修复或删除数据库文件",
-                "your_database_is_corrupted": "你的数据库已损坏",
+                "database_corrupted_title": "数据库读取出错",
+                "database_corrupted_description": "VRCX-0 有一部分数据库读不出来。如果一切看起来正常，可以继续使用，但建议现在就备份一次数据。如果反复出现，请把下面的详情发给我们。",
+                "open_backup_tools": "打开备份工具",
+                "not_now": "稍后",
                 "disk_full_description": "数据库所在磁盘已满",
                 "disk_full_title": "数据库所在磁盘已满",
                 "database_locked_description": "请关闭其他可能正在使用数据库文件的应用程序",

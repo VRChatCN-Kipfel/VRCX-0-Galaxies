@@ -4,7 +4,11 @@ import {
     type NotificationMarkSeenEffect,
     type NotificationMarkSeenItemResult
 } from '@/platform/tauri/bindings';
-import notificationPersistenceRepository from '@/repositories/notificationPersistenceRepository';
+import notificationPersistenceRepository, {
+    NOTIFICATION_LIST_LOAD_LIMIT,
+    NOTIFICATION_OLDER_PAGE_SIZE,
+    notificationListCursorOf
+} from '@/repositories/notificationPersistenceRepository';
 import type {
     NotificationResponse,
     NotificationRow
@@ -19,18 +23,18 @@ import { isInviteNotificationType } from '@/shared/utils/notificationLifecycle';
 import { getDismissResponse } from '@/shared/utils/notificationResponse';
 import { shouldMarkSeenRemotely } from '@/shared/utils/notificationSeen';
 import {
+    isUnreadInvite,
     isUnseenNotification,
     RECENT_WINDOW_MS
 } from '@/shared/utils/notificationSeen';
 import { isVrccNotification } from '@/shared/utils/vrccNotification';
 import { useRuntimeStore } from '@/state/runtimeStore';
 import {
-    applyReadEffects,
-    isPendingInvite,
     isRecentDismissible,
     type MarkAllSeenProgress,
     type MarkAllSeenResult,
     type MarkNotificationReadResult,
+    applyReadEffects,
     mergeLoadedNotificationRows,
     type NotificationPatch,
     type NotificationMarkAllSource,
@@ -128,7 +132,7 @@ export function isCurrentNotificationScope(
 }
 
 function canMarkNotificationRead(notification: NotificationRow): boolean {
-    return isUnseenNotification(notification) || isPendingInvite(notification);
+    return isUnseenNotification(notification) || isUnreadInvite(notification);
 }
 
 function notificationMarkSeenBatchItem(
@@ -239,9 +243,9 @@ async function runMarkReadBatch(
     return result;
 }
 
-export async function loadVrcNotificationsForCurrentUser(): Promise<
-    NotificationRow[]
-> {
+export async function loadVrcNotificationsForCurrentUser({
+    fromTop = false
+}: { fromTop?: boolean } = {}): Promise<NotificationRow[]> {
     const store = useVrcNotificationStore.getState();
     const scope = captureNotificationScope();
     if (!scope) {
@@ -256,13 +260,16 @@ export async function loadVrcNotificationsForCurrentUser(): Promise<
 
     store.setLoadState('running', '');
     const rowsRevision = notificationRowsRevision;
+    const limit = fromTop
+        ? NOTIFICATION_LIST_LOAD_LIMIT
+        : Math.max(NOTIFICATION_LIST_LOAD_LIMIT, store.loadedLimit);
     try {
-        let rows = applyReadEffects(
+        const loadedRows =
             await notificationPersistenceRepository.queryNotifications({
-                userId: scope.currentUserId
-            }),
-            pendingReadEffects
-        );
+                userId: scope.currentUserId,
+                limit
+            });
+        let rows = applyReadEffects(loadedRows, pendingReadEffects);
         if (!isCurrentNotificationScope(scope)) {
             return rows;
         }
@@ -272,7 +279,13 @@ export async function loadVrcNotificationsForCurrentUser(): Promise<
                 useVrcNotificationStore.getState().rows
             );
         }
-        store.setLoadedRows(rows);
+        store.setLoadedRows(
+            rows,
+            loadedRows.length >= limit
+                ? notificationListCursorOf(loadedRows.at(-1))
+                : null,
+            limit
+        );
         notificationRowsRevision += 1;
         syncShellUnseenCount(true);
         return rows;
@@ -294,6 +307,46 @@ export async function loadVrcNotificationsForCurrentUser(): Promise<
         syncShellUnseenCount(true);
         throw error;
     }
+}
+
+let olderNotificationsRequest: Promise<void> | null = null;
+
+export function loadOlderVrcNotificationsForCurrentUser(): Promise<void> {
+    if (olderNotificationsRequest) {
+        return olderNotificationsRequest;
+    }
+    const scope = captureNotificationScope();
+    const cursor = useVrcNotificationStore.getState().olderCursor;
+    if (!scope || !cursor) {
+        return Promise.resolve();
+    }
+    olderNotificationsRequest = (async () => {
+        try {
+            const loadedRows =
+                await notificationPersistenceRepository.queryNotifications({
+                    userId: scope.currentUserId,
+                    before: cursor,
+                    limit: NOTIFICATION_OLDER_PAGE_SIZE
+                });
+            const store = useVrcNotificationStore.getState();
+            if (
+                !isCurrentNotificationScope(scope) ||
+                store.olderCursor !== cursor
+            ) {
+                return;
+            }
+            store.appendOlderRows(
+                applyReadEffects(loadedRows, pendingReadEffects),
+                loadedRows.length >= NOTIFICATION_OLDER_PAGE_SIZE
+                    ? notificationListCursorOf(loadedRows.at(-1))
+                    : null
+            );
+            syncRowsChanged();
+        } finally {
+            olderNotificationsRequest = null;
+        }
+    })();
+    return olderNotificationsRequest;
 }
 
 export async function refreshVrcNotificationsForCurrentUser(): Promise<

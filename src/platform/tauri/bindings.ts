@@ -78,6 +78,10 @@ export const commands = {
             'log_watcher__get_current_location'
         ),
     appIsGameRunning: () => __TAURI_INVOKE<boolean>('app__is_game_running'),
+    appCheckGameLaunchProfile: (launchArguments: string) =>
+        __TAURI_INVOKE<LaunchProfileCheck>('app__check_game_launch_profile', {
+            launchArguments
+        }),
     appStartGame: (launchArguments: string) =>
         __TAURI_INVOKE<boolean>('app__start_game', { launchArguments }),
     appStartGameFromPath: (path: string, launchArguments: string) =>
@@ -1047,6 +1051,11 @@ export const commands = {
         ),
     appAvatarGet: (input: AvatarGetInput) =>
         __TAURI_INVOKE<RawJson | null>('app__avatar_get', { input }),
+    appAvatarResolveSummaries: (avatarIds: string[]) =>
+        __TAURI_INVOKE<{ [key in string]: RawJson }>(
+            'app__avatar_resolve_summaries',
+            { avatarIds }
+        ),
     appAvatarFindByImageUrl: (imageUrl: string) =>
         __TAURI_INVOKE<RawJson | null>('app__avatar_find_by_image_url', {
             imageUrl
@@ -1191,6 +1200,19 @@ export const commands = {
         __TAURI_INVOKE<ActivityViewOutput>('app__activity_view', { input }),
     appActivityPageView: (input: ActivityPageBuildInput) =>
         __TAURI_INVOKE<ActivityPageView>('app__activity_page_view', { input }),
+    appAnnualRecapView: (input: AnnualRecapInput) =>
+        __TAURI_INVOKE<AnnualRecapView | null>('app__annual_recap_view', {
+            input
+        }),
+    appAnnualRecapMarkNotified: (ownerUserId: OwnerId, year: number) =>
+        __TAURI_INVOKE<null>('app__annual_recap_mark_notified', {
+            ownerUserId,
+            year
+        }),
+    appAnnualRecapPhoto: (path: string) =>
+        __TAURI_INVOKE<string>('app__annual_recap_photo', { path }),
+    appAnnualRecapAudioPrepare: () =>
+        __TAURI_INVOKE<AnnualRecapAudio>('app__annual_recap_audio_prepare'),
     appActivityJourneyVisits: (input: ActivityJourneyDayInput) =>
         __TAURI_INVOKE<ActivityJourneyVisit[]>('app__activity_journey_visits', {
             input
@@ -2274,6 +2296,11 @@ export const commands = {
         __TAURI_INVOKE<HttpApiExecuteResponse>('app__vrchat_user_get', {
             input
         }),
+    appVrchatUsersGetCached: (userIds: string[]) =>
+        __TAURI_INVOKE<{ [key in string]: RawJson }>(
+            'app__vrchat_users_get_cached',
+            { userIds }
+        ),
     appVrchatUserProfileGet: (input: VrchatUserProfileInput) =>
         __TAURI_INVOKE<HttpApiExecuteResponse>('app__vrchat_user_profile_get', {
             input
@@ -3154,6 +3181,340 @@ export type AncillaryRuntimeSnapshot = {
     desktopWidgetState: DesktopWidgetSnapshot;
 };
 
+export type AnnualRecapAudio = {
+    tracks: AnnualRecapAudioTrack[];
+    complete: boolean;
+};
+
+export type AnnualRecapAudioTrack = {
+    section: string;
+    loops: boolean;
+};
+
+export type AnnualRecapClock = {
+    slotMinutes: number[];
+    peakStartHour: number;
+    peakHours: number;
+};
+
+export type AnnualRecapComeback = {
+    days: number;
+    returnMs: number;
+    world: AnnualRecapPlace | null;
+};
+
+export type AnnualRecapCompanion = {
+    userId: string;
+    displayName: string;
+    minutes: number;
+    coDays: number;
+};
+
+export type AnnualRecapCompanionDay = {
+    userId: string;
+    displayName: string;
+    startMs: number;
+    minutes: number;
+    world: AnnualRecapPlace | null;
+    addedMs: number | null;
+};
+
+export type AnnualRecapCrowdedDay = {
+    startMs: number;
+    count: number;
+};
+
+export type AnnualRecapDay = {
+    startMs: number;
+    minutes: number;
+    screenshotCount: number;
+};
+
+export type AnnualRecapDiscovery = {
+    world: AnnualRecapPlace;
+    firstMs: number;
+    visits: number;
+    minutes: number;
+};
+
+export type AnnualRecapDuoDay = {
+    startMs: number;
+    person: AnnualRecapPerson;
+    minutes: number;
+    onlineMinutes: number;
+    world: AnnualRecapPlace | null;
+};
+
+export type AnnualRecapFirstMet = {
+    userId: string;
+    atMs: number;
+    world: AnnualRecapPlace | null;
+};
+
+export type AnnualRecapFirstVisit = {
+    world: AnnualRecapPlace;
+    startMs: number;
+};
+
+export type AnnualRecapFriendBurst = {
+    startMs: number;
+    count: number;
+    metCount: number;
+    metWorld: AnnualRecapPlace | null;
+    people: AnnualRecapPerson[];
+    worldCount: number;
+};
+
+export type AnnualRecapFriendCount = {
+    yearStart: number | null;
+    yearEnd: number;
+};
+
+export type AnnualRecapGathering = {
+    groupName: string;
+    minutes: number;
+    visits: number;
+    world: AnnualRecapPlace | null;
+    weekday: number | null;
+};
+
+export type AnnualRecapHighlightDay = {
+    startMs: number;
+    photos: AnnualRecapPhoto[];
+};
+
+export type AnnualRecapInput = {
+    ownerUserId: OwnerId;
+    utcOffsetMinutes: number;
+    nowMs: number;
+    regenerate: boolean;
+};
+
+export type AnnualRecapLateNight = {
+    atMs: number;
+    world: AnnualRecapPlace;
+};
+
+export type AnnualRecapMoments = {
+    worldDay: AnnualRecapWorldDay | null;
+    crowdedDay: AnnualRecapCrowdedDay | null;
+    longestStay: AnnualRecapStay | null;
+    lateNight: AnnualRecapLateNight | null;
+    duoDay: AnnualRecapDuoDay | null;
+    friendBurst: AnnualRecapFriendBurst | null;
+    gatherings: AnnualRecapGathering[];
+    photoWorld: AnnualRecapPhotoWorld | null;
+    discovery: AnnualRecapDiscovery | null;
+    comeback: AnnualRecapComeback | null;
+    companionDay: AnnualRecapCompanionDay | null;
+    worldReturn: AnnualRecapWorldReturn | null;
+    reunion: AnnualRecapReunion | null;
+};
+
+export type AnnualRecapMonthPhoto = {
+    month: number;
+    path: string;
+    playerIds: string[];
+    takenMs: number;
+    world: AnnualRecapPlace | null;
+};
+
+export type AnnualRecapPage =
+    | 'intro'
+    | 'hours'
+    | 'calendar'
+    | 'quarters'
+    | 'bridgeTravel'
+    | 'newYear'
+    | 'worlds'
+    | 'discovery'
+    | 'worldDay'
+    | 'stay'
+    | 'comeback'
+    | 'worldReturn'
+    | 'videos'
+    | 'bridgePeople'
+    | 'people'
+    | 'rooms'
+    | 'friendDay'
+    | 'companions'
+    | 'companionDay'
+    | 'reunion'
+    | 'gathering'
+    | 'friends'
+    | 'bridgePhotos'
+    | 'reel'
+    | 'photoStats'
+    | 'summary';
+
+export type AnnualRecapPeople = {
+    encountered: number;
+    newFaces: number | null;
+    newFriends: number;
+    newFriendPeople: AnnualRecapPerson[];
+    companions: AnnualRecapCompanion[];
+    frequent: AnnualRecapCompanion[];
+    regulars: AnnualRecapPerson[];
+    firstMet: AnnualRecapFirstMet | null;
+    friendCount: AnnualRecapFriendCount;
+};
+
+export type AnnualRecapPerson = {
+    userId: string;
+    displayName: string;
+};
+
+export type AnnualRecapPhoto = {
+    path: string;
+    playerIds: string[];
+    takenMs: number;
+    world: AnnualRecapPlace | null;
+};
+
+export type AnnualRecapPhotoMonths = {
+    counts: number[];
+    busiest: number;
+    photos: AnnualRecapPhoto[];
+};
+
+export type AnnualRecapPhotoWorld = {
+    world: AnnualRecapPlace;
+    count: number;
+};
+
+export type AnnualRecapPlace = {
+    worldId: string;
+    worldName: string;
+};
+
+export type AnnualRecapQuarter = {
+    coveredDays: number;
+    minutes: number;
+    sessions: number;
+    startHour: number | null;
+    endHour: number | null;
+};
+
+export type AnnualRecapQuarterHeadline = {
+    kind: AnnualRecapQuarterKind;
+    first: number;
+    second: number;
+};
+
+export type AnnualRecapQuarterKind =
+    | 'quiet'
+    | 'busiest'
+    | 'startShift'
+    | 'endShift';
+
+export type AnnualRecapQuarters = {
+    quarters: AnnualRecapQuarter[];
+    headline: AnnualRecapQuarterHeadline;
+};
+
+export type AnnualRecapReunion = {
+    userId: string;
+    displayName: string;
+    days: number;
+    returnMs: number;
+    world: AnnualRecapPlace | null;
+};
+
+export type AnnualRecapRooms = {
+    publicMinutes: number;
+    friendsMinutes: number;
+    inviteMinutes: number;
+    groupMinutes: number;
+};
+
+export type AnnualRecapStay = {
+    startMs: number;
+    minutes: number;
+    world: AnnualRecapPlace;
+};
+
+export type AnnualRecapStreak = {
+    days: number;
+    startMs: number;
+    endMs: number;
+};
+
+export type AnnualRecapVideo = {
+    title: string;
+    days: number;
+    plays: number;
+};
+
+export type AnnualRecapVideos = {
+    distinctCount: number;
+    top: AnnualRecapVideo[];
+};
+
+export type AnnualRecapView = {
+    year: number;
+    fromMs: number;
+    toMs: number;
+    coverageStartMs: number | null;
+    coversWholeYear: boolean;
+    totalMinutes: number;
+    activeDays: number;
+    clock: AnnualRecapClock | null;
+    untilMs: number;
+    pages: AnnualRecapPage[];
+    days: AnnualRecapDay[];
+    longestStreak: AnnualRecapStreak | null;
+    worlds: AnnualRecapWorlds;
+    people: AnnualRecapPeople;
+    highlightDay: AnnualRecapHighlightDay | null;
+    newYear: AnnualRecapFirstVisit | null;
+    rooms: AnnualRecapRooms | null;
+    lastYearMinutes: number | null;
+    startHour: number | null;
+    quarters: AnnualRecapQuarters | null;
+    firstPhoto: AnnualRecapPhoto | null;
+    totalScreenshots: number;
+    photoMonths: AnnualRecapPhotoMonths | null;
+    photoReel: AnnualRecapMonthPhoto[];
+    favoritePhotos: AnnualRecapPhoto[];
+    videos: AnnualRecapVideos | null;
+    moments: AnnualRecapMoments;
+    builtAt: string;
+    notified: boolean;
+    announce: boolean;
+};
+
+export type AnnualRecapWorld = {
+    worldId: string;
+    worldName: string;
+    minutes: number;
+    visitCount: number;
+};
+
+export type AnnualRecapWorldDay = {
+    startMs: number;
+    count: number;
+    worlds: string[];
+};
+
+export type AnnualRecapWorldReturn = {
+    world: AnnualRecapPlace;
+    days: number;
+    leftMs: number;
+    returnMs: number;
+};
+
+export type AnnualRecapWorldShift = {
+    early: AnnualRecapPlace;
+    late: AnnualRecapPlace;
+};
+
+export type AnnualRecapWorlds = {
+    distinctCount: number;
+    top: AnnualRecapWorld[];
+    wall: string[];
+    shift: AnnualRecapWorldShift | null;
+};
+
 export type AppDataDirSource = 'cli' | 'persisted' | 'default';
 
 export type AppDataDirState = {
@@ -3851,8 +4212,7 @@ export type BackgroundImageConfigureInput =
     | { kind: 'enableCustom' }
     | { kind: 'setCustomFiles'; paths: string[] }
     | { kind: 'setCustomFolder'; folderPath: string }
-    | { kind: 'setRotationIntervalMinutes'; rotationIntervalMinutes: number }
-    | { kind: 'migrateLegacyNasaApod' };
+    | { kind: 'setRotationIntervalMinutes'; rotationIntervalMinutes: number };
 
 export type BackgroundImageCustomSource = {
     kind: BackgroundImageCustomSourceKind;
@@ -3875,10 +4235,7 @@ export type BackgroundImageProjection = {
     error: string | null;
 };
 
-export type BackgroundImageProviderId =
-    | 'nasa-epic'
-    | 'aic-public-domain'
-    | 'nasa-apod-safe';
+export type BackgroundImageProviderId = 'nasa-epic';
 
 export type BackgroundImageSnapshot = {
     mode: BackgroundImageMode;
@@ -4168,6 +4525,7 @@ export type CommunityThemeDebugLocalThemeOutput = {
     version: string;
     darkMode: boolean;
     accentMode: boolean;
+    modeSwitch: boolean;
     css: string;
 };
 
@@ -4181,6 +4539,7 @@ export type CommunityThemeInstallMetadata = {
     updatedAt: string;
     darkMode: boolean;
     accentMode: boolean;
+    modeSwitch: boolean;
 };
 
 export type CommunityThemeManifest = {
@@ -4194,6 +4553,7 @@ export type CommunityThemeManifest = {
     remoteAssets: boolean;
     darkMode: boolean;
     accentMode: boolean;
+    modeSwitch: boolean;
     previewUrl: string;
     readmeUrl: string;
 };
@@ -4521,13 +4881,11 @@ export type EntityKind = 'user' | 'world';
 
 export type ExternalApiAvatarSearchInput = {
     url?: string;
-    vrcxId?: string;
 };
 
 export type ExternalApiAvatarSearchResponse = {
     status: number;
-    data: string;
-    raw: JsonValue;
+    avatars: JsonValue[] | null;
     serverBlocked: boolean;
 };
 
@@ -4998,6 +5356,8 @@ export type FeedLoggerDeviceLogin =
     | { state: 'expired' }
     | { state: 'failed'; reason: string };
 
+export type FeedLoggerDistribution = 'docker' | 'windows' | string;
+
 export type FeedLoggerErrorCode =
     | 'notConfigured'
     | 'notSignedIn'
@@ -5071,6 +5431,8 @@ export type FeedLoggerStatus = {
     lastWebhookAt: number | null;
     lastWebhookOk: boolean | null;
     deviceLogin?: FeedLoggerDeviceLogin | null;
+    updateCheck?: FeedLoggerUpdateCheck | null;
+    distribution?: FeedLoggerDistribution | null;
 };
 
 export type FeedLoggerSyncEvent =
@@ -5088,6 +5450,12 @@ export type FeedLoggerSyncReport =
           inserted: number;
           framesWithoutBaseline: number;
       };
+
+export type FeedLoggerUpdateCheck = {
+    latestVersion: string;
+    updateAvailable: boolean;
+    checkedAt: number;
+};
 
 export type FeedLoggerWebhookFormat = 'discord' | 'text';
 
@@ -6362,6 +6730,11 @@ export type InviteMessageType =
     | 'requestResponse'
     | 'response';
 
+export type LaunchProfileCheck =
+    | { status: 'available' }
+    | { status: 'alreadyRunning'; profile: number }
+    | { status: 'unknown' };
+
 export type LeaveTarget = 'offline' | 'active';
 
 export type LegacyVrcxMigrationStatus = {
@@ -6897,6 +7270,11 @@ export type NotificationInviteResponseInput = {
     imageData?: string;
 };
 
+export type NotificationListCursor = {
+    createdAt: string;
+    id: string;
+};
+
 export type NotificationListItemOutput = {
     id: string;
     version: number;
@@ -6941,34 +7319,10 @@ export type NotificationListQueryInput = {
     perTableLimit?: number;
     limit?: number;
     includeUnseen?: boolean;
-    /**
-     *  向前翻页的游标：上一页最后一行的时间（RFC3339）。
-     *
-     *  空串表示「没有游标」，从最新一页开始——用空串而不是 `Option`，与
-     *  `search` 等字段保持一致，前端不必区分「没传」和「传了空串」。
-     */
-    beforeCreatedAt?: string;
-    /**
-     *  复合游标的第二段：同一时刻的多行再按 id 倒序切一刀。
-     *
-     *  只给 `before_created_at` 不给 id 时按「严格早于该时刻」切，
-     *  **同一毫秒里的行会在页边界上丢掉**；两者都给才不重不漏。
-     */
-    beforeId?: string;
-    /**
-     *  较新紧邻页的游标：当前窗口第一行的时间（RFC3339）。
-     *
-     *  严格晚于游标，按升序取最近的 limit 条，最终仍按倒序输出。
-     *  空串表示没有 after 游标；不能与任一 before 字段同时给出，
-     *  也不能与 include_unseen = true 同用（未读扩展不属于有界历史页）。
-     */
-    afterCreatedAt?: string;
-    /**
-     *  同时间按 id 严格大于切页；与时间一起给才不重不漏。
-     *
-     *  只给时间时严格晚于该时刻，跳过同时间行；只给 id 将拒绝。
-     */
-    afterId?: string;
+    /**  向旧翻页的游标：上一页最后一行的 (createdAt, id)。 */
+    before?: NotificationListCursor | null;
+    /**  向新翻页的游标：紧邻的更新页的第一行；不可与 before 同时给出。 */
+    after?: NotificationListCursor | null;
 };
 
 export type NotificationMarkSeenBatchInput = {
@@ -6990,8 +7344,6 @@ export type NotificationMarkSeenBatchResult = {
     lastError: string | null;
 };
 
-export type NotificationMarkSeenEffect = 'seen' | 'expired';
-
 export type NotificationMarkSeenItemResult = {
     id: string;
     state: NotificationMarkSeenItemState;
@@ -6999,6 +7351,8 @@ export type NotificationMarkSeenItemResult = {
     attempts: number;
     message: string;
 };
+
+export type NotificationMarkSeenEffect = 'seen' | 'expired';
 
 export type NotificationMarkSeenItemState = 'succeeded' | 'remoteFailed';
 
@@ -7456,6 +7810,7 @@ export type QuickSearchMatchedField = 'name' | 'memo' | 'note';
 
 export type QuickSearchQueryInput = {
     query: string;
+    includeRemote: boolean;
 };
 
 export type QuickSearchQueryOutput = {
@@ -8181,6 +8536,7 @@ export type StartupBootstrapSnapshot = {
 
 export type TelemetryClientEvent =
     | { type: 'pageVisit'; route: string; landing: boolean }
+    | { type: 'pageDwell'; route: string; duration_ms: number }
     | { type: 'toolOpen'; tool: string }
     | { type: 'dialogTabView'; dialog: string; tab: string; landing: boolean }
     | {
@@ -10174,6 +10530,9 @@ export type VrchatGroupLogsInput = {
     n?: number;
     offset?: number;
     eventTypes?: string;
+    startDate?: string;
+    endDate?: string;
+    targetIds?: string;
 };
 
 export type VrchatGroupMemberPropsInput = {

@@ -54,48 +54,58 @@ describe('notificationPersistenceRepository', () => {
         expect(commandMocks.appNotificationListQuery).not.toHaveBeenCalled();
     });
 
-    it('uses the bounded default list query and normalizes nested row data', async () => {
-        commandMocks.appNotificationListQuery.mockResolvedValueOnce([
-            {
-                id: 'notification_1',
-                source: 'vrcc',
-                type: 'vrcc.notice',
-                eventKind: 'today',
-                details: null,
-                data: 'invalid',
-                responses: [{ type: 'accept' }, null, 'invalid']
-            }
-        ]);
+    it.each([
+        ['configured', 250, 250],
+        ['fallback', undefined, 500]
+    ] as const)(
+        'uses the %s history limit and normalizes nested row data',
+        async (_case, configuredLimit, limit) => {
+            configMocks.getInt.mockImplementation(
+                async (key: string, fallback: number) =>
+                    key === 'maxTableSize_v2'
+                        ? configuredLimit ?? fallback
+                        : fallback
+            );
+            commandMocks.appNotificationListQuery.mockResolvedValueOnce([
+                {
+                    id: 'notification_1',
+                    source: 'vrcc',
+                    type: 'vrcc.notice',
+                    eventKind: 'today',
+                    details: null,
+                    data: 'invalid',
+                    responses: [{ type: 'accept' }, null, 'invalid']
+                }
+            ]);
 
-        await expect(
-            notificationPersistenceRepository.queryNotifications({
-                userId: ' usr_1 '
-            })
-        ).resolves.toEqual([
-            {
-                id: 'notification_1',
-                source: 'vrcc',
-                type: 'vrcc.notice',
-                eventKind: 'today',
-                details: {},
-                data: {},
-                responses: [{ type: 'accept' }]
-            }
-        ]);
-        expect(commandMocks.appNotificationListQuery).toHaveBeenCalledWith({
-            userId: 'usr_1',
-            search: '',
-            source: '',
-            filters: [],
-            perTableLimit: 500,
-            limit: 250,
-            includeUnseen: true,
-            beforeCreatedAt: '',
-            beforeId: '',
-            afterCreatedAt: '',
-            afterId: ''
-        });
-    });
+            await expect(
+                notificationPersistenceRepository.queryNotifications({
+                    userId: ' usr_1 '
+                })
+            ).resolves.toEqual([
+                {
+                    id: 'notification_1',
+                    source: 'vrcc',
+                    type: 'vrcc.notice',
+                    eventKind: 'today',
+                    details: {},
+                    data: {},
+                    responses: [{ type: 'accept' }]
+                }
+            ]);
+            expect(commandMocks.appNotificationListQuery).toHaveBeenCalledWith({
+                userId: 'usr_1',
+                search: '',
+                source: '',
+                filters: [],
+                perTableLimit: limit * 2,
+                limit,
+                includeUnseen: true,
+                before: null,
+                after: null
+            });
+        }
+    );
 
     it('uses the search limit and disables unseen expansion for filtered queries', async () => {
         configMocks.getInt.mockImplementation(async (key: string) =>
@@ -116,33 +126,26 @@ describe('notificationPersistenceRepository', () => {
             perTableLimit: 1200,
             limit: 1200,
             includeUnseen: false,
-            beforeCreatedAt: '',
-            beforeId: '',
-            afterCreatedAt: '',
-            afterId: ''
+            before: null,
+            after: null
         });
     });
 
     /** 翻页时把游标原样带过去，并且**不**展开未读（那条 SQL 没有 LIMIT）。 */
-    it('passes the paging cursor and stops expanding unseen rows', async () => {
-        await queryNotifications({
-            userId: 'usr_1',
-            before: { createdAt: '2026-04-04T00:00:00.000Z', id: 'n3' },
-            limit: 50
-        });
+    it('continues to older rows without expanding unseen rows', async () => {
+        const before = { createdAt: '2026-04-04T00:00:00.000Z', id: 'n3' };
+        await queryNotifications({ userId: 'usr_1', before, limit: 100 });
 
         expect(commandMocks.appNotificationListQuery).toHaveBeenCalledWith({
             userId: 'usr_1',
             search: '',
             source: '',
             filters: [],
-            perTableLimit: 100,
-            limit: 50,
+            perTableLimit: 200,
+            limit: 100,
             includeUnseen: false,
-            beforeCreatedAt: '2026-04-04T00:00:00.000Z',
-            beforeId: 'n3',
-            afterCreatedAt: '',
-            afterId: ''
+            before,
+            after: null
         });
     });
 
@@ -158,10 +161,8 @@ describe('notificationPersistenceRepository', () => {
             perTableLimit: 100,
             limit: 50,
             includeUnseen: false,
-            beforeCreatedAt: '',
-            beforeId: '',
-            afterCreatedAt: '',
-            afterId: ''
+            before: null,
+            after: null
         });
     });
 
@@ -184,10 +185,8 @@ describe('notificationPersistenceRepository', () => {
             limit: 50,
             perTableLimit: 100,
             includeUnseen: false,
-            beforeCreatedAt: '',
-            beforeId: '',
-            afterCreatedAt: after.createdAt,
-            afterId: after.id
+            before: null,
+            after
         });
         await queryNotifications({ userId: 'usr_2', after, limit: 50 });
         expect(commandMocks.appNotificationListQuery).toHaveBeenLastCalledWith({
@@ -198,17 +197,16 @@ describe('notificationPersistenceRepository', () => {
             perTableLimit: 100,
             limit: 50,
             includeUnseen: false,
-            beforeCreatedAt: '',
-            beforeId: '',
-            afterCreatedAt: after.createdAt,
-            afterId: after.id
+            before: null,
+            after
         });
     });
 
     it('queries complete VRChat history with a source predicate and no type enumeration', async () => {
+        const before = { createdAt: '2026-04-04T00:00:00Z', id: 'unknown' };
         await queryVrchatNotifications({
             userId: ' usr_1 ',
-            before: { createdAt: '2026-04-04T00:00:00Z', id: 'unknown' },
+            before,
             limit: 20
         });
         expect(commandMocks.appNotificationListQuery).toHaveBeenCalledWith({
@@ -219,10 +217,8 @@ describe('notificationPersistenceRepository', () => {
             perTableLimit: 40,
             limit: 20,
             includeUnseen: false,
-            beforeCreatedAt: '2026-04-04T00:00:00Z',
-            beforeId: 'unknown',
-            afterCreatedAt: '',
-            afterId: ''
+            before,
+            after: null
         });
     });
 
@@ -244,10 +240,8 @@ describe('notificationPersistenceRepository', () => {
             perTableLimit: 10,
             limit: 10,
             includeUnseen: false,
-            beforeCreatedAt: '',
-            beforeId: '',
-            afterCreatedAt: '',
-            afterId: ''
+            before: null,
+            after: null
         });
     });
 

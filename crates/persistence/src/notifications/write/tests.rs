@@ -541,7 +541,7 @@ fn expiring_a_v1_notification_marks_it_seen() -> Result<(), Error> {
 }
 
 #[test]
-fn mark_read_bulk_marks_seen_or_expires_per_version() -> Result<(), Error> {
+fn mark_read_bulk_marks_seen_without_expiring_per_version() -> Result<(), Error> {
     let (_dir, db) = test_db("mark-read-bulk")?;
     for (id, notification_type) in [("legacy", "friendRequest"), ("invite", "invite")] {
         notification_add_v1(

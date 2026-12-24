@@ -10,9 +10,15 @@ import { resetVrcNotificationState } from '@/services/vrcNotificationService';
 import { VRCC_NOTIFICATION_SOURCE } from '@/shared/constants/vrccNotificationSource';
 
 import { useVrccNotificationHistory } from './useVrccNotificationHistory';
-vi.mock('@/repositories/notificationPersistenceRepository', () => ({
-    queryVrccNotifications: vi.fn()
-}));
+vi.mock(
+    '@/repositories/notificationPersistenceRepository',
+    async (importOriginal) => ({
+        ...(await importOriginal<
+            typeof import('@/repositories/notificationPersistenceRepository')
+        >()),
+        queryVrccNotifications: vi.fn()
+    })
+);
 afterEach(() => {
     cleanup();
     vi.resetAllMocks();

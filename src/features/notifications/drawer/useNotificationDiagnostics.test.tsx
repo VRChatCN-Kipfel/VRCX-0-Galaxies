@@ -8,9 +8,15 @@ import { useRuntimeStore } from '@/state/runtimeStore';
 import { useNotificationDiagnostics } from './useNotificationDiagnostics';
 
 const mocks = vi.hoisted(() => ({ query: vi.fn() }));
-vi.mock('@/repositories/notificationPersistenceRepository', () => ({
-    queryNotificationDiagnostics: mocks.query
-}));
+vi.mock(
+    '@/repositories/notificationPersistenceRepository',
+    async (importOriginal) => ({
+        ...(await importOriginal<
+            typeof import('@/repositories/notificationPersistenceRepository')
+        >()),
+        queryNotificationDiagnostics: mocks.query
+    })
+);
 vi.mock('@/services/shellIntegrationService', () => ({
     setTrayIconNotification: async () => {},
     setTaskbarOverlayNotification: async () => {}

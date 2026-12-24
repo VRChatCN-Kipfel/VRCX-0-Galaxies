@@ -534,44 +534,30 @@ fn query_notification_list(
             "notification event kinds require the vrcc source".into(),
         ));
     }
-    let after = !query.after_created_at.trim().is_empty();
-    let has_after = after || !query.after_id.trim().is_empty();
-    let has_before =
-        !query.before_created_at.trim().is_empty() || !query.before_id.trim().is_empty();
-    if has_after && has_before {
+    let after = query.after.is_some();
+    if after && query.before.is_some() {
         return Err(Error::InvalidData(
             "notification after and before cursors cannot be combined".into(),
         ));
     }
-    if has_after && !after {
-        return Err(Error::InvalidData(
-            "notification after_id requires after_created_at".into(),
-        ));
-    }
-    if (after || !query.before_created_at.trim().is_empty()) && query.include_unseen {
+    let cursor = query.after.as_ref().or(query.before.as_ref());
+    if cursor.is_some() && query.include_unseen {
         return Err(Error::InvalidData(
             "notification before or after cursor cannot include unseen expansion".into(),
         ));
     }
-    let cursor_text = if after {
-        query.after_created_at.trim()
-    } else {
-        query.before_created_at.trim()
-    };
-    let cursor_ms = if cursor_text.is_empty() {
-        if !query.before_id.trim().is_empty() {
-            return Err(Error::InvalidData(
-                "notification before_id requires before_created_at".into(),
-            ));
-        }
-        None
-    } else {
-        Some(
-            super::parse_notification_epoch_ms(cursor_text).ok_or_else(|| {
-                Error::InvalidData("notification cursor requires a valid RFC3339 timestamp".into())
-            })?,
-        )
-    };
+    // 三张表都在 SQL 限页前应用游标；after 必须 ASC 取紧邻页，不能从最新扫描。
+    let cursor = cursor
+        .map(|cursor| {
+            super::parse_notification_epoch_ms(cursor.created_at.trim())
+                .map(|ms| (ms, cursor.id.as_str(), after))
+                .ok_or_else(|| {
+                    Error::InvalidData(
+                        "notification cursor requires a valid RFC3339 timestamp".into(),
+                    )
+                })
+        })
+        .transpose()?;
     let user_id = normalize_text(&query.user_id);
     if user_id.is_empty() {
         return Ok(Vec::new());
@@ -626,18 +612,6 @@ fn query_notification_list(
         .into_iter()
         .chain(json_search_fields.iter().map(String::as_str))
         .collect::<Vec<_>>();
-    // 三张表都在 SQL 限页前应用游标；after 必须 ASC 取紧邻页，不能从最新扫描。
-    let cursor = cursor_ms.map(|ms| {
-        (
-            ms,
-            if after {
-                query.after_id.as_str()
-            } else {
-                query.before_id.as_str()
-            },
-            after,
-        )
-    });
     let (mut v1_where_sql, mut v1_params) =
         notification_filter_params(&query.filters, &search, &v1_search_columns, cursor);
     let (mut v2_where_sql, mut v2_params) =

@@ -1,4 +1,5 @@
 import { DAY_MS } from '@/shared/constants/time';
+import { isInviteNotificationType } from '@/shared/utils/notificationLifecycle';
 
 import { getNotificationLifecycleBucket } from './notificationLifecycle';
 
@@ -53,4 +54,14 @@ export function shouldMarkSeenRemotely(
     notification?: NotificationSeenLike | null
 ): boolean {
     return getNotificationLifecycleBucket(notification?.type) !== 'system';
+}
+
+export function isUnreadInvite(
+    notification?: NotificationSeenLike | null
+): boolean {
+    return (
+        isInviteNotificationType(notification?.type) &&
+        notification?.seen !== true &&
+        !isNotificationExpired(notification)
+    );
 }

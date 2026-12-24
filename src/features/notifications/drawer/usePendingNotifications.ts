@@ -11,7 +11,7 @@ import {
 import { useMinuteNowMs } from '@/lib/useMinuteNowMs';
 import {
     queryPendingNotifications,
-    type NotificationCursor,
+    type NotificationListCursor,
     type NotificationRow
 } from '@/repositories/notificationPersistenceRepository';
 import {
@@ -34,8 +34,8 @@ export const PENDING_MAX_PAGES = 5;
 const EMPTY_REVISION: NotificationRow[] = [];
 type Response = Awaited<ReturnType<typeof queryPendingNotifications>>;
 type Page = {
-    before?: NotificationCursor;
-    after?: NotificationCursor;
+    before?: NotificationListCursor;
+    after?: NotificationListCursor;
     response: Response;
 };
 type PendingWindow = {

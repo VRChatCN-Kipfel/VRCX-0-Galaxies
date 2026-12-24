@@ -10,7 +10,7 @@ import {
 
 import {
     queryVrccNotifications,
-    type NotificationCursor,
+    type NotificationListCursor,
     type NotificationRow
 } from '@/repositories/notificationPersistenceRepository';
 import { subscribeNotificationHistoryReconcile } from '@/services/notificationHistoryReconcileService';
@@ -44,7 +44,7 @@ type History = {
 type Operation = 'latest' | 'older' | 'newer';
 function rowCursor(
     row: NotificationRow | undefined
-): NotificationCursor | undefined {
+): NotificationListCursor | undefined {
     if (!row || typeof row.id !== 'string' || !row.id) return undefined;
     // New backends provide the legal millisecond-key cursor separately from display text.
     const createdAt =
@@ -55,8 +55,8 @@ function rowCursor(
     return { createdAt, id: row.id };
 }
 function sameCursor(
-    a: NotificationCursor | undefined,
-    b: NotificationCursor | undefined
+    a: NotificationListCursor | undefined,
+    b: NotificationListCursor | undefined
 ) {
     return a?.id === b?.id && a?.createdAt === b?.createdAt;
 }
@@ -110,7 +110,7 @@ export function useVrccNotificationHistory(
     }, [userId, enabled, query, endpoint, scopeGeneration, epoch]);
     const generation = useRef(0);
     const pending = useRef(false);
-    const latest = useRef<NotificationCursor | undefined>(undefined);
+    const latest = useRef<NotificationListCursor | undefined>(undefined);
     const probe = useRef(0);
     const failedOperation = useRef<Operation>('latest');
     const publish = useCallback((value: History | null) => {
