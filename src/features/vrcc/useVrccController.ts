@@ -22,6 +22,10 @@ import {
     isCurrentNotificationScope,
     loadVrcNotificationsForCurrentUser
 } from '@/services/vrcNotificationService';
+import {
+    VRCC_CONNECTION_CHANGED_EVENT,
+    VRCC_NOTICES_CHANGED_EVENT
+} from '@/shared/constants/vrccEvents';
 import { useRuntimeStore } from '@/state/runtimeStore';
 import { useVrccUnreadStore } from '@/state/vrccUnreadStore';
 
@@ -52,18 +56,6 @@ import {
     type VrccUsage
 } from './vrccApi';
 import { countVrccUnread } from './vrccUnreadCount';
-
-/**
- * 后端提醒轮询发出的事件名，与 Rust 侧
- * `runtime-host-desktop::vrcc::VRCC_NOTICES_CHANGED_EVENT` 必须一致。
- */
-const VRCC_NOTICES_CHANGED_EVENT = 'vrccNoticesChanged';
-
-/**
- * 令牌被服务器判了失效（`404 gone`）、后端已经清掉它时发出的事件名，
- * 与 Rust 侧 `VRCC_CONNECTION_CHANGED_EVENT` 必须一致。
- */
-const VRCC_CONNECTION_CHANGED_EVENT = 'vrccConnectionChanged';
 
 /**
  * 同一种排序的地图榜多久内不重新请求。
@@ -1200,17 +1192,15 @@ export function useVrccController() {
     }, [state.connection?.star]);
 
     /**
-     * 卸载时清掉侧边栏的角标。
+     * 卸载时**不**清侧边栏的角标。
      *
-     * 只清数字不清连接态：玩家可能只是切到别的页面，连接仍然有效，角标在
-     * 下次进页面时会重新拉。真正断开连接时上面的 effect 已经推了 0。
+     * 早先这里 `reset()`：角标只有页面会写，切走之后数字停在原地没意义。
+     * 现在 `VrccUnreadBadgeHost` 常驻维护它（订阅后端的两个事件，读后台缓存
+     * 里的未读数），切走页面正好是它该继续工作的时候。清一次数字会让角标在
+     * 下一次事件之前凭空消失——而「离开页面之后来提醒」正是它要覆盖的场景。
+     *
+     * 真正断开连接时那条路径已经推了 0（上面的 effect，或宿主自己 reset）。
      */
-    useEffect(
-        () => () => {
-            useVrccUnreadStore.getState().reset();
-        },
-        []
-    );
 
     /**
      * 切页签。

@@ -18,6 +18,7 @@ import { CommunityThemeUpdateToastHost } from '@/features/themes/CommunityThemeU
 import { VrccAnnouncementHost } from '@/features/vrcc/VrccAnnouncementHost';
 import { VrccFirstRunHost } from '@/features/vrcc/VrccFirstRunHost';
 import { VrccHealthProbeHost } from '@/features/vrcc/VrccHealthProbeHost';
+import { VrccUnreadBadgeHost } from '@/features/vrcc/VrccUnreadBadgeHost';
 
 export function GlobalHosts() {
     return (
@@ -34,6 +35,7 @@ export function GlobalHosts() {
             <VrccAnnouncementHost />
             <VrccFirstRunHost />
             <VrccHealthProbeHost />
+            <VrccUnreadBadgeHost />
             <PostUpdateChangelogToastHost />
             <LaunchDialogHost />
             <PreviousInstancesDialogHost />
