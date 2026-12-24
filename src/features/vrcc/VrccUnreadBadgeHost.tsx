@@ -35,6 +35,13 @@ import { refreshVrccUnreadBadge } from './vrccUnreadBadge';
  * 角标是「这个账号有几件事没看」，换号后留着上一个人的数字是错的，而原先
  * 只有页面挂载/卸载才会清。这里挂在 `currentUserId` 上，登录、登出、换号都
  * 会重算一次——顺带也覆盖了「启动时后端已经恢复连接」的情况。
+ *
+ * ## 页面卸载时不再清数字
+ *
+ * `useVrccController` 早先卸载时 `reset()`：那时角标只有页面会写，切走之后
+ * 数字停在原地没有意义。现在这里常驻维护它，切走页面正好是它该继续工作的
+ * 时候——清一次会让角标在下一次事件之前凭空消失，而「离开页面之后来提醒」
+ * 正是本组件要覆盖的那个场景。断开连接仍由页面那条 effect 推 0。
  */
 export function VrccUnreadBadgeHost(): null {
     const currentUserId = useRuntimeStore((state) => state.auth.currentUserId);
