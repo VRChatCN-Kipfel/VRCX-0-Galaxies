@@ -22,6 +22,10 @@ import {
     isCurrentNotificationScope,
     loadVrcNotificationsForCurrentUser
 } from '@/services/vrcNotificationService';
+import {
+    VRCC_CONNECTION_CHANGED_EVENT,
+    VRCC_NOTICES_CHANGED_EVENT
+} from '@/shared/constants/vrccEvents';
 import { useRuntimeStore } from '@/state/runtimeStore';
 import { useVrccUnreadStore } from '@/state/vrccUnreadStore';
 
@@ -52,18 +56,6 @@ import {
     type VrccUsage
 } from './vrccApi';
 import { countVrccUnread } from './vrccUnreadCount';
-
-/**
- * 后端提醒轮询发出的事件名，与 Rust 侧
- * `runtime-host-desktop::vrcc::VRCC_NOTICES_CHANGED_EVENT` 必须一致。
- */
-const VRCC_NOTICES_CHANGED_EVENT = 'vrccNoticesChanged';
-
-/**
- * 令牌被服务器判了失效（`404 gone`）、后端已经清掉它时发出的事件名，
- * 与 Rust 侧 `VRCC_CONNECTION_CHANGED_EVENT` 必须一致。
- */
-const VRCC_CONNECTION_CHANGED_EVENT = 'vrccConnectionChanged';
 
 /**
  * 同一种排序的地图榜多久内不重新请求。
@@ -1198,19 +1190,6 @@ export function useVrccController() {
         resetModelDetailCache();
         resetModelCoverCache();
     }, [state.connection?.star]);
-
-    /**
-     * 卸载时清掉侧边栏的角标。
-     *
-     * 只清数字不清连接态：玩家可能只是切到别的页面，连接仍然有效，角标在
-     * 下次进页面时会重新拉。真正断开连接时上面的 effect 已经推了 0。
-     */
-    useEffect(
-        () => () => {
-            useVrccUnreadStore.getState().reset();
-        },
-        []
-    );
 
     /**
      * 切页签。

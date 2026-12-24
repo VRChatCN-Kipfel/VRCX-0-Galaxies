@@ -82,6 +82,8 @@ struct MemoryStore {
     outcome: Mutex<VrccCredentialState>,
     /// 「首连引导讲到哪一步」。同样按账号，和凭据互不影响。
     guidance: Mutex<VrccGuidanceState>,
+    /// 「上次轮询停在哪」。和令牌分开：`clear` 不动它，这也是真仓库的行为。
+    position: Mutex<Option<StoredPollPosition>>,
 }
 
 impl MemoryStore {
@@ -106,6 +108,10 @@ impl MemoryStore {
 
     fn guidance(&self) -> VrccGuidanceState {
         *self.guidance.lock().unwrap()
+    }
+
+    fn position(&self) -> Option<StoredPollPosition> {
+        *self.position.lock().unwrap()
     }
 }
 
@@ -145,6 +151,15 @@ impl VrccTokenStore for MemoryStore {
         *self.guidance.lock().unwrap() = state;
         Ok(())
     }
+
+    fn load_poll_position(&self) -> Result<Option<StoredPollPosition>> {
+        Ok(self.position())
+    }
+
+    fn save_poll_position(&self, cursor: i64, at_ms: i64) -> Result<()> {
+        *self.position.lock().unwrap() = Some(StoredPollPosition { cursor, at_ms });
+        Ok(())
+    }
 }
 
 /// 假网络端口：只记录调用、按需返回预设结果。
@@ -173,6 +188,8 @@ pub(super) struct FakeRemote {
     unread: Mutex<Option<VrccUnread>>,
     /// 记录 `note_poll` 收到的参数。
     notes_polled: Mutex<Vec<(Option<i64>, Option<i64>)>>,
+    /// 记录 `resume_poll` 收到的游标。
+    resumed: Mutex<Vec<i64>>,
     /// 记录 `device_code` 收到的 `scope`。
     device_code_scopes: Mutex<Vec<Option<String>>>,
     /// `device_token` 成功时返回的令牌；没设就按传输失败处理。
@@ -680,7 +697,18 @@ impl VrccRemote for FakeRemote {
             return false;
         }
         self.notes_polled.lock().unwrap().push((cursor, every_secs));
+        // 和真会话一样，游标就存在连接状态里：应用层靠读它判断「有没有前进」。
+        if let Some(cursor) = cursor {
+            self.connection.lock().unwrap().notifications_cursor = Some(cursor);
+        }
         true
+    }
+    fn resume_poll(&self, cursor: i64) {
+        self.resumed.lock().unwrap().push(cursor);
+        let mut connection = self.connection.lock().unwrap();
+        if connection.connected {
+            connection.notifications_cursor = Some(cursor);
+        }
     }
     fn window_limit(&self) -> i64 {
         120
@@ -854,6 +882,107 @@ async fn a_poll_that_returns_after_the_session_changed_does_not_write_the_cursor
 
     service.poll_notifications().await.expect("请求本身成功");
     assert!(remote.notes_polled.lock().unwrap().is_empty());
+}
+
+/// 存下来的轮询位置能不能接，只看它有多旧。
+#[test]
+fn only_a_recent_poll_position_is_resumed() {
+    let now = 1_700_000_000_000;
+    let day = 24 * 60 * 60 * 1000;
+    let position = |at_ms| Some(StoredPollPosition { cursor: 42, at_ms });
+
+    // 没有记录：从头开始。
+    assert_eq!(resumable_cursor(None, now), None);
+    // 刚退出就重启：接着上次的位置问。
+    assert_eq!(
+        resumable_cursor(position(now - 1000).as_ref(), now),
+        Some(42)
+    );
+    // 超过一天：接不回任何东西，宁可重新取一次位置。
+    assert_eq!(
+        resumable_cursor(position(now - day - 1).as_ref(), now),
+        None
+    );
+    // 系统时间被拨回去，位置落在未来但离得近：照样能接。
+    assert_eq!(
+        resumable_cursor(position(now + 1000).as_ref(), now),
+        Some(42)
+    );
+    // 未来的时间戳离得太远（写坏了）：不接，否则它永远「刚存过」。
+    assert_eq!(
+        resumable_cursor(position(now + day + 1).as_ref(), now),
+        None
+    );
+}
+
+/// 重启后接着上次的位置问；位置太旧就重新取一次。
+#[test]
+fn a_restart_resumes_the_stored_poll_position() {
+    let store = MemoryStore::with(StoredCredential {
+        token: "tok".into(),
+        ..Default::default()
+    });
+    store
+        .save_poll_position(42, 1_700_000_000_000 - 60_000)
+        .unwrap();
+    let remote = FakeRemote::new();
+    let _service = VrccService::new(store.clone(), remote.clone());
+    assert_eq!(*remote.resumed.lock().unwrap(), vec![42]);
+    assert_eq!(remote.connection().notifications_cursor, Some(42));
+
+    // 一天多以前的位置：不接。
+    store
+        .save_poll_position(42, 1_700_000_000_000 - 25 * 60 * 60 * 1000)
+        .unwrap();
+    let remote = FakeRemote::new();
+    let _service = VrccService::new(store, remote.clone());
+    assert!(remote.resumed.lock().unwrap().is_empty());
+    assert_eq!(remote.connection().notifications_cursor, None);
+}
+
+/// 轮询后把位置记下来；游标没前进时不重写。
+#[tokio::test]
+async fn polling_records_where_it_stopped_and_ignores_an_unchanged_cursor() {
+    let store = MemoryStore::with(StoredCredential {
+        token: "tok".into(),
+        ..Default::default()
+    });
+    // 一分钟前停在 9。这个位置还没过期，构造会话时会接回来。
+    let resumed_at = 1_700_000_000_000 - 60_000;
+    store.save_poll_position(9, resumed_at).unwrap();
+    let remote = FakeRemote::new();
+    let service = VrccService::new(store.clone(), remote.clone());
+
+    // 服务端每轮都回显同一个游标：没有新提醒，记录不该被每分钟重写一遍。
+    remote.set_notifications(VrccNotifications {
+        last: Some(9),
+        every: Some(60),
+        ..Default::default()
+    });
+    service.poll_notifications().await.expect("轮询成功");
+    assert_eq!(
+        store.position(),
+        Some(StoredPollPosition {
+            cursor: 9,
+            at_ms: resumed_at
+        }),
+        "游标没前进就不该重写位置"
+    );
+
+    // 来了新的：位置跟着前进。
+    remote.set_notifications(VrccNotifications {
+        last: Some(12),
+        every: Some(60),
+        ..Default::default()
+    });
+    service.poll_notifications().await.expect("轮询成功");
+    assert_eq!(
+        store.position(),
+        Some(StoredPollPosition {
+            cursor: 12,
+            at_ms: remote.now_millis()
+        })
+    );
 }
 
 /// `me/unread` 在路上时换了号：回来的未读数不能留给新账号。
@@ -1092,6 +1221,14 @@ impl VrccTokenStore for AccountStore {
     fn save_guidance(&self, state: VrccGuidanceState) -> Result<()> {
         self.current()
             .map_or(Ok(()), |store| store.save_guidance(state))
+    }
+    fn load_poll_position(&self) -> Result<Option<StoredPollPosition>> {
+        self.current()
+            .map_or(Ok(None), |store| store.load_poll_position())
+    }
+    fn save_poll_position(&self, cursor: i64, at_ms: i64) -> Result<()> {
+        self.current()
+            .map_or(Ok(()), |store| store.save_poll_position(cursor, at_ms))
     }
 }
 

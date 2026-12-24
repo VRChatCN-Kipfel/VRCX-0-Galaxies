@@ -975,18 +975,41 @@ pub struct VrccNotificationItem {
 }
 
 /// `GET /me/notifications`：带增量游标的轮询接口。
+///
+/// 官方把它叫「心跳」，它**不是**历史同步：
+///
+/// - 不带 `since` 时只给 `last` 与 `dot`，`items` 是空数组（不重放历史）；
+/// - 带上一次的 `last` 后，只给 `since` 之后的新提醒，**最多 5 条**（旧的在前），
+///   且只保留最近 24 小时；
+/// - 同一授权两次请求间隔不得少于 25 秒，否则 `429 too_soon`。
+///
+/// 所以「离线期间漏掉的那些」最多只能补回 5 条，中间的直接跳过——`last` 回的是
+/// 当前最新的提醒编号，不是「本次返回的最后一条」。
 #[derive(Clone, Debug, Default, Deserialize, Serialize, specta::Type)]
 #[serde(rename_all = "camelCase")]
 pub struct VrccNotifications {
-    /// 下一次轮询要回传的游标。
+    /// 下一次轮询要回传的游标（当前最新的提醒编号）。
     #[serde(default)]
     pub last: Option<i64>,
+    /// 本次的新提醒，最多 5 条，按时间从旧到新。
     #[serde(default)]
     pub items: Vec<VrccNotificationItem>,
     /// 官方建议的轮询间隔（秒），通常 60。
     #[serde(default)]
     pub every: Option<i64>,
-    /// 未读角标数。
+    /// 「星轨相交」里尚未查看的新人数，官方说「可用于显示红点」。
+    ///
+    /// **本客户端故意不用它，原因不是没看到，而是它和 [`VrccUnread::cross`]
+    /// 是同一个量**，而后者已经在同一个轮询周期里问到了：`/me/unread` 与
+    /// `/me/notifications` 要的是同一项 `notifications` 权限，一轮里各问一次，
+    /// `cross` 已经是最新的。再拿 `dot` 去填一个「红点」只会出现两个数字不一致
+    /// 的机会（两者刷新时刻不同）。
+    ///
+    /// 曾经这里写的是「未读角标数」——那是错的，照它写会把星轨相交的人数当成
+    /// 提醒未读数用。改回这个说法的依据是官方 `openapi.yaml` 对该字段的描述。
+    ///
+    /// 响应里还有一个 `latest`（对方自家 VRCX 脚本的版本号），**刻意不建模**：
+    /// 官方写明「别的客户端用不到」。
     #[serde(default)]
     pub dot: Option<i64>,
 }

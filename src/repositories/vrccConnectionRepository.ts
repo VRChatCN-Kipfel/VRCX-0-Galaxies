@@ -8,6 +8,7 @@ import { scopeGrants } from '@/lib/vrccScope';
 import { commands } from '@/platform/tauri/bindings';
 import type { VrccConnectionSnapshot } from '@/platform/tauri/bindings';
 import { tauriClient } from '@/platform/tauri/client';
+import { VRCC_CONNECTION_CHANGED_EVENT } from '@/shared/constants/vrccEvents';
 
 /**
  * 当前的星遇同频连接。**本地调用**：读的是后端内存里的会话快照，不走网络、
@@ -32,12 +33,6 @@ export function vrccConnectionQueryOptions() {
         refetchOnWindowFocus: false
     });
 }
-
-/**
- * 后端在令牌被判失效等时机发出的「连接变了」事件，与
- * `VRCC_CONNECTION_CHANGED_EVENT`（Rust 侧）必须一致。
- */
-const VRCC_CONNECTION_CHANGED_EVENT = 'vrccConnectionChanged';
 
 /**
  * 个人数据查询键里的账号标识。

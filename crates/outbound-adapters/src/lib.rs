@@ -119,7 +119,7 @@ pub use vrcc_notices::{
     mark_vrcc_notice_rows_seen_up_to, upsert_vrcc_notice_row, write_vrcc_notice_batch,
 };
 pub use vrcc_remote::VrccRemoteAdapter;
-pub use vrcc_token::{LocalVrccTokenStore, StoredVrccCredential};
+pub use vrcc_token::{LocalVrccTokenStore, StoredPollPosition, StoredVrccCredential};
 pub use vrchat_api_remote::VrchatApiRemote;
 pub use vrchat_config::VrchatConfigAdapter;
 pub use vrchat_request::VrchatRequestAdapter;

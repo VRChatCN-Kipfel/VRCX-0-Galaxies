@@ -10,15 +10,8 @@ import {
     openVrcNotificationCenter,
     setVrcNotificationCenterOpen
 } from '@/services/vrcNotificationService';
+import { VRCC_NOTICES_CHANGED_EVENT } from '@/shared/constants/vrccEvents';
 import { openVrccTab, type VrccTabTarget } from '@/shared/utils/vrccNavigation';
-
-/**
- * 后端把提醒写进通知中心后发出的信号。
- *
- * 与 Rust 侧 `runtime-host-desktop::vrcc::VRCC_NOTICES_CHANGED_EVENT` 必须一致。
- * 事件本身不带正文（玩家内容不经手事件层），这里只当作「该重新读一次」。
- */
-const VRCC_NOTICES_CHANGED_EVENT = 'vrccNoticesChanged';
 
 /**
  * 提醒在统一通知中心的星遇来源打开；其他页签仍跳到星遇页面。
