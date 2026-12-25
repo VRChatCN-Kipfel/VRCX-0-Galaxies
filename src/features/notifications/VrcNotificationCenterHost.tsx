@@ -1,8 +1,16 @@
-import { BellIcon, CheckCheckIcon, RefreshCcwIcon, XIcon } from 'lucide-react';
+import {
+    BellIcon,
+    CheckCheckIcon,
+    HistoryIcon,
+    MoreHorizontalIcon,
+    RefreshCcwIcon,
+    XIcon
+} from 'lucide-react';
 import { useEffect, useState } from 'react';
 import { useTranslation } from 'react-i18next';
 
 import { InviteMessageDialog } from '@/components/dialogs/InviteMessageDialog';
+import { invalidateGroupJoinRequestCount } from '@/components/hosts/tools-dialogs/group-moderation/useGroupJoinRequestCounts';
 import { BoopReplyDialog } from '@/features/notifications/components/NotificationViewParts';
 import { NotificationDrawerList } from '@/features/notifications/drawer/NotificationDrawerList';
 import { NotificationActionPendingContext } from '@/features/notifications/notificationActionPending';
@@ -17,6 +25,7 @@ import { preserveAppTitleBarOnOpenChange } from '@/lib/overlayTitlebar';
 import { cn } from '@/lib/utils';
 import { openWorldDialog } from '@/services/dialogService';
 import { markAllNotificationsSeenWithFeedback } from '@/services/notificationMarkAllSeenService';
+import { recordToolOpen } from '@/services/telemetry/telemetryToolUsage';
 import { toast } from '@/services/toastService';
 import {
     markVrccRecentRead,
@@ -33,6 +42,13 @@ import {
 } from '@/state/vrcNotificationStore';
 import { Badge } from '@/ui/shadcn/badge';
 import { Button } from '@/ui/shadcn/button';
+import {
+    DropdownMenu,
+    DropdownMenuContent,
+    DropdownMenuGroup,
+    DropdownMenuItem,
+    DropdownMenuTrigger
+} from '@/ui/shadcn/dropdown-menu';
 import {
     Sheet,
     SheetClose,
@@ -147,9 +163,8 @@ export function VrcNotificationCenterHost() {
      * 抽屉一打开就把星遇的通知中心拉一次。
      *
      * 五分钟前端节流在 `syncVrccNotesIfDue` 里面，后端也已有接口限流。
-     * 完整路径读取 recent（每日 1000 次）、notes（独立每日 1000 次）及 unread
-     * （独立每日 1500 次），实际发送还受缓存、限流和错误影响。
-     * 同步结束后重读本地通知表；手动刷新跳过前端节流，但不跳过后端限流。
+     * 拉取 notes 和 unread 后重读本地通知表。手动刷新跳过前端节流，
+     * 仍受后端限流约束。
      */
     useEffect(() => {
         if (!isCenterOpen) {
@@ -159,6 +174,24 @@ export function VrcNotificationCenterHost() {
             console.warn('[vrcc] notification sync failed:', error)
         );
     }, [isCenterOpen]);
+
+    function refresh() {
+        if (centerSource === 'vrcc') {
+            void runVrccAction(() => syncVrccNotesIfDue(true));
+            return;
+        }
+        refreshVrcNotificationsForCurrentUser().catch((error: unknown) => {
+            toast.add({
+                type: 'error',
+                title: userFacingErrorMessage(
+                    error,
+                    t(
+                        'host.vrc_notification_center.toast.failed_to_refresh_notifications'
+                    )
+                )
+            });
+        });
+    }
 
     function handleOpenChange(open: boolean) {
         if (!open) {
@@ -180,6 +213,13 @@ export function VrcNotificationCenterHost() {
                 notification?.details?.worldName ||
                 ''
         });
+    }
+
+    function openGroupModeration(groupId: string) {
+        handleOpenChange(false);
+        void invalidateGroupJoinRequestCount(groupId);
+        recordToolOpen('group-moderation');
+        window.location.hash = `#/tools/group-moderation/${groupId}`;
     }
 
     function navigateToTable() {
@@ -224,86 +264,89 @@ export function VrcNotificationCenterHost() {
                                 ) : null}
                             </SheetTitle>
                             <div className="flex items-center gap-0.5">
-                                {isMarkingAllSeen ? (
-                                    <span className="text-muted-foreground mr-1 text-xs tabular-nums">
-                                        {markAllSeenDone} / {markAllSeenTotal}
-                                    </span>
-                                ) : null}
-                                <Tooltip>
-                                    <TooltipTrigger
-                                        render={
-                                            <Button
-                                                type="button"
-                                                variant="ghost"
-                                                size="icon-sm"
-                                                aria-label={markAllSeenLabel}
-                                                disabled={!canMarkAllSeen}
-                                                onClick={markAllRead}
-                                            >
-                                                {isMarkingAllSeen ? (
-                                                    <Spinner data-icon="inline-start" />
-                                                ) : (
-                                                    <CheckCheckIcon data-icon="inline-start" />
-                                                )}
-                                            </Button>
-                                        }
-                                    />
-                                    <TooltipContent>
-                                        {markAllSeenLabel}
-                                    </TooltipContent>
-                                </Tooltip>
-                                <Tooltip>
-                                    <TooltipTrigger
-                                        render={
-                                            <Button
-                                                type="button"
-                                                variant="ghost"
-                                                size="icon-sm"
-                                                aria-label={t(
-                                                    'view.notification.refresh_tooltip'
-                                                )}
+                                <Button
+                                    type="button"
+                                    variant="ghost"
+                                    size="sm"
+                                    aria-label={markAllSeenLabel}
+                                    disabled={
+                                        !canMarkAllSeen || isMarkingAllSeen
+                                    }
+                                    onClick={markAllRead}
+                                    className="mr-1"
+                                >
+                                    {isMarkingAllSeen ? (
+                                        <>
+                                            <Spinner data-icon="inline-start" />
+                                            <span className="tabular-nums">
+                                                {markAllSeenDone} /{' '}
+                                                {markAllSeenTotal}
+                                            </span>
+                                        </>
+                                    ) : (
+                                        <>
+                                            <CheckCheckIcon data-icon="inline-start" />
+                                            {markAllSeenLabel}
+                                        </>
+                                    )}
+                                </Button>
+                                <DropdownMenu>
+                                    <Tooltip>
+                                        <TooltipTrigger
+                                            render={
+                                                <DropdownMenuTrigger
+                                                    render={
+                                                        <Button
+                                                            type="button"
+                                                            variant="ghost"
+                                                            size="icon-sm"
+                                                            aria-label={t(
+                                                                'side_panel.notification_center.more_actions'
+                                                            )}
+                                                        >
+                                                            {loadStatus ===
+                                                            'running' ? (
+                                                                <Spinner data-icon="inline-start" />
+                                                            ) : (
+                                                                <MoreHorizontalIcon data-icon="inline-start" />
+                                                            )}
+                                                        </Button>
+                                                    }
+                                                />
+                                            }
+                                        />
+                                        <TooltipContent>
+                                            {t(
+                                                'side_panel.notification_center.more_actions'
+                                            )}
+                                        </TooltipContent>
+                                    </Tooltip>
+                                    <DropdownMenuContent
+                                        align="end"
+                                        className="w-48"
+                                    >
+                                        <DropdownMenuGroup>
+                                            <DropdownMenuItem
                                                 disabled={
                                                     loadStatus === 'running' ||
                                                     vrccBusy
                                                 }
-                                                onClick={() => {
-                                                    if (
-                                                        centerSource === 'vrcc'
-                                                    ) {
-                                                        void runVrccAction(() =>
-                                                            syncVrccNotesIfDue(
-                                                                true
-                                                            )
-                                                        );
-                                                        return;
-                                                    }
-                                                    refreshVrcNotificationsForCurrentUser().catch(
-                                                        (error: unknown) => {
-                                                            toast.add({
-                                                                type: 'error',
-                                                                title: userFacingErrorMessage(
-                                                                    error,
-                                                                    t(
-                                                                        'host.vrc_notification_center.toast.failed_to_refresh_notifications'
-                                                                    )
-                                                                )
-                                                            });
-                                                        }
-                                                    );
-                                                }}
+                                                onClick={refresh}
                                             >
-                                                {loadStatus === 'running' ? (
-                                                    <Spinner data-icon="inline-start" />
-                                                ) : (
-                                                    <RefreshCcwIcon data-icon="inline-start" />
+                                                <RefreshCcwIcon data-icon="inline-start" />
+                                                {t('common.actions.refresh')}
+                                            </DropdownMenuItem>
+                                            <DropdownMenuItem
+                                                onClick={navigateToTable}
+                                            >
+                                                <HistoryIcon data-icon="inline-start" />
+                                                {t(
+                                                    'side_panel.notification_center.view_history'
                                                 )}
-                                            </Button>
-                                        }
-                                    />
-                                    <TooltipContent>
-                                        {t('view.notification.refresh_tooltip')}
-                                    </TooltipContent>
-                                </Tooltip>
+                                            </DropdownMenuItem>
+                                        </DropdownMenuGroup>
+                                    </DropdownMenuContent>
+                                </DropdownMenu>
                                 <SheetClose
                                     render={
                                         <Button
@@ -321,13 +364,30 @@ export function VrcNotificationCenterHost() {
                             </div>
                         </div>
                         {detail ? (
-                            <div className="text-muted-foreground text-xs">
-                                {userFacingErrorMessage(
-                                    detail,
-                                    t(
-                                        'view.notifications.toast.failed_to_load_notifications'
-                                    )
-                                )}
+                            <div className="text-muted-foreground flex flex-wrap items-center gap-x-1 text-xs">
+                                <span>
+                                    {userFacingErrorMessage(
+                                        detail,
+                                        t(
+                                            'view.notifications.toast.failed_to_load_notifications'
+                                        )
+                                    )}
+                                </span>
+                                {loadStatus === 'error' ? (
+                                    <Button
+                                        type="button"
+                                        variant="ghost"
+                                        size="xs"
+                                        className="shrink-0"
+                                        onClick={() => {
+                                            refreshVrcNotificationsForCurrentUser().catch(
+                                                () => {}
+                                            );
+                                        }}
+                                    >
+                                        {t('common.action.retry')}
+                                    </Button>
+                                ) : null}
                             </div>
                         ) : null}
                         {markAllSeenBar.isVisible ? (
@@ -393,6 +453,7 @@ export function VrcNotificationCenterHost() {
                                 onHideNotification: hideNotification,
                                 onDeleteNotification: deleteNotification,
                                 onMarkSeen: markSeen,
+                                onOpenGroupModeration: openGroupModeration,
                                 onJoinQueueReady: joinQueueReady
                             }}
                             onNavigateToTable={navigateToTable}

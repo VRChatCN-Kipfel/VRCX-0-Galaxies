@@ -222,7 +222,10 @@ export async function queryNotifications({
     const normalizedFilters = normalizeNotificationFilters(filters);
     const isVrcc = source === VRCC_NOTIFICATION_SOURCE.source;
     const [maxTableSize, searchLimit] = await Promise.all([
-        configRepository.getInt('maxTableSize_v2', NOTIFICATION_LIST_LOAD_LIMIT),
+        configRepository.getInt(
+            'maxTableSize_v2',
+            NOTIFICATION_LIST_LOAD_LIMIT
+        ),
         configRepository.getInt('searchLimit', 50000)
     ]);
     const isSearchOrFiltered =

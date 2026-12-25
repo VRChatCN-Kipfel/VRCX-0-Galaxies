@@ -180,6 +180,7 @@ it('review5: List preserves old-page scroll on arrival and returns to latest onl
                 onHideNotification: noop,
                 onJoinQueueReady: noop,
                 onMarkSeen: noop,
+                onOpenGroupModeration: noop,
                 onSendInviteResponseWithMessage: noop,
                 onSendNotificationResponse: noop
             }}

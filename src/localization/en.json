@@ -56,6 +56,9 @@
         "mutual_friends_title": "See how your friends are connected",
         "mutual_friends_description": "Load mutual friends to build a map of the communities in your friends list.",
         "load_mutual_friends": "Load mutual friends",
+        "mutual_friends_sharing_off_title": "Mutual friend sharing is off",
+        "mutual_friends_sharing_off_description": "This map needs mutual friend sharing. When it is on, others can also see the friends they have in common with you.",
+        "turn_on_mutual_friends_sharing": "Turn on sharing",
         "gallery_images_title": "No images here yet",
         "gallery_images_description": "Images you upload to VRChat will appear here.",
         "inventory_title": "No inventory items yet",
@@ -891,6 +894,7 @@
         "confirm": "Turn on",
         "close": "Close",
         "turn_off": "Turn off Game Isolation",
+        "switch_to_account": "Switch to {name}",
         "toast_on": "Game Isolation turned on",
         "toast_off": "Game Isolation turned off",
         "toast_off_running": "Game Isolation turned off · Recording resumes from the next room",
@@ -1006,6 +1010,8 @@
         "settings": "Settings",
         "expand_nav": "Expand Navigation",
         "collapse_nav": "Collapse Navigation",
+        "pin_nav": "Pin Navigation",
+        "unpin_nav": "Unpin Navigation",
         "toggle_theme": "Toggle Theme"
     },
     "vrcc": {
@@ -1334,6 +1340,7 @@
         "update_downloading": "Downloading",
         "update_downloaded": "Restart",
         "mark_all_read": "Mark All as Read",
+        "peek_on_hover": "Expand on Hover When Collapsed",
         "edit_dashboard": "Edit Dashboard",
         "delete_dashboard": "Delete Dashboard",
         "custom_nav": {
@@ -1728,6 +1735,7 @@
         "notification_center": {
             "title": "Notification Center",
             "view_more": "View More",
+            "view_history": "View notification history",
             "mark_all_read": "Mark all read",
             "mark_current_source_read": "Mark current source as read locally",
             "marking_current_source_read": "Marking current source…",
@@ -1736,6 +1744,7 @@
             "marking_all_read": "Marking as read…",
             "mark_read_failed": "Couldn't sync to VRChat",
             "mark_as_read": "Mark as read",
+            "clear": "Clear",
             "more_actions": "More actions",
             "join_now": "Join now",
             "group_action": "Needs Action",
@@ -2103,7 +2112,8 @@
                 "self": "Me",
                 "date_range": "Date range",
                 "start": "Start",
-                "end": "End"
+                "end": "End",
+                "last_seen": "Last seen {date}"
             },
             "action": {
                 "open_full": "Open full instance history"
@@ -2499,7 +2509,8 @@
                 "ignore": "Ignore",
                 "delete_log": "Delete notification",
                 "decline_with_message": "Decline with message",
-                "open_vrcc": "Open Orbitune"
+                "open_vrcc": "Open Orbitune",
+                "open_moderation": "Open moderation"
             },
             "filters": {
                 "requestInvite": "Request Invite",
@@ -3456,6 +3467,9 @@
                 "heart_rate": {
                     "title": "Heart rate",
                     "connect": "Connect",
+                    "source": "Source",
+                    "source_bluetooth": "Bluetooth",
+                    "source_pulsoid": "Pulsoid",
                     "off": "Not connected",
                     "unavailable": "No Bluetooth found on this computer, or it's turned off",
                     "waiting": "Waiting for {device}…",
@@ -3464,12 +3478,25 @@
                     "no_reading": "Connected to {device} · no reading",
                     "incompatible": "That device doesn't share heart rate. Connect again to pick another one.",
                     "permission_denied": "Bluetooth access is blocked. Allow it in your system settings, then connect again.",
+                    "pulsoid_unauthorized": "Your Pulsoid sign-in is no longer valid. Sign in again.",
                     "device": "heart rate device",
                     "hint": "To show it in the chatbox, insert {variable} into a status line.",
                     "save_failed": "Couldn't save heart rate settings.",
                     "send_parameters": "Send to avatar parameters",
                     "send_parameters_hint": "By default sends HR and isHRBeat (Pulsoid and many Booth prefabs) plus VRCOSC's VRCOSC/Heartrate parameters. Only while Send to VRChat is on.",
                     "devices": "Works with standard Bluetooth heart rate devices: chest straps and armbands, Garmin, COROS, Huawei, Amazfit, Xiaomi Smart Band 10 and more. Turn on heart rate broadcast on the device. Some devices connect to only one thing at a time, so your phone app may disconnect.",
+                    "pulsoid_devices": "Reads your heart rate from Pulsoid, so devices that work with the Pulsoid app also work here, including Apple Watch and Galaxy Watch. Keep Pulsoid open and sending your heart rate.",
+                    "pulsoid_account": "Pulsoid account",
+                    "pulsoid_sign_in": "Sign in to Pulsoid",
+                    "pulsoid_sign_in_again": "Sign in again",
+                    "pulsoid_sign_in_hint": "Sign in and allow access in your browser. Heart rate connects automatically afterwards.",
+                    "pulsoid_signed_in_hint": "Signed in. Sign in again to switch accounts.",
+                    "pulsoid_signing_in": "Allow access on the Pulsoid page in your browser…",
+                    "pulsoid_sign_in_denied": "Access to Pulsoid wasn't allowed.",
+                    "pulsoid_sign_in_expired": "Pulsoid sign-in timed out. Try again.",
+                    "pulsoid_sign_in_failed": "Couldn't sign in to Pulsoid.",
+                    "pulsoid_open_again": "Open the page again",
+                    "pulsoid_sign_out": "Sign out",
                     "parameters": {
                         "title": "Avatar parameters",
                         "description": "Choose which avatar parameters receive your heart rate. Separate several names with commas; leave a field empty to stop sending it.",
@@ -3540,7 +3567,12 @@
                 "interaction": {
                     "header": "Interaction",
                     "auto_decline_friend_requests": "Auto-decline friend requests from people you've never met",
-                    "auto_decline_friend_requests_description": "Declines a friend request when VRCX-0's game log has no record of you ever being in the same instance as the sender. Encounters from before you used VRCX-0, or while the game log was off, aren't recorded, so someone you have met may still be declined."
+                    "auto_decline_friend_requests_description": "Declines a friend request when VRCX-0's game log has no record of you ever being in the same instance as the sender. Encounters from before you used VRCX-0, or while the game log was off, aren't recorded, so someone you have met may still be declined.",
+                    "auto_decline_group_invites": "Auto-decline group invites",
+                    "auto_decline_group_invites_description": "Declines group invites as they arrive, the same as pressing Decline in VRChat. Invites received while VRCX-0 isn't running are left alone.",
+                    "auto_decline_group_invites_off": "Off",
+                    "auto_decline_group_invites_non_friends": "From non-friends",
+                    "auto_decline_group_invites_everyone": "From everyone"
                 },
                 "favorites": {
                     "header": "Favorites"
@@ -3620,7 +3652,11 @@
             "interface": {
                 "navigation": {
                     "header": "Navigation",
-                    "show_new_dashboard_button": "Show New Dashboard Button"
+                    "show_new_dashboard_button": "Show New Dashboard Button",
+                    "collapse_mode": "Collapsed Navigation",
+                    "collapse_mode_hover": "Expand on Hover",
+                    "collapse_mode_icons": "Icons Only",
+                    "collapse_mode_description": "Expand on Hover: resting the pointer on the icon bar shows the full navigation, and the bottom button pins or unpins it. Icons Only: only icons are shown, and the bottom button expands or collapses the navigation."
                 },
                 "lists_tables": {
                     "header": "Lists & Tables"
@@ -3982,6 +4018,8 @@
                         "notification_filters": "Desktop Notification Filters",
                         "desktop_notification_while_afk": "Show Notifications While AFK",
                         "notification_sound": "Notification Sound",
+                        "queue_ready_sound_follows_notification_sound": "Instance Queue Ready Sound Follows Notification Sound",
+                        "queue_ready_sound_follows_notification_sound_description": "When off, Instance Queue Ready notifications always play their own sound.",
                         "friend_icons": "Show Friend Icons"
                     },
                     "desktop_widget": {
@@ -5019,16 +5057,28 @@
             "title": "My Groups",
             "description": "Manage the groups you joined: their in-game order, who sees them on your profile, and which ones to leave.",
             "group_count": "{count} group(s)",
-            "edit_mode": "Edit",
-            "exit_edit_mode": "Done",
+            "group_by": "Group by",
+            "group_by_ownership": "By ownership",
+            "group_by_visibility": "By visibility",
+            "reorder_mode": "Reorder",
+            "reorder_done": "Done",
+            "reorder_title": "Set the in-game order",
             "section_own": "Owned Groups",
             "section_joined": "Joined Groups",
+            "section_visible": "Shown to Everyone",
+            "section_friends": "Shown to Friends",
+            "section_hidden": "Hidden",
             "section_pending": "Invitations & Requests",
             "section_blocked": "Blocked Groups",
-            "order_hint": "Drag groups to set the order VRChat shows them in.",
+            "order_hint": "Drag groups or move them to the top or bottom. Changes are saved when you click Done.",
+            "order_search_hint": "While searching, groups can only be moved to the top or bottom.",
+            "move_to_top": "Move to top",
+            "move_to_bottom": "Move to bottom",
+            "drag_handle": "Drag to reorder {name}",
             "order_game_running": "VRChat is running. Order changes may be overwritten when the game exits.",
             "order_unavailable": "Group order is unavailable: {reason}",
             "order_unavailable_reason_fallback": "VRChat preferences cannot be read on this system.",
+            "order_load_failed": "Failed to read the in-game group order.",
             "order_save_failed": "Failed to save the in-game group order.",
             "row_actions": "Group actions",
             "leave": "Leave",
@@ -5099,6 +5149,7 @@
             "run_error_failed": "The app could not be started.",
             "stop_locked_steam": "Launched by Steam; VRCX-0 can’t close it.",
             "stop_locked_admin": "Runs as administrator; VRCX-0 can’t close it.",
+            "stop_locked_macos_app": "Opened by macOS; VRCX-0 can’t close it.",
             "remove_app": "Remove app",
             "remove_confirm": "Remove {name} from App Launcher?",
             "name_required": "Name is required",
@@ -5245,6 +5296,7 @@
                 "instance_age_restricted": "Restricted",
                 "instance_age_restricted_tooltip": "In an age-restricted instance",
                 "show_mutual_friends": "Show Mutual Friends",
+                "show_age_verification": "Show Age Verification",
                 "show_discord_connections": "Show Discord Connections"
             },
             "groups": {
@@ -5409,6 +5461,7 @@
                 "avatar_cloning_setting_updated": "Avatar cloning setting updated",
                 "booping_setting_updated": "Booping setting updated",
                 "shared_connections_setting_updated": "Shared connections setting updated",
+                "age_verification_setting_updated": "Age verification setting updated",
                 "discord_connections_setting_updated": "Discord connections setting updated",
                 "report_sent": "Report sent",
                 "profile_details_updated": "Profile details updated",
@@ -5451,6 +5504,7 @@
                 "failed_to_update_avatar_cloning_setting": "Failed to update avatar cloning setting",
                 "failed_to_update_booping_setting": "Failed to update booping setting",
                 "failed_to_update_shared_connections_setting": "Failed to update shared connections setting",
+                "failed_to_update_age_verification_setting": "Failed to update age verification setting",
                 "failed_to_update_discord_connections_setting": "Failed to update Discord connections setting",
                 "failed_to_update_badge": "Failed to update badge",
                 "failed_to_unfriend_user": "Failed to unfriend user",
@@ -5649,6 +5703,8 @@
                 "copy_vrcx_url": "Copy Share Link",
                 "youtube_preview": "YouTube Preview",
                 "author_tags": "Author Tags",
+                "ai_tags": "AI tags",
+                "ai_disclosure": "AI disclosure",
                 "players": "Players",
                 "favorites": "Favorites",
                 "visits": "Visits",
@@ -6437,6 +6493,8 @@
             "pronouns_placeholder": "Enter your pronouns"
         },
         "new_instance": {
+            "details": "Instance Details",
+            "details_empty": "Not set",
             "header": "New Instance",
             "access_type": "Access Type",
             "access_type_public": "Public",
@@ -6813,6 +6871,58 @@
             "upload": "Upload Image"
         },
         "screenshot_metadata": {
+            "backfill": {
+                "title": "Fill in missing players",
+                "description": "Add player lists from your local game history to photos that don't have one.",
+                "progress": "Step {current} of {total}",
+                "setup_title": "Choose photos",
+                "setup_description": "Photos are matched to your game history by capture time. Nothing changes until you confirm.",
+                "folder": "Folder",
+                "browse": "Browse…",
+                "main": "Main screenshot folder",
+                "external": "External folder",
+                "subfolders": "Include subfolders",
+                "subfolders_hint": "Also check photos in the folders inside this one.",
+                "cloud": "Cloud folders can be very slow. Files may be missed or processing interrupted. Use a local folder if possible.",
+                "account": "Account",
+                "author": "Photos without an author use this account to look up history and are recorded as taken by it.",
+                "author_single": "Photos without an author will be recorded as taken by {name}.",
+                "none": "No local accounts available.",
+                "check": "Check photos",
+                "checking": "Checking…",
+                "checking_label": "Checked",
+                "review_ready_one": "{count} photo can be updated",
+                "review_ready_other": "{count} photos can be updated",
+                "review_none": "Nothing to update",
+                "review_checked_one": "Checked {count} photo.",
+                "review_checked_other": "Checked {count} photos.",
+                "skipped": "Skipped",
+                "noHistory": "No game history for that time",
+                "missingTime": "Capture time unknown",
+                "hasPlayers": "Already has players",
+                "unknownAuthor": "Taken by an account not on this device",
+                "unsupported": "Not a PNG image",
+                "damaged": "Damaged or unreadable",
+                "historyHint": "History is available only if VRCX was running when you took the photo or you imported history from the original VRCX.",
+                "privacy": "This changes the original PNG files. Sharing them will also share player information.",
+                "write_one": "Update {count} photo",
+                "write_other": "Update {count} photos",
+                "writing_title": "Updating photos",
+                "writing_description": "Each photo is saved as soon as it's done. Stopping keeps the photos already updated.",
+                "writing_label": "Updated",
+                "stop": "Stop",
+                "cancelling": "Stopping after this photo…",
+                "done_title_one": "Updated {count} photo",
+                "done_title_other": "Updated {count} photos",
+                "done_none": "No photos were updated",
+                "done_description": "The screenshot library refreshes automatically.",
+                "failed": "Couldn't update",
+                "remaining": "Not processed after stopping",
+                "back": "Back",
+                "cancel": "Cancel",
+                "close": "Close",
+                "inferred": "Inferred from history"
+            },
             "header": "Screenshot",
             "drag": "Drag and drop a screenshot here",
             "browse": "Browse",
@@ -6868,6 +6978,21 @@
             "loading_gallery_description": "Reading the indexed screenshot list.",
             "gallery_load_failed": "Failed to load screenshot gallery",
             "scan_failed": "Failed to scan screenshot library",
+            "external_directories": {
+                "title": "External folders",
+                "on_demand_hint": "If this folder syncs with OneDrive or another cloud drive, scanning downloads all of its photos to this computer.",
+                "overlaps_primary": "Overlaps the VRChat photos folder, not in use",
+                "offline": "Offline",
+                "remove_directory": "Remove {path} from the screenshot library",
+                "remove": "Remove",
+                "scan_running": "Wait for the screenshot scan to finish.",
+                "add": "Add folder",
+                "overlaps": "Choose a folder that is neither inside nor a parent of an existing screenshot folder.",
+                "unavailable": "The selected folder is unavailable.",
+                "failed": "Could not update external folders.",
+                "original_unavailable": "This folder is offline. The original photo is unavailable.",
+                "badge": "External"
+            },
             "thumbnail_failed": "Thumbnail unavailable",
             "hide_details": "Hide info",
             "show_details": "Show info",
@@ -7166,6 +7291,9 @@
             "filter_type": "Filter Type",
             "date_range": "Date range",
             "clear_user_filter": "Clear user filter",
+            "clear_moderator_filter": "Clear moderator filter",
+            "filter_moderator": "Moderator",
+            "show_moderator_actions": "Only show actions by {value}",
             "group_history": "View group history",
             "members": "Members",
             "bans": "Bans",
@@ -7828,7 +7956,7 @@
             "message_updated": "Invite message updated"
         },
         "launch": {
-            "invalid_path": "Invalid path. Please select the VRChat installation folder or its launch.exe file."
+            "invalid_path": "Invalid path. Please select {file} or the folder that contains it."
         },
         "gallery": {
             "uploaded": "Gallery image uploaded",
@@ -8458,7 +8586,10 @@
                 "select_a_group_title": "Select a group",
                 "select_a_group_description": "Choose a group from the list to manage members, bans, invites, and join requests.",
                 "moderator_hint": "You have moderation access in this group",
-                "member_online_count": "{members} members · {online} online"
+                "member_online_count": "{members} members · {online} online",
+                "join_request_count": "Pending join requests: {value}",
+                "refresh_join_request_counts": "Refresh join request counts",
+                "feedback_hint": "Many of these tools came from moderators' suggestions. If something's missing or slows you down, let us know."
             }
         }
     },

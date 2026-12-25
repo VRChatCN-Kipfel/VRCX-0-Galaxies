@@ -11,17 +11,21 @@ describe('vrcNotificationStore projection', () => {
     beforeEach(() => useVrcNotificationStore.getState().reset());
 
     it('keeps VRCC out of VRChat buckets while deriving the total and source counts', () => {
-        useVrcNotificationStore.getState().setLoadedRows([
-            { id: 'chat', type: 'friendRequest', version: 1, seen: false },
-            {
-                id: 'vrcc',
-                source: 'vrcc',
-                type: 'vrcc.notice',
-                eventKind: 'future',
-                version: 2,
-                seen: false
-            }
-        ], null, 500);
+        useVrcNotificationStore.getState().setLoadedRows(
+            [
+                { id: 'chat', type: 'friendRequest', version: 1, seen: false },
+                {
+                    id: 'vrcc',
+                    source: 'vrcc',
+                    type: 'vrcc.notice',
+                    eventKind: 'future',
+                    version: 2,
+                    seen: false
+                }
+            ],
+            null,
+            500
+        );
         const state = useVrcNotificationStore.getState();
         expect(state.unseenCount).toBe(2);
         expect(state.vrccUnseenCount).toBe(1);
@@ -32,25 +36,29 @@ describe('vrcNotificationStore projection', () => {
     });
 
     it('counts recent dismissible work only in the VRChat source', () => {
-        useVrcNotificationStore.getState().setLoadedRows([
-            {
-                id: 'chat',
-                type: 'group.announcement',
-                version: 2,
-                seen: true,
-                createdAt: new Date().toISOString(),
-                responses: [{ type: 'delete' }]
-            },
-            {
-                id: 'vrcc',
-                source: 'vrcc',
-                type: 'vrcc.notice',
-                version: 2,
-                seen: true,
-                createdAt: new Date().toISOString(),
-                responses: [{ type: 'delete' }]
-            }
-        ], null, 500);
+        useVrcNotificationStore.getState().setLoadedRows(
+            [
+                {
+                    id: 'chat',
+                    type: 'group.announcement',
+                    version: 2,
+                    seen: true,
+                    createdAt: new Date().toISOString(),
+                    responses: [{ type: 'delete' }]
+                },
+                {
+                    id: 'vrcc',
+                    source: 'vrcc',
+                    type: 'vrcc.notice',
+                    version: 2,
+                    seen: true,
+                    createdAt: new Date().toISOString(),
+                    responses: [{ type: 'delete' }]
+                }
+            ],
+            null,
+            500
+        );
         const state = useVrcNotificationStore.getState();
         expect(state.recentDismissibleCount).toBe(1);
         expect(selectCanMarkAllSeenForSource(state, 'vrchat')).toBe(true);
@@ -104,9 +112,11 @@ describe('vrcNotificationStore projection', () => {
 
     it('patches only non-empty fields and preserves bounded row order', () => {
         const store = useVrcNotificationStore.getState();
-        store.setLoadedRows([
-            { id: 'chat', type: 'message', details: { worldId: 'wrld_1' } }
-        ], null, 500);
+        store.setLoadedRows(
+            [{ id: 'chat', type: 'message', details: { worldId: 'wrld_1' } }],
+            null,
+            500
+        );
         const rows = useVrcNotificationStore.getState().rows;
         store.patchNotification('chat', { worldName: '  ' });
         expect(useVrcNotificationStore.getState().rows).toBe(rows);

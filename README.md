@@ -47,18 +47,18 @@ with Authenticode code signing. Everything else matches upstream VRCX-0.
 
 ### Compared with VRCX
 
-| Feature               | VRCX                                                                   | VRCX-0 (+ = added)                                                                        |
-| --------------------- | ---------------------------------------------------------------------- | ----------------------------------------------------------------------------------------- |
-| **Social automation** | Switch status when alone or with others; auto-reply to invite requests | + Schedules, multiple context rules with priorities, previous status restored             |
-| **Notifications**     | Desktop, TTS, XSOverlay, OVR Toolkit, wrist overlay                    | + Desktop Overlay, Discord webhooks, Do Not Disturb; per-event filtering on every channel |
-| **VR overlay**        | Browser-rendered (100 MB+); OpenVR                                     | + Native rendering (tens of MB); OpenXR (**tested with WiVRn**)                           |
-| Screenshots           | View and search metadata                                               | + Grid view, favorites, batch management, ZIP export, frames, send to Discord             |
-| Avatar details        | Performance rank and file size                                         | + Full performance stats against each platform's limits                                   |
-| Backup                | VRChat registry settings                                               | + Scheduled database backups, one-click restore                                           |
-| Friend locations      | Group friends by instance                                              | + Worlds view                                                                             |
-| Group management      | Set visibility one group at a time                                     | + Batch leave and batch visibility; group roles in the player list                        |
-| Themes                | Built-in themes, custom CSS file                                       | + Community themes, background image, in-app CSS editor, accent color                     |
-| Multiple accounts     | Game logs from all accounts mixed together                             | Game log kept per account; play VRChat on another account without affecting this one      |
+| Feature               | VRCX                                                                   | VRCX-0 (+ = added)                                                                                                                          |
+| --------------------- | ---------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------- |
+| **Social automation** | Switch status when alone or with others; auto-reply to invite requests | + Schedules, multiple context rules with priorities, previous status restored                                                               |
+| **Notifications**     | Desktop, TTS, XSOverlay, OVR Toolkit, wrist overlay                    | + Desktop Overlay, Discord webhooks, Do Not Disturb; per-event filtering on every channel                                                   |
+| **VR overlay**        | Browser-rendered (100 MB+); OpenVR                                     | + Native rendering (tens of MB); OpenXR (**tested with WiVRn**)                                                                             |
+| Screenshots           | View and search metadata                                               | + Grid view, favorites, batch management, ZIP export, frames, send to Discord                                                               |
+| Avatar details        | Performance rank and file size                                         | + Full performance stats against each platform's limits                                                                                     |
+| Backup                | VRChat registry settings                                               | + Scheduled database backups, one-click restore                                                                                             |
+| Friend locations      | Group friends by instance                                              | + Worlds view                                                                                                                               |
+| Group management      | Set visibility one group at a time                                     | + Batch leave and batch visibility; group roles in the player list                                                                          |
+| Themes                | Built-in themes, preset theme colors, custom CSS file                  | + Community themes, background image, in-app CSS editor, custom accent color                                                                |
+| Multiple accounts     | Game logs from all accounts mixed together                             | Game log kept per account; play VRChat on another account without affecting this one; run separate VRChat profiles, each with its own login |
 
 Nearly everything else VRCX does, VRCX-0 does too.
 
@@ -75,6 +75,9 @@ Nearly everything else VRCX does, VRCX-0 does too.
   just connect the AI service you already use
 - **Activity** — look back on each visit on a timeline, with the world, who was
   there, and your screenshots; see the non-friends you keep running into
+- **Year in review** — look back on your year in VRChat: how much you played and
+  when, the worlds you visited, the friends you spent the most time with, the
+  new friends you made, and your photos
 - **Sharing** — share links for world collections, worlds, avatars, and
   instances
 
@@ -82,8 +85,9 @@ Nearly everything else VRCX does, VRCX-0 does too.
 
 - **Chatbox** — built-in chatbox features like those in [VRCOSC](https://github.com/VolcanicArts/VRCOSC), with no extra
   app to run: rotate your status and the song that's playing, show your heart
-  rate straight from a band or chest strap over your PC's Bluetooth, and
-  translate the messages you send automatically
+  rate straight from a band or chest strap over your PC's Bluetooth, or from an
+  Apple Watch, Galaxy Watch and more via [Pulsoid](https://pulsoid.net/)
+  (coming in 2.38.0), and translate the messages you send automatically
 - **Pinned worlds** — pin a world to the sidebar to see its public instances
   and which friends are there, and join from right there
 
@@ -188,6 +192,7 @@ renders natively and supports both OpenVR (SteamVR) and OpenXR.
 
 - Questions and chat: [Discord](https://discord.gg/fehKP3SVPN)
 - Bug reports and feature requests: [GitHub Issues](https://github.com/VRChatCN-Kipfel/VRCX-0-Galaxies/issues)
+- Contributing: VRCX-0 is built together with its community, and bug fixes and features are welcome; see [CONTRIBUTING.md](CONTRIBUTING.md)
 - Dev blog: [blog.vrcx-0.dev](https://blog.vrcx-0.dev/en/)
 
 ## How it's built
@@ -197,8 +202,8 @@ renders natively and supports both OpenVR (SteamVR) and OpenXR.
 - IPC between Rust and the interface is fully typed, with TypeScript bindings generated from Rust
 - Layer boundaries are enforced by architecture tests in CI
 - The VR overlay renders natively and supports both OpenVR and OpenXR
-- Two parsers are also published on their own for other Rust projects: [vrchat-output-log](https://crates.io/crates/vrchat-output-log) for VRChat logs and [vrchat-location](https://crates.io/crates/vrchat-location) for instance locations
-  [![vrchat-output-log on crates.io](https://img.shields.io/crates/v/vrchat-output-log?style=flat&label=vrchat-output-log&color=4c566a&labelColor=1f2328)](https://crates.io/crates/vrchat-output-log) [![vrchat-location on crates.io](https://img.shields.io/crates/v/vrchat-location?style=flat&label=vrchat-location&color=4c566a&labelColor=1f2328)](https://crates.io/crates/vrchat-location)
+- Two parsers are also published on their own for other Rust projects: [vrchat-output-log](https://crates.io/crates/vrchat-output-log) for VRChat logs and [vrchat-location](https://crates.io/crates/vrchat-location) for instance locations. The log parser is also on npm as [vrchat-output-log](https://www.npmjs.com/package/vrchat-output-log) for Node.js
+  [![vrchat-output-log on crates.io](https://img.shields.io/crates/v/vrchat-output-log?style=flat&label=vrchat-output-log&color=4c566a&labelColor=1f2328)](https://crates.io/crates/vrchat-output-log) [![vrchat-location on crates.io](https://img.shields.io/crates/v/vrchat-location?style=flat&label=vrchat-location&color=4c566a&labelColor=1f2328)](https://crates.io/crates/vrchat-location) [![vrchat-output-log on npm](https://img.shields.io/npm/v/vrchat-output-log?style=flat&label=npm%20vrchat-output-log&color=4c566a&labelColor=1f2328)](https://www.npmjs.com/package/vrchat-output-log)
 
 See [ARCHITECTURE.md](ARCHITECTURE.md) for the full picture.
 
@@ -233,7 +238,7 @@ npm run tauri:build -- --no-sign --no-bundle
 
 VRCX-0 is licensed under the GNU General Public License v3.0 (GPLv3).
 
-The `vrchat-output-log` and `vrchat-location` crates in [crates/vrchat-output-log](crates/vrchat-output-log) and [crates/vrchat-location](crates/vrchat-location) are licensed separately under MIT or Apache-2.0.
+The `vrchat-output-log` and `vrchat-location` crates in [crates/vrchat-output-log](crates/vrchat-output-log) and [crates/vrchat-location](crates/vrchat-location), and the `vrchat-output-log` npm package built from [crates/vrchat-output-log-js](crates/vrchat-output-log-js), are licensed separately under MIT or Apache-2.0.
 
 Some files are additionally available under the Mozilla Public License 2.0
 (MPL-2.0). They carry the header `SPDX-License-Identifier: MPL-2.0`, and you may

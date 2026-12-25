@@ -980,6 +980,15 @@
         background: var(--vrcx-0-sidebar-surface);
     }
 
+    [data-slot='sidebar'][data-peek='true'] [data-slot='sidebar-inner'] {
+        background:
+            linear-gradient(
+                var(--vrcx-0-app-surface),
+                var(--vrcx-0-app-surface)
+            ),
+            var(--background);
+    }
+
     .vrcx-0-sidebar-surface,
     [data-slot='sidebar-container'] {
         border-color: transparent;
@@ -1757,4 +1766,10 @@ html[data-magicui-theme-vt='active']::view-transition-new(root) {
 [data-tour-readonly],
 [data-tour-readonly] * {
     pointer-events: none !important;
+}
+
+html[data-window-away]
+    :is([data-vrcx-0-surface='side-panel'], [data-slot='sidebar'])
+    :is(.animate-spin, .animate-pulse) {
+    animation-play-state: paused !important;
 }

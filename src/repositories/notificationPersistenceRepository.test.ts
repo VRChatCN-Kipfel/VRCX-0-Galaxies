@@ -63,7 +63,7 @@ describe('notificationPersistenceRepository', () => {
             configMocks.getInt.mockImplementation(
                 async (key: string, fallback: number) =>
                     key === 'maxTableSize_v2'
-                        ? configuredLimit ?? fallback
+                        ? (configuredLimit ?? fallback)
                         : fallback
             );
             commandMocks.appNotificationListQuery.mockResolvedValueOnce([

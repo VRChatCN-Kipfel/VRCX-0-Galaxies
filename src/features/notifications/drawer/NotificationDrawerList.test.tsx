@@ -91,6 +91,7 @@ function handlers() {
         onHideNotification: vi.fn(),
         onJoinQueueReady: vi.fn(),
         onMarkSeen: vi.fn(),
+        onOpenGroupModeration: vi.fn(),
         onSendInviteResponseWithMessage: vi.fn(),
         onSendNotificationResponse: vi.fn()
     };
@@ -179,6 +180,7 @@ describe('NotificationDrawerList', () => {
                     onHideNotification: vi.fn(),
                     onJoinQueueReady: vi.fn(),
                     onMarkSeen: vi.fn(),
+                    onOpenGroupModeration: vi.fn(),
                     onSendInviteResponseWithMessage: vi.fn(),
                     onSendNotificationResponse: vi.fn()
                 }}

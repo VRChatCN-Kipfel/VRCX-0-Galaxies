@@ -20,8 +20,8 @@ import {
     RECENT_WINDOW_MS
 } from '@/shared/utils/notificationSeen';
 import { isRecord } from '@/shared/utils/record';
-import { isVrccNotification } from '@/shared/utils/vrccNotification';
 import { structuralEqual } from '@/shared/utils/structuralEqual';
+import { isVrccNotification } from '@/shared/utils/vrccNotification';
 
 export type { LoadStatus };
 type NotificationCategoryKey = 'friend' | 'group' | 'other';
@@ -44,6 +44,7 @@ type NotificationStateSnapshot = {
     pendingInviteCount: number;
     unreadInviteCount: number;
     recentDismissibleCount: number;
+    recentLocalCount: number;
     detail: string;
 };
 type NotificationDerivedState = Pick<
@@ -54,6 +55,7 @@ type NotificationDerivedState = Pick<
     | 'unseenCount'
     | 'unreadInviteCount'
     | 'recentDismissibleCount'
+    | 'recentLocalCount'
 >;
 const NOTIFICATION_ROWS_MAX_ENTRIES = 2000;
 
@@ -124,6 +126,8 @@ type VrcNotificationStore = {
     pendingInviteCount: number;
     unreadInviteCount: number;
     recentDismissibleCount: number;
+    recentLocalCount: number;
+    drawerHiddenIds: ReadonlySet<string>;
     isCenterOpen: boolean;
     centerSource: NotificationCenterSource;
     loadStatus: LoadStatus;
@@ -153,6 +157,7 @@ type VrcNotificationStore = {
         effects: ReadonlyMap<string, NotificationMarkSeenEffect>
     ): void;
     flagReadFailure(id: string): void;
+    hideFromDrawer(ids: ReadonlySet<string>): void;
     startMarkAllSeen(
         progress: MarkAllSeenProgress,
         attemptedIds: ReadonlySet<string>
@@ -177,7 +182,8 @@ function createEmptyCategories(): NotificationCategories {
 }
 
 function buildNotificationDerivedState(
-    rows: NotificationRow[]
+    rows: NotificationRow[],
+    drawerHiddenIds: ReadonlySet<string>
 ): NotificationDerivedState {
     const categories = createEmptyCategories();
     const recentCutoff = Date.now() - RECENT_WINDOW_MS;
@@ -186,6 +192,7 @@ function buildNotificationDerivedState(
     let pendingInviteCount = 0;
     let unreadInviteCount = 0;
     let recentDismissibleCount = 0;
+    let recentLocalCount = 0;
 
     for (const notification of rows) {
         if (isVrccNotification(notification)) {
@@ -215,8 +222,12 @@ function buildNotificationDerivedState(
         }
         if (
             isRecentNotification(notification, recentCutoff) &&
-            !isReadPendingAction(notification)
+            !isReadPendingAction(notification) &&
+            !(notification.id && drawerHiddenIds.has(notification.id))
         ) {
+            if (notification.type === 'groupChange') {
+                recentLocalCount += 1;
+            }
             bucket.recent.push(notification);
         }
     }
@@ -227,7 +238,8 @@ function buildNotificationDerivedState(
         vrccUnseenCount,
         pendingInviteCount,
         unreadInviteCount,
-        recentDismissibleCount
+        recentDismissibleCount,
+        recentLocalCount
     };
 }
 
@@ -303,24 +315,27 @@ function sortRows(rows: NotificationRow[]): NotificationRow[] {
 
 function createNotificationStateFromSortedRows(
     rows: NotificationRow[],
+    drawerHiddenIds: ReadonlySet<string>,
     detail = '',
     capacity = Number.POSITIVE_INFINITY
 ): NotificationStateSnapshot {
     const cappedRows = rows.length > capacity ? rows.slice(0, capacity) : rows;
     return {
         rows: cappedRows,
-        ...buildNotificationDerivedState(cappedRows),
+        ...buildNotificationDerivedState(cappedRows, drawerHiddenIds),
         detail
     };
 }
 
 function createNotificationState(
     rows: NotificationRow[],
+    drawerHiddenIds: ReadonlySet<string>,
     detail = '',
     capacity = Number.POSITIVE_INFINITY
 ): NotificationStateSnapshot {
     return createNotificationStateFromSortedRows(
         sortRows(rows),
+        drawerHiddenIds,
         detail,
         capacity
     );
@@ -418,47 +433,39 @@ function hasFailedRowsForSource(
     );
 }
 
+type MarkAllSeenSelectionState = Pick<
+    VrcNotificationStore,
+    | 'unseenCount'
+    | 'vrccUnseenCount'
+    | 'unreadInviteCount'
+    | 'recentDismissibleCount'
+    | 'markAllSeenProgress'
+> &
+    Partial<Pick<VrcNotificationStore, 'recentLocalCount'>> &
+    NotificationRetryState;
+
 export function selectCanMarkAllSeen(
-    state: Pick<
-        VrcNotificationStore,
-        | 'unseenCount'
-        | 'unreadInviteCount'
-        | 'recentDismissibleCount'
-        | 'markAllSeenProgress'
-    > &
-        NotificationRetryState
+    state: MarkAllSeenSelectionState
 ): boolean {
-    return (
-        state.markAllSeenProgress === null &&
-        (state.unseenCount > 0 ||
-            state.unreadInviteCount > 0 ||
-            state.recentDismissibleCount > 0 ||
-            hasFailedRowsForSource(state, 'all'))
-    );
+    return selectCanMarkAllSeenForSource(state);
 }
 
 export function selectCanMarkAllSeenForSource(
-    state: Pick<
-        VrcNotificationStore,
-        | 'unseenCount'
-        | 'vrccUnseenCount'
-        | 'pendingInviteCount'
-        | 'recentDismissibleCount'
-        | 'unreadInviteCount'
-        | 'markAllSeenProgress'
-    > &
-        NotificationRetryState,
+    state: MarkAllSeenSelectionState,
     source: NotificationMarkAllSource = 'all'
 ): boolean {
-    if (source === 'all') return selectCanMarkAllSeen(state);
     if (state.markAllSeenProgress !== null) return false;
+    if (hasFailedRowsForSource(state, source)) return true;
+    if (source === 'vrcc') return state.vrccUnseenCount > 0;
+    const unseenCount =
+        source === 'vrchat'
+            ? state.unseenCount - state.vrccUnseenCount
+            : state.unseenCount;
     return (
-        hasFailedRowsForSource(state, source) ||
-        (source === 'vrcc'
-            ? state.vrccUnseenCount > 0
-            : state.unseenCount > state.vrccUnseenCount ||
-              state.unreadInviteCount > 0 ||
-              state.recentDismissibleCount > 0)
+        unseenCount > 0 ||
+        state.unreadInviteCount > 0 ||
+        state.recentDismissibleCount > 0 ||
+        (state.recentLocalCount ?? 0) > 0
     );
 }
 
@@ -492,6 +499,8 @@ export const useVrcNotificationStore = create<VrcNotificationStore>((set) => ({
     pendingInviteCount: 0,
     unreadInviteCount: 0,
     recentDismissibleCount: 0,
+    recentLocalCount: 0,
+    drawerHiddenIds: new Set(),
     isCenterOpen: false,
     centerSource: 'vrchat',
     loadStatus: 'idle',
@@ -504,7 +513,10 @@ export const useVrcNotificationStore = create<VrcNotificationStore>((set) => ({
     },
     setLoadedRows(rows, olderCursor, loadedLimit) {
         set((state) => ({
-            ...createNotificationState(reuseUnchangedRows(rows, state.rows)),
+            ...createNotificationState(
+                reuseUnchangedRows(rows, state.rows),
+                state.drawerHiddenIds
+            ),
             olderCursor,
             loadedLimit,
             loadStatus: 'ready'
@@ -519,6 +531,7 @@ export const useVrcNotificationStore = create<VrcNotificationStore>((set) => ({
                         ...state.rows,
                         ...rows.filter((row) => !knownIds.has(row.id))
                     ],
+                    state.drawerHiddenIds,
                     state.detail
                 ),
                 olderCursor,
@@ -537,6 +550,7 @@ export const useVrcNotificationStore = create<VrcNotificationStore>((set) => ({
             pendingInviteCount: 0,
             unreadInviteCount: 0,
             recentDismissibleCount: 0,
+            recentLocalCount: 0,
             loadStatus,
             detail
         });
@@ -551,6 +565,7 @@ export const useVrcNotificationStore = create<VrcNotificationStore>((set) => ({
         set((state) => ({
             ...createNotificationStateFromSortedRows(
                 state.rows.filter((row) => !row.id || !idSet.has(row.id)),
+                state.drawerHiddenIds,
                 state.detail
             ),
             markAllSeenFailureActions: withoutFailureActions(state, idSet),
@@ -565,7 +580,10 @@ export const useVrcNotificationStore = create<VrcNotificationStore>((set) => ({
             const existing = state.rows.find(
                 (row) => row.id === notification.id
             );
-            const merged: NotificationRow = { ...existing, ...notification };
+            const merged: NotificationRow = {
+                ...existing,
+                ...notification
+            };
             if (existing?.seen === true) {
                 merged.seen = true;
             }
@@ -575,6 +593,7 @@ export const useVrcNotificationStore = create<VrcNotificationStore>((set) => ({
             ];
             const next = createNotificationState(
                 rows,
+                state.drawerHiddenIds,
                 state.detail,
                 notificationRowsCapacity(state.rows.length)
             );
@@ -583,6 +602,7 @@ export const useVrcNotificationStore = create<VrcNotificationStore>((set) => ({
             }
             return createNotificationState(
                 [merged, ...next.rows.slice(0, -1)],
+                state.drawerHiddenIds,
                 state.detail
             );
         });
@@ -610,45 +630,30 @@ export const useVrcNotificationStore = create<VrcNotificationStore>((set) => ({
                 };
             });
             return changed
-                ? createNotificationStateFromSortedRows(rows, state.detail)
+                ? createNotificationStateFromSortedRows(
+                      rows,
+                      state.drawerHiddenIds,
+                      state.detail
+                  )
                 : state;
         });
     },
     expireNotifications(idSet) {
-        const expiresAt = new Date().toISOString();
-        set((state) => {
-            const rows = state.rows.map((row) =>
-                row.id && idSet.has(row.id)
-                    ? {
-                          ...row,
-                          expiresAt,
-                          expired: true,
-                          seen: true
-                      }
-                    : row
-            );
-            return {
-                ...createNotificationStateFromSortedRows(rows, state.detail),
-                markAllSeenFailureActions: withoutFailureActions(state, idSet),
-                markAllSeenFailedIds: withoutFailedIds(
-                    state.markAllSeenFailedIds,
-                    idSet
-                )
-            };
-        });
+        useVrcNotificationStore
+            .getState()
+            .applyReadEffects(new Map([...idSet].map((id) => [id, 'expired'])));
     },
     markNotificationsSeen(idSet) {
-        const effects = new Map<string, NotificationMarkSeenEffect>();
-        for (const id of idSet) {
-            effects.set(id, 'seen');
-        }
-        useVrcNotificationStore.getState().applyReadEffects(effects);
+        useVrcNotificationStore
+            .getState()
+            .applyReadEffects(new Map([...idSet].map((id) => [id, 'seen'])));
     },
     applyReadEffects(effects) {
         const idSet = new Set<string>(effects.keys());
         set((state) => ({
             ...createNotificationStateFromSortedRows(
                 applyReadEffects(state.rows, effects),
+                state.drawerHiddenIds,
                 state.detail
             ),
             markAllSeenFailureActions: withoutFailureActions(state, idSet),
@@ -669,6 +674,15 @@ export const useVrcNotificationStore = create<VrcNotificationStore>((set) => ({
                 id
             ]
         }));
+    },
+    hideFromDrawer(ids) {
+        set((state) => {
+            const drawerHiddenIds = new Set([...state.drawerHiddenIds, ...ids]);
+            return {
+                drawerHiddenIds,
+                ...buildNotificationDerivedState(state.rows, drawerHiddenIds)
+            };
+        });
     },
     startMarkAllSeen(progress, attemptedIds) {
         set((state) => ({
@@ -726,6 +740,8 @@ export const useVrcNotificationStore = create<VrcNotificationStore>((set) => ({
             pendingInviteCount: 0,
             unreadInviteCount: 0,
             recentDismissibleCount: 0,
+            recentLocalCount: 0,
+            drawerHiddenIds: new Set(),
             isCenterOpen: false,
             centerSource: 'vrchat',
             loadStatus: 'idle',

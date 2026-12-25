@@ -32,6 +32,7 @@ function renderRow(notification: NotificationRecord) {
         onDeleteNotification: vi.fn(),
         onHideNotification: vi.fn(),
         onMarkSeen: vi.fn(),
+        onOpenGroupModeration: vi.fn(),
         onSendInviteResponseWithMessage: vi.fn(),
         onSendNotificationResponse: vi.fn(),
         onOpenImagePreview: vi.fn(),

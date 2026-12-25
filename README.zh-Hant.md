@@ -41,18 +41,18 @@ Authenticode 程式碼簽章的發布流程。除此之外與上游 VRCX-0 保�
 
 ### 與 VRCX 的差異
 
-| 功能           | VRCX                                           | VRCX-0（+ 為新增）                                                |
-| -------------- | ---------------------------------------------- | ----------------------------------------------------------------- |
-| **社交自動化** | 依是否獨處切換狀態；自動回覆加入申請           | + 定時規則、多條情境規則與優先順序、結束後還原原本狀態            |
-| **通知**       | 桌面、語音、XSOverlay、OVR Toolkit、腕部懸浮層 | + 桌面疊加介面、Discord Webhook、勿擾模式；所有通道依事件獨立篩選 |
-| **VR 懸浮層**  | 瀏覽器算繪（100 MB+）；OpenVR                  | + 原生算繪（數十 MB）；OpenXR（**WiVRn 實測通過**）               |
-| 螢幕截圖       | 檢視與搜尋中繼資料                             | + 格狀檢視、收藏、批次管理、匯出 ZIP、加框、傳送到 Discord        |
-| 角色資訊       | 效能等級、檔案大小                             | + 完整效能指標，對照各平台上限                                    |
-| 備份           | VRChat 登錄檔設定                              | + 資料庫定期備份、一鍵還原                                        |
-| 好友位置       | 依同一房間分組                                 | + 世界檢視                                                        |
-| 群組管理       | 逐一設定可見性                                 | + 批次退出、批次設定可見性；玩家列表顯示群組身分組                |
-| 主題           | 內建主題、自訂 CSS 檔案                        | + 社群主題、背景圖片、應用程式內 CSS 編輯、強調色                 |
-| 多帳號         | 多帳號遊戲紀錄混在一起                         | 遊戲紀錄依帳號分開儲存；用另一個帳號玩 VRChat 時互不影響          |
+| 功能           | VRCX                                           | VRCX-0（+ 為新增）                                                                                   |
+| -------------- | ---------------------------------------------- | ---------------------------------------------------------------------------------------------------- |
+| **社交自動化** | 依是否獨處切換狀態；自動回覆加入申請           | + 定時規則、多條情境規則與優先順序、結束後還原原本狀態                                               |
+| **通知**       | 桌面、語音、XSOverlay、OVR Toolkit、腕部懸浮層 | + 桌面疊加介面、Discord Webhook、勿擾模式；所有通道依事件獨立篩選                                    |
+| **VR 懸浮層**  | 瀏覽器算繪（100 MB+）；OpenVR                  | + 原生算繪（數十 MB）；OpenXR（**WiVRn 實測通過**）                                                  |
+| 螢幕截圖       | 檢視與搜尋中繼資料                             | + 格狀檢視、收藏、批次管理、匯出 ZIP、加框、傳送到 Discord                                           |
+| 角色資訊       | 效能等級、檔案大小                             | + 完整效能指標，對照各平台上限                                                                       |
+| 備份           | VRChat 登錄檔設定                              | + 資料庫定期備份、一鍵還原                                                                           |
+| 好友位置       | 依同一房間分組                                 | + 世界檢視                                                                                           |
+| 群組管理       | 逐一設定可見性                                 | + 批次退出、批次設定可見性；玩家列表顯示群組身分組                                                   |
+| 主題           | 內建主題、預設主題色、自訂 CSS 檔案            | + 社群主題、背景圖片、應用程式內 CSS 編輯、自訂強調色                                                |
+| 多帳號         | 多帳號遊戲紀錄混在一起                         | 遊戲紀錄依帳號分開儲存；用另一個帳號玩 VRChat 時互不影響；可依 profile 分別啟動 VRChat，各自保留登入 |
 
 VRCX 的其他功能，VRCX-0 也幾乎都有。
 
@@ -63,11 +63,12 @@ VRCX 的其他功能，VRCX-0 也幾乎都有。
 - **星遇同频（vrcc.cc）** — 中文 VRChat 社群的世界評分與榜單站點，直接做進客戶端：不連接也能看地圖榜、給世界打半星評分、查和誰在同一個房間待過，側欄帶未讀角標
 - **社交 AI** — 洞察你的 VRChat 社交：常和誰一起玩、和誰漸行漸遠、何時最容易遇到好友；接入你常用的 AI 服務即可使用
 - **活動** — 依時間軸回顧每次去過的世界、同房的人與當時的截圖；還能看到常遇見的路人
+- **年度回顧** — 一年下來在 VRChat 玩了多久、常在幾點上線、去過哪些世界、和誰待得最久、認識了哪些新朋友，還有這一年拍下的照片
 - **分享** — 世界收藏集、世界、角色、房間皆可產生分享連結
 
 #### 遊戲中
 
-- **Chatbox** — 內建類似 [VRCOSC](https://github.com/VolcanicArts/VRCOSC) 的 Chatbox 功能，不必另開軟體：輪播狀態與正在播放的歌曲；透過電腦藍牙直連手環或心率帶顯示心率；送出的訊息可自動翻譯
+- **Chatbox** — 內建類似 [VRCOSC](https://github.com/VolcanicArts/VRCOSC) 的 Chatbox 功能，不必另開軟體：輪播狀態與正在播放的歌曲；透過電腦藍牙直連手環或心率帶顯示心率，Apple Watch、Galaxy Watch 等手錶也能透過 [Pulsoid](https://pulsoid.net/) 接入（預計 2.38.0 發布）；送出的訊息可自動翻譯
 - **把世界固定到側邊欄** — 隨時查看它的公開房間與好友所在房間，直接加入
 
 #### 桌面
@@ -144,6 +145,7 @@ VRCX-0 支援 Windows、macOS（Apple Silicon 與 Intel）和 Linux。大部分�
 
 - 交流與提問：[Discord](https://discord.gg/fehKP3SVPN)
 - 問題回報與功能建議：[GitHub Issues](https://github.com/VRChatCN-Kipfel/VRCX-0-Galaxies/issues)
+- 參與貢獻：VRCX-0 由社群一起建設，歡迎修正 bug 與貢獻新功能，詳見 [CONTRIBUTING.md](CONTRIBUTING.md)
 - 開發 blog：[blog.vrcx-0.dev](https://blog.vrcx-0.dev/zh/)
 
 ## 技術架構
@@ -153,8 +155,8 @@ VRCX-0 支援 Windows、macOS（Apple Silicon 與 Intel）和 Linux。大部分�
 - Rust 與介面之間的 IPC 皆有型別定義，TypeScript 綁定由 Rust 自動產生
 - CI 裡的架構測試守住分層邊界
 - VR 懸浮層原生算繪，同時支援 OpenVR 與 OpenXR
-- 兩個解析器也單獨發布，供其他 Rust 專案使用：VRChat 日誌解析 [vrchat-output-log](https://crates.io/crates/vrchat-output-log)、房間位置（location）解析 [vrchat-location](https://crates.io/crates/vrchat-location)
-  [![vrchat-output-log on crates.io](https://img.shields.io/crates/v/vrchat-output-log?style=flat&label=vrchat-output-log&color=4c566a&labelColor=1f2328)](https://crates.io/crates/vrchat-output-log) [![vrchat-location on crates.io](https://img.shields.io/crates/v/vrchat-location?style=flat&label=vrchat-location&color=4c566a&labelColor=1f2328)](https://crates.io/crates/vrchat-location)
+- 兩個解析器也單獨發布，供其他 Rust 專案使用：VRChat 日誌解析 [vrchat-output-log](https://crates.io/crates/vrchat-output-log)、房間位置（location）解析 [vrchat-location](https://crates.io/crates/vrchat-location)；日誌解析也發布到 npm，供 Node.js 使用：[vrchat-output-log](https://www.npmjs.com/package/vrchat-output-log)
+  [![vrchat-output-log on crates.io](https://img.shields.io/crates/v/vrchat-output-log?style=flat&label=vrchat-output-log&color=4c566a&labelColor=1f2328)](https://crates.io/crates/vrchat-output-log) [![vrchat-location on crates.io](https://img.shields.io/crates/v/vrchat-location?style=flat&label=vrchat-location&color=4c566a&labelColor=1f2328)](https://crates.io/crates/vrchat-location) [![vrchat-output-log on npm](https://img.shields.io/npm/v/vrchat-output-log?style=flat&label=npm%20vrchat-output-log&color=4c566a&labelColor=1f2328)](https://www.npmjs.com/package/vrchat-output-log)
 
 完整說明請見 [ARCHITECTURE.md](ARCHITECTURE.md)（英文）。
 
@@ -189,7 +191,7 @@ npm run tauri:build -- --no-sign --no-bundle
 
 VRCX-0 採用 GNU General Public License v3.0（GPLv3）授權。
 
-其中 [crates/vrchat-output-log](crates/vrchat-output-log) 下的 `vrchat-output-log` crate 與 [crates/vrchat-location](crates/vrchat-location) 下的 `vrchat-location` crate 另採用 MIT 或 Apache-2.0 授權。
+其中 [crates/vrchat-output-log](crates/vrchat-output-log) 下的 `vrchat-output-log` crate、[crates/vrchat-location](crates/vrchat-location) 下的 `vrchat-location` crate，以及由 [crates/vrchat-output-log-js](crates/vrchat-output-log-js) 建置的 npm 套件 `vrchat-output-log`，另採用 MIT 或 Apache-2.0 授權。
 
 [![FOSSA Status](https://app.fossa.com/api/projects/git%2Bgithub.com%2FVRChatCN-Kipfel%2FVRCX-0-Galaxies.svg?type=shield)](https://app.fossa.com/projects/git%2Bgithub.com%2FVRChatCN-Kipfel%2FVRCX-0-Galaxies?ref=badge_large)
 

@@ -485,27 +485,41 @@ export async function markVrcNotificationRead(
     };
 }
 
+export function hideVrcNotificationsFromDrawer(ids: string | string[]): void {
+    const idSet = new Set(normalizeNotificationIds(ids));
+    if (idSet.size) {
+        useVrcNotificationStore.getState().hideFromDrawer(idSet);
+    }
+}
+
 export async function markAllVrcNotificationsSeen(
     source: NotificationMarkAllSource = 'all'
 ): Promise<MarkAllSeenResult> {
     const store = useVrcNotificationStore.getState();
-    const recentCutoff = Date.now() - RECENT_WINDOW_MS;
     const scope = captureNotificationScope();
+    if (!scope || store.markAllSeenProgress) {
+        return { failedCount: 0 };
+    }
+    if (source !== 'vrcc') {
+        hideVrcNotificationsFromDrawer(
+            Object.values(store.categories).flatMap((bucket) =>
+                bucket.recent
+                    .filter((row) => row.type === 'groupChange')
+                    .map((row) => row.id ?? '')
+            )
+        );
+    }
+
+    const recentCutoff = Date.now() - RECENT_WINDOW_MS;
     const rows =
         source === 'all'
-            ? useVrcNotificationStore.getState().rows
-            : useVrcNotificationStore
-                  .getState()
-                  .rows.filter((row) =>
-                      source === 'vrcc'
-                          ? isVrccNotification(row)
-                          : !isVrccNotification(row)
-                  );
-    // Local-first remote failures are already seen/expired. Retry from
-    // the store's failure ledger, never from transient progress queues.
-    const retryIds = new Set(
-        useVrcNotificationStore.getState().markAllSeenFailedIds
-    );
+            ? store.rows
+            : store.rows.filter(
+                  (row) => isVrccNotification(row) === (source === 'vrcc')
+              );
+    // Local-first remote failures are already seen/expired. Retry from the
+    // store's failure ledger, never from transient progress queues.
+    const retryIds = new Set(store.markAllSeenFailedIds);
     const retryActions = store.markAllSeenFailureActions;
     const readableRows = rows.filter(
         (row) =>
@@ -514,11 +528,7 @@ export async function markAllVrcNotificationsSeen(
                 isRecentDismissible(row, recentCutoff)) ||
             Boolean(row.id && retryIds.has(row.id))
     );
-    if (
-        !scope ||
-        useVrcNotificationStore.getState().markAllSeenProgress ||
-        !readableRows.length
-    ) {
+    if (!readableRows.length) {
         return { failedCount: 0 };
     }
 

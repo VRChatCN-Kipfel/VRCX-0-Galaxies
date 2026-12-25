@@ -258,7 +258,9 @@ impl DesktopRuntimeServices {
         action: Option<&DesktopNotificationAction>,
     ) -> Result<(), String> {
         self.notification_desktop_notifier
-            .show(title, body, None, true, action)
+            // attention 只对上游的「队列就绪」有意义（需要打断用户），
+            // 星遇提醒走普通提示，不抢占注意力。
+            .show(title, body, None, true, false, action)
     }
 
     pub fn set_frontend_tray_notification(&self, notify: bool) {

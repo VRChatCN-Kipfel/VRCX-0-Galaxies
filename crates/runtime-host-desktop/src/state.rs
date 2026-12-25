@@ -314,6 +314,7 @@ impl DesktopRuntimeHostState {
             &game,
             &desktop,
             &wiring.profile_config,
+            wiring.screenshot_directories,
         );
         // 星遇同频的装配。放在 `attach_desktop_realtime` 之前是**语义约束**，不是风格：
         // 后挂的那一半要用 `desktop.services`（腕表摘要出口）和登录作用域（按账号恢复
@@ -455,11 +456,20 @@ impl DesktopRuntimeHostState {
     }
 
     pub fn mcp_runtime(&self, caller: vrcx_0_mcp::McpCaller) -> vrcx_0_mcp::McpRuntime {
-        mcp_runtime_for(&self.runtime, self.mcp_chatbox(), caller)
+        mcp_runtime_for(
+            &self.runtime,
+            self.mcp_chatbox(),
+            self.screenshots.directories().clone(),
+            caller,
+        )
     }
 
     pub fn assistant_controller_deps(&self) -> vrcx_0_assistant::AssistantControllerDeps {
-        assistant_controller_deps_for(&self.runtime, self.mcp_chatbox())
+        assistant_controller_deps_for(
+            &self.runtime,
+            self.mcp_chatbox(),
+            self.screenshots.directories().clone(),
+        )
     }
 
     fn mcp_chatbox(&self) -> vrcx_0_mcp::McpChatbox {
@@ -668,10 +678,16 @@ impl DesktopRuntimeProfileExtension {
                 vrcx_0_application_core::BackendRuntimeGameLogStatus::Unavailable,
             );
         }
-        #[cfg(target_os = "linux")]
+        #[cfg(any(target_os = "linux", target_os = "macos"))]
         if is_host_capability_available(HostCapability::GameLogWatcher) {
-            match vrcx_0_host_desktop::vrchat_paths::discover_linux_vrchat_log_paths() {
-                Ok(paths) => {
+            #[cfg(target_os = "linux")]
+            let running_message = "Linux GameLog watcher is active.";
+            #[cfg(target_os = "macos")]
+            let running_message = "macOS GameLog watcher is active.";
+            match vrcx_0_host_desktop::vrchat_paths::discover_wine_vrchat_log_paths()
+                .map(|paths| paths.app_data)
+            {
+                Ok(log_dir) => {
                     if let Err(error) = self
                         .game
                         .game_log_runtime
@@ -679,13 +695,11 @@ impl DesktopRuntimeProfileExtension {
                     {
                         tracing::warn!("failed to prime GameLog watcher from runtime DB: {error}");
                     }
-                    self.game
-                        .log_watcher
-                        .start_without_process_monitor(paths.app_data);
+                    self.game.log_watcher.start_without_process_monitor(log_dir);
                     state
                         .desktop_assembly()
                         .background_jobs()
-                        .mark_running("gameLogWatcher", "Linux GameLog watcher is active.");
+                        .mark_running("gameLogWatcher", running_message);
                     emit_game_log_watcher_status(
                         state,
                         vrcx_0_application_core::BackendRuntimeGameLogStatus::Running,
@@ -705,9 +719,7 @@ impl DesktopRuntimeProfileExtension {
                     );
                 }
             }
-        }
-        #[cfg(target_os = "linux")]
-        if !is_host_capability_available(HostCapability::GameLogWatcher) {
+        } else {
             state.desktop_assembly().background_jobs().register_job(
                 "gameLogWatcher",
                 "rust-host",
@@ -724,7 +736,7 @@ impl DesktopRuntimeProfileExtension {
                 vrcx_0_application_core::BackendRuntimeGameLogStatus::Unavailable,
             );
         }
-        #[cfg(not(any(target_os = "windows", target_os = "linux")))]
+        #[cfg(not(any(target_os = "windows", target_os = "linux", target_os = "macos")))]
         {
             let _ = _capabilities;
             state.desktop_assembly().background_jobs().register_job(
@@ -1272,6 +1284,7 @@ fn emit_profile_background_output(
 pub(crate) fn mcp_runtime_for(
     runtime: &RuntimeHostState,
     chatbox: vrcx_0_mcp::McpChatbox,
+    screenshot_directories: vrcx_0_outbound_adapters::screenshots::ScreenshotDirectories,
     caller: vrcx_0_mcp::McpCaller,
 ) -> vrcx_0_mcp::McpRuntime {
     let db = runtime.database();
@@ -1309,7 +1322,7 @@ pub(crate) fn mcp_runtime_for(
             )),
             screenshots: Arc::new(crate::mcp_adapters::DesktopMcpScreenshotAdapter::new(
                 runtime.paths().app_data.join("metadataCache.db"),
-                vrcx_0_host_desktop::vrchat_paths::vrchat_photos_location(),
+                screenshot_directories,
             )),
             chatbox,
             favorite_mutations: assembly.favorite_mutations().clone(),
@@ -1322,6 +1335,7 @@ pub(crate) fn mcp_runtime_for(
 pub(crate) fn assistant_controller_deps_for(
     runtime: &RuntimeHostState,
     chatbox: vrcx_0_mcp::McpChatbox,
+    screenshot_directories: vrcx_0_outbound_adapters::screenshots::ScreenshotDirectories,
 ) -> vrcx_0_assistant::AssistantControllerDeps {
     let assembly = runtime.desktop_assembly();
     vrcx_0_assistant::AssistantControllerDeps {
@@ -1332,7 +1346,12 @@ pub(crate) fn assistant_controller_deps_for(
         proxy_url: runtime.web_client().proxy_url().map(str::to_string),
         bus: assembly.event_bus().clone(),
         tasks: assembly.tasks().clone(),
-        mcp_runtime: mcp_runtime_for(runtime, chatbox, vrcx_0_mcp::McpCaller::Assistant),
+        mcp_runtime: mcp_runtime_for(
+            runtime,
+            chatbox,
+            screenshot_directories,
+            vrcx_0_mcp::McpCaller::Assistant,
+        ),
         session_persistence: Arc::new(
             crate::assistant_adapters::DesktopAssistantSessionPersistenceAdapter::new(Arc::clone(
                 runtime.database(),

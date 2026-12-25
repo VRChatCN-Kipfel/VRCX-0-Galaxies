@@ -256,6 +256,7 @@ it('renders authoritative pending title, deduplicates history and loads only pen
                 onHideNotification: noop,
                 onJoinQueueReady: noop,
                 onMarkSeen: noop,
+                onOpenGroupModeration: noop,
                 onSendInviteResponseWithMessage: noop,
                 onSendNotificationResponse: noop
             }}

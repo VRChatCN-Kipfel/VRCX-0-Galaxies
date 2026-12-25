@@ -34,7 +34,9 @@ use vrcx_0_assistant::{
     AssistantTurnEntitiesEvent,
 };
 use vrcx_0_core::realtime::RealtimeWsStatusPayload;
-use vrcx_0_core::screenshots::{ScreenshotExportProgress, ScreenshotLibraryScanStatus};
+use vrcx_0_core::screenshots::{
+    ScreenshotBackfillProgress, ScreenshotExportProgress, ScreenshotLibraryScanStatus,
+};
 use vrcx_0_host_desktop::tts::TtsVoice;
 use vrcx_0_integration_api::{IntegrationApiStartFailedPayload, IntegrationApiStatus};
 use vrcx_0_mcp::McpServerStatus;
@@ -79,6 +81,7 @@ struct BackendRuntimeEventPayloadMap {
     mutual_graph_fetch_status: MutualGraphFetchStatus,
     screenshot_library_scan_status: ScreenshotLibraryScanStatus,
     screenshot_export_progress: ScreenshotExportProgress,
+    screenshot_backfill_progress: ScreenshotBackfillProgress,
     shared_collection_import_status: SharedCollectionImportStatus,
     note_export_status: NoteExportStatus,
     friend_profile_load_status: FriendProfileLoadStatusPayload,
@@ -189,6 +192,11 @@ pub fn builder() -> Builder<tauri::Wry> {
             commands::application::heart_rate::app__heart_rate_status_get,
             commands::application::heart_rate::app__heart_rate_connected_set,
             commands::application::heart_rate::app__heart_rate_send_parameters_set,
+            commands::application::heart_rate::app__heart_rate_source_set,
+            commands::application::heart_rate::app__heart_rate_pulsoid_sign_in_start,
+            commands::application::heart_rate::app__heart_rate_pulsoid_sign_in_wait,
+            commands::application::heart_rate::app__heart_rate_pulsoid_sign_in_cancel,
+            commands::application::heart_rate::app__heart_rate_pulsoid_sign_out,
             commands::application::heart_rate::app__heart_rate_parameters_get,
             commands::application::heart_rate::app__heart_rate_parameters_set,
             commands::application::background_mode::app__start_background_mode,
@@ -418,6 +426,7 @@ pub fn builder() -> Builder<tauri::Wry> {
             commands::local::game_log::app__game_log_previous_instances_by_world_id,
             commands::local::game_log::app__game_log_sessions_query,
             commands::local::game_log::app__instance_history_query,
+            commands::local::game_log::app__seen_players_search,
             commands::local::player_list::app__player_list_current_snapshot,
             commands::local::player_list::app__instance_activity_dates_get,
             commands::local::player_list::app__instance_activity_rows_get,
@@ -538,6 +547,7 @@ pub fn builder() -> Builder<tauri::Wry> {
             commands::vrchat::groups::service::app__vrchat_group_block,
             commands::vrchat::groups::service::app__vrchat_group_gallery_get,
             commands::vrchat::groups::service::app__vrchat_group_get,
+            commands::vrchat::groups::service::app__vrchat_group_join_request_count_get,
             commands::vrchat::groups::service::app__vrchat_group_member_role_ids_get,
             commands::vrchat::groups::service::app__vrchat_group_invite_delete,
             commands::vrchat::groups::service::app__vrchat_group_invite_send,
@@ -771,9 +781,18 @@ pub fn builder() -> Builder<tauri::Wry> {
             commands::host::media::app__resize_image_to_fit_limits,
             commands::host::screenshots::app__get_extra_screenshot_data,
             commands::host::screenshots::app__get_screenshot_metadata,
+            commands::host::screenshots::app__screenshot_backfill_accounts,
+            commands::host::screenshots::app__pick_screenshot_backfill_folder,
+            commands::host::screenshots::app__preview_screenshot_backfill,
+            commands::host::screenshots::app__cancel_screenshot_backfill_check,
+            commands::host::screenshots::app__run_screenshot_backfill,
+            commands::host::screenshots::app__cancel_screenshot_backfill,
             commands::host::screenshots::app__start_screenshot_library_scan,
             commands::host::screenshots::app__get_screenshot_library_status,
             commands::host::screenshots::app__get_screenshot_folder_tree,
+            commands::host::screenshots::app__get_screenshot_external_directories,
+            commands::host::screenshots::app__add_screenshot_external_directory,
+            commands::host::screenshots::app__remove_screenshot_external_directory,
             commands::host::screenshots::app__get_screenshot_folder_images,
             commands::host::screenshots::app__pick_random_screenshot_in_folder_tree,
             commands::host::screenshots::app__get_favorite_screenshots,
@@ -924,7 +943,7 @@ fn validate_patched_bindings(result: &str) -> Result<(), String> {
     }
 
     let forbidden_fragments = [
-        "@tauri-apps/api/core",
+        GENERATED_INVOKE_IMPORT,
         "export type Value =",
         ": any",
         "<any>",

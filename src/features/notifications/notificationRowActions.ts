@@ -52,7 +52,10 @@ import {
     isNotificationExpired,
     openSender
 } from './notificationCenterUtils';
-import { getNotificationLinkScheme } from './notificationViewModel';
+import {
+    getNotificationGroupId,
+    getNotificationLinkScheme
+} from './notificationViewModel';
 import { getVrccNotificationTarget } from './vrccNotificationTarget';
 
 const vrccEventIcons: Record<VrccNotificationEvent, LucideIcon> = {
@@ -112,6 +115,7 @@ export type NotificationRowActionHandlers = {
     onAcceptRequestInvite(notification: NotificationRow): void | Promise<void>;
     onHideNotification(notification: NotificationRow): void | Promise<void>;
     onMarkSeen(notification: NotificationRow): void | Promise<void>;
+    onOpenGroupModeration(groupId: string): void;
     onSendInviteResponseWithMessage(
         notification: NotificationRow,
         messageType: string
@@ -256,6 +260,18 @@ export function buildOrderedActions({
         ? notification.responses
         : [];
     const actions: NotificationRowAction[] = [];
+    if (type === 'group.joinRequest') {
+        const groupId = getNotificationGroupId(notification);
+        if (hasGroupIdPrefix(groupId)) {
+            actions.push({
+                key: 'open-moderation',
+                label: t('view.notification.actions.open_moderation'),
+                Icon: ShieldIcon,
+                scope: 'local',
+                onClick: () => handlers.onOpenGroupModeration(groupId)
+            });
+        }
+    }
     if (type === 'friendRequest') {
         actions.push({
             key: 'accept',

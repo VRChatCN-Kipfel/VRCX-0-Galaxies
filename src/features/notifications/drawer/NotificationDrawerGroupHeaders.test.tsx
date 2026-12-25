@@ -86,6 +86,7 @@ const props = {
         onHideNotification: noop,
         onJoinQueueReady: noop,
         onMarkSeen: noop,
+        onOpenGroupModeration: noop,
         onSendInviteResponseWithMessage: noop,
         onSendNotificationResponse: noop
     }

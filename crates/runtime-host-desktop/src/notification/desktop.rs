@@ -109,6 +109,7 @@ pub trait DesktopNotifier: Send + Sync {
         body: Option<&str>,
         image: Option<&str>,
         play_sound: bool,
+        attention: bool,
         action: Option<&DesktopNotificationAction>,
     ) -> Result<(), String>;
 
@@ -161,6 +162,7 @@ impl DesktopNotifier for DesktopNotifierSlot {
         body: Option<&str>,
         image: Option<&str>,
         play_sound: bool,
+        attention: bool,
         action: Option<&DesktopNotificationAction>,
     ) -> Result<(), String> {
         let notifier = self
@@ -171,7 +173,7 @@ impl DesktopNotifier for DesktopNotifierSlot {
         let Some(notifier) = notifier else {
             return Ok(());
         };
-        notifier.show(title, body, image, play_sound, action)
+        notifier.show(title, body, image, play_sound, attention, action)
     }
 
     /// 挂载了桥才算已挂载。没挂载时 `show` 返回 `Ok(())`，但那是降级，
@@ -194,11 +196,15 @@ pub(super) fn send_desktop_notification(
     action: Option<&DesktopNotificationAction>,
 ) {
     let title = desktop_notification_title(kind, group_name, &render.title);
+    let attention = kind == ActivityKind::GroupQueueReady;
+    let play_sound = preferences.desktop_notification_sound
+        || (attention && !preferences.queue_ready_sound_follows_notification_sound);
     if let Err(error) = notifier.show(
         &title,
         non_empty(&render.body),
         local_image,
-        preferences.desktop_notification_sound,
+        play_sound,
+        attention,
         action,
     ) {
         tracing::warn!("[Desktop] notification send failed: {error}");
@@ -291,5 +297,58 @@ mod tests {
         );
         assert!(DesktopNotificationAction::open_location(&owner, "private").is_none());
         assert!(DesktopNotificationAction::open_location(&owner, "").is_none());
+    }
+
+    #[test]
+    fn queue_ready_requests_attention_and_its_sound_can_ignore_the_global_switch() {
+        use std::sync::Mutex;
+
+        use vrcx_0_application_activity::notification::RenderedNotification;
+
+        use super::{send_desktop_notification, NotificationDeliveryPreferences};
+
+        #[derive(Default)]
+        struct Recorder(Mutex<Vec<(bool, bool)>>);
+        impl super::DesktopNotifier for Recorder {
+            fn show(
+                &self,
+                _: &str,
+                _: Option<&str>,
+                _: Option<&str>,
+                play_sound: bool,
+                attention: bool,
+                _: Option<&DesktopNotificationAction>,
+            ) -> Result<(), String> {
+                self.0.lock().unwrap().push((play_sound, attention));
+                Ok(())
+            }
+        }
+
+        let send = |kind, sound, follows| {
+            let recorder = Recorder::default();
+            let render = RenderedNotification {
+                title: "Title".into(),
+                body: String::new(),
+                text: String::new(),
+                display_location: String::new(),
+                image_url: String::new(),
+            };
+            let preferences = NotificationDeliveryPreferences {
+                desktop_notification_sound: sound,
+                queue_ready_sound_follows_notification_sound: follows,
+                ..NotificationDeliveryPreferences::default()
+            };
+            send_desktop_notification(&recorder, &render, kind, "", &preferences, None, None);
+            recorder.0.into_inner().unwrap()[0]
+        };
+
+        let queue = ActivityKind::GroupQueueReady;
+        let other = ActivityKind::GroupAnnouncement;
+        // (play_sound, attention)
+        assert_eq!(send(queue, false, true), (false, true));
+        assert_eq!(send(queue, true, true), (true, true));
+        assert_eq!(send(queue, false, false), (true, true));
+        assert_eq!(send(other, false, false), (false, false));
+        assert_eq!(send(other, true, true), (true, false));
     }
 }

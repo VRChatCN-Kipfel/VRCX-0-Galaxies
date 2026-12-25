@@ -42,18 +42,18 @@ Authenticode 코드 서명이 포함된 자체 릴리스 파이프라인을 운�
 
 ### VRCX와의 차이
 
-| 기능            | VRCX                                              | VRCX-0 (+ 는 추가된 기능)                                                              |
-| --------------- | ------------------------------------------------- | -------------------------------------------------------------------------------------- |
-| **소셜 자동화** | 혼자 있는지에 따라 상태 전환; 참가 요청 자동 응답 | + 시간 규칙, 우선순위가 있는 여러 상황 규칙, 종료 시 이전 상태로 복원                  |
-| **알림**        | 데스크톱·TTS·XSOverlay·OVR Toolkit·손목 오버레이  | + 데스크톱 오버레이, Discord 호환 Webhook, 방해 금지 모드; 모든 채널에서 이벤트별 필터 |
-| **VR 오버레이** | 브라우저 렌더링(100 MB 이상); OpenVR              | + 네이티브 렌더링(수십 MB); OpenXR(**WiVRn에서 실기기 테스트 완료**)                   |
-| 스크린샷        | 메타데이터 보기·검색                              | + 그리드 보기, 즐겨찾기, 일괄 관리, ZIP 내보내기, 프레임, Discord로 보내기             |
-| 아바타 상세     | 성능 등급과 파일 크기                             | + 상세 성능 지표를 플랫폼별 상한과 비교                                                |
-| 백업            | VRChat 레지스트리 설정                            | + 데이터베이스 정기 백업, 원클릭 복원                                                  |
-| 친구 위치       | 같은 인스턴스별로 묶어 표시                       | + 월드 보기                                                                            |
-| 그룹 관리       | 공개 설정은 하나씩                                | + 일괄 탈퇴·일괄 공개 설정; 플레이어 목록에 그룹 역할 표시                             |
-| 테마            | 내장 테마, 커스텀 CSS 파일                        | + 커뮤니티 테마, 배경 이미지, 앱 내 CSS 편집, 강조색                                   |
-| 여러 계정       | 모든 계정의 게임 로그가 한데 섞임                 | 게임 로그를 계정별로 따로 저장; 다른 계정으로 VRChat을 플레이해도 서로 영향 없음       |
+| 기능            | VRCX                                              | VRCX-0 (+ 는 추가된 기능)                                                                                                               |
+| --------------- | ------------------------------------------------- | --------------------------------------------------------------------------------------------------------------------------------------- |
+| **소셜 자동화** | 혼자 있는지에 따라 상태 전환; 참가 요청 자동 응답 | + 시간 규칙, 우선순위가 있는 여러 상황 규칙, 종료 시 이전 상태로 복원                                                                   |
+| **알림**        | 데스크톱·TTS·XSOverlay·OVR Toolkit·손목 오버레이  | + 데스크톱 오버레이, Discord 호환 Webhook, 방해 금지 모드; 모든 채널에서 이벤트별 필터                                                  |
+| **VR 오버레이** | 브라우저 렌더링(100 MB 이상); OpenVR              | + 네이티브 렌더링(수십 MB); OpenXR(**WiVRn에서 실기기 테스트 완료**)                                                                    |
+| 스크린샷        | 메타데이터 보기·검색                              | + 그리드 보기, 즐겨찾기, 일괄 관리, ZIP 내보내기, 프레임, Discord로 보내기                                                              |
+| 아바타 상세     | 성능 등급과 파일 크기                             | + 상세 성능 지표를 플랫폼별 상한과 비교                                                                                                 |
+| 백업            | VRChat 레지스트리 설정                            | + 데이터베이스 정기 백업, 원클릭 복원                                                                                                   |
+| 친구 위치       | 같은 인스턴스별로 묶어 표시                       | + 월드 보기                                                                                                                             |
+| 그룹 관리       | 공개 설정은 하나씩                                | + 일괄 탈퇴·일괄 공개 설정; 플레이어 목록에 그룹 역할 표시                                                                              |
+| 테마            | 내장 테마, 프리셋 테마 색상, 커스텀 CSS 파일      | + 커뮤니티 테마, 배경 이미지, 앱 내 CSS 편집, 강조색 자유 지정                                                                          |
+| 여러 계정       | 모든 계정의 게임 로그가 한데 섞임                 | 게임 로그를 계정별로 따로 저장; 다른 계정으로 VRChat을 플레이해도 서로 영향 없음; 프로필별로 VRChat 실행, 로그인도 프로필마다 따로 유지 |
 
 VRCX의 나머지 기능도 VRCX-0에 대부분 있습니다.
 
@@ -64,11 +64,12 @@ VRCX의 나머지 기능도 VRCX-0에 대부분 있습니다.
 - **星遇同频（vrcc.cc）** — 중국어권 VRChat 커뮤니티의 월드 평가·랭킹 사이트를 앱에 통합. 연결하지 않아도 지도 랭킹을 볼 수 있고, 월드에 반 별 단위로 평가하며, 같은 방에 있었던 사람도 확인 가능. 사이드바에 읽지 않음 배지 표시
 - **소셜 AI** — VRChat 소셜 생활을 한눈에. 자주 함께 노는 사람, 멀어지는 사람, 친구를 만나기 좋은 시간대까지. 사용 중인 AI 서비스를 연결하면 바로 사용 가능
 - **활동** — 방문한 월드, 함께 있던 사람, 당시 스크린샷을 타임라인으로 돌아보기. 자주 마주친 사람도 확인 가능
+- **연말 결산** — VRChat에서 보낸 한 해 돌아보기. 플레이 시간과 자주 접속하는 시간대, 방문한 월드, 가장 오래 함께한 친구, 새로 사귄 친구, 찍은 사진까지
 - **공유** — 월드 컬렉션·월드·아바타·인스턴스 공유 링크 생성
 
 #### 플레이 중
 
-- **채팅박스** — [VRCOSC](https://github.com/VolcanicArts/VRCOSC) 같은 채팅박스 기능을 내장해 별도 앱 없이 사용. 상태와 재생 중인 곡을 번갈아 표시하고, PC 블루투스로 밴드나 가슴 스트랩을 바로 연결해 심박수도 표시. 보내는 메시지 자동 번역 지원
+- **채팅박스** — [VRCOSC](https://github.com/VolcanicArts/VRCOSC) 같은 채팅박스 기능을 내장해 별도 앱 없이 사용. 상태와 재생 중인 곡을 번갈아 표시하고, PC 블루투스로 밴드나 가슴 스트랩을 바로 연결해 심박수도 표시. Apple Watch나 Galaxy Watch도 [Pulsoid](https://pulsoid.net/)로 연결 가능(2.38.0 지원 예정). 보내는 메시지 자동 번역 지원
 - **월드 사이드바 고정** — 해당 월드의 공개 인스턴스와 친구가 있는 인스턴스를 언제든 확인하고 바로 참가
 
 #### 데스크톱
@@ -145,6 +146,7 @@ VRCX-0을 설치하면 VRCX 데이터베이스와 설정을 자동으로 가져�
 
 - 질문 및 소통: [Discord](https://discord.gg/fehKP3SVPN)
 - 버그 제보 및 기능 요청: [GitHub Issues](https://github.com/VRChatCN-Kipfel/VRCX-0-Galaxies/issues)
+- 기여하기: VRCX-0은 커뮤니티와 함께 만들어 갑니다. 버그 수정과 새 기능 모두 환영하며, 자세한 내용은 [CONTRIBUTING.md](CONTRIBUTING.md)를 확인하세요
 - 개발 블로그: [blog.vrcx-0.dev](https://blog.vrcx-0.dev/en/)
 
 ## 기술 구조
@@ -154,8 +156,8 @@ VRCX-0을 설치하면 VRCX 데이터베이스와 설정을 자동으로 가져�
 - Rust와 화면 사이의 IPC는 모두 타입이 지정되어 있으며, TypeScript 바인딩은 Rust에서 자동 생성됩니다
 - 레이어 간 경계는 CI의 아키텍처 테스트로 보장합니다
 - VR 오버레이는 네이티브로 렌더링하며 OpenVR와 OpenXR을 모두 지원합니다
-- VRChat 로그 파서와 인스턴스 위치(location) 파서도 각각 [vrchat-output-log](https://crates.io/crates/vrchat-output-log), [vrchat-location](https://crates.io/crates/vrchat-location)으로 따로 공개되어 다른 Rust 프로젝트에서도 사용할 수 있습니다
-  [![vrchat-output-log on crates.io](https://img.shields.io/crates/v/vrchat-output-log?style=flat&label=vrchat-output-log&color=4c566a&labelColor=1f2328)](https://crates.io/crates/vrchat-output-log) [![vrchat-location on crates.io](https://img.shields.io/crates/v/vrchat-location?style=flat&label=vrchat-location&color=4c566a&labelColor=1f2328)](https://crates.io/crates/vrchat-location)
+- VRChat 로그 파서와 인스턴스 위치(location) 파서도 각각 [vrchat-output-log](https://crates.io/crates/vrchat-output-log), [vrchat-location](https://crates.io/crates/vrchat-location)으로 따로 공개되어 다른 Rust 프로젝트에서도 사용할 수 있습니다. 로그 파서는 npm 패키지 [vrchat-output-log](https://www.npmjs.com/package/vrchat-output-log)로도 공개되어 Node.js에서도 사용할 수 있습니다
+  [![vrchat-output-log on crates.io](https://img.shields.io/crates/v/vrchat-output-log?style=flat&label=vrchat-output-log&color=4c566a&labelColor=1f2328)](https://crates.io/crates/vrchat-output-log) [![vrchat-location on crates.io](https://img.shields.io/crates/v/vrchat-location?style=flat&label=vrchat-location&color=4c566a&labelColor=1f2328)](https://crates.io/crates/vrchat-location) [![vrchat-output-log on npm](https://img.shields.io/npm/v/vrchat-output-log?style=flat&label=npm%20vrchat-output-log&color=4c566a&labelColor=1f2328)](https://www.npmjs.com/package/vrchat-output-log)
 
 자세한 내용은 [ARCHITECTURE.md](ARCHITECTURE.md)(영어)를 참고하세요.
 
@@ -190,7 +192,7 @@ npm run tauri:build -- --no-sign --no-bundle
 
 VRCX-0은 GNU General Public License v3.0 (GPLv3)에 따라 배포됩니다.
 
-[crates/vrchat-output-log](crates/vrchat-output-log)의 `vrchat-output-log` crate와 [crates/vrchat-location](crates/vrchat-location)의 `vrchat-location` crate는 별도로 MIT 또는 Apache-2.0 라이선스로 배포됩니다.
+[crates/vrchat-output-log](crates/vrchat-output-log)의 `vrchat-output-log` crate, [crates/vrchat-location](crates/vrchat-location)의 `vrchat-location` crate, [crates/vrchat-output-log-js](crates/vrchat-output-log-js)에서 빌드하는 npm 패키지 `vrchat-output-log`는 별도로 MIT 또는 Apache-2.0 라이선스로 배포됩니다.
 
 일부 파일은 Mozilla Public License 2.0(MPL-2.0)으로도 제공됩니다. 해당 파일에는
 `SPDX-License-Identifier: MPL-2.0` 표기가 있으며, 둘 중 어느 라이선스로도 사용할 수

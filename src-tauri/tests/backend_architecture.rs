@@ -28,7 +28,9 @@ fn rust_sources_below(path: &str) -> Vec<PathBuf> {
     sources
 }
 
-fn dependency_names(package_name: &str, kind: DependencyKind) -> BTreeSet<String> {
+fn package_dependencies(
+    package_name: &str,
+) -> impl Iterator<Item = &'static cargo_metadata::Dependency> {
     static METADATA: OnceLock<cargo_metadata::Metadata> = OnceLock::new();
     let metadata = METADATA.get_or_init(|| {
         MetadataCommand::new()
@@ -42,9 +44,11 @@ fn dependency_names(package_name: &str, kind: DependencyKind) -> BTreeSet<String
         .iter()
         .find(|package| package.name.as_str() == package_name)
         .unwrap_or_else(|| panic!("find Cargo package {package_name}"));
-    package
-        .dependencies
-        .iter()
+    package.dependencies.iter()
+}
+
+fn dependency_names(package_name: &str, kind: DependencyKind) -> BTreeSet<String> {
+    package_dependencies(package_name)
         .filter(|dependency| dependency.kind == kind)
         .map(|dependency| dependency.name.clone())
         .collect()
@@ -618,11 +622,23 @@ fn mcp_and_assistant_do_not_construct_from_complete_host_state() {
 
 #[test]
 fn vrchat_output_log_stays_a_leaf_crate() {
-    let dependencies = normal_dependency_names("vrchat-output-log");
-    let allowed = BTreeSet::from(["chrono".to_string()]);
+    let names = |optional: bool| -> BTreeSet<&str> {
+        package_dependencies("vrchat-output-log")
+            .filter(|dependency| {
+                dependency.kind == DependencyKind::Normal && dependency.optional == optional
+            })
+            .map(|dependency| dependency.name.as_str())
+            .collect()
+    };
+    let required = names(false);
+    let optional = names(true);
     assert!(
-        dependencies.is_subset(&allowed),
-        "vrchat-output-log gained dependencies outside {allowed:?}: {dependencies:?}"
+        required.is_subset(&BTreeSet::from(["chrono"])),
+        "vrchat-output-log gained required dependencies: {required:?}"
+    );
+    assert!(
+        optional.is_subset(&BTreeSet::from(["serde", "tsify", "wasm-bindgen"])),
+        "vrchat-output-log gained optional dependencies: {optional:?}"
     );
 }
 
@@ -1015,16 +1031,15 @@ fn path_taking_commands() -> BTreeSet<String> {
 
 #[test]
 fn ipc_commands_that_take_paths_declare_where_the_path_is_checked() {
-    const SCREENSHOTS: &str = "src-tauri/src/commands/host/screenshots.rs";
     const SHELL: &str = "src-tauri/src/commands/host/shell.rs";
     const DESKTOP_SCREENSHOTS: &str = "crates/runtime-host-desktop/src/screenshot.rs";
     const DESKTOP_MEDIA: &str = "crates/runtime-host-desktop/src/media.rs";
     const GUARDED: &[(&str, &str, &str, &str)] = &[
         (
             "app__add_screenshot_metadata",
-            SCREENSHOTS,
-            "app__add_screenshot_metadata",
-            "ensure_screenshot_write_allowed",
+            DESKTOP_SCREENSHOTS,
+            "add_metadata",
+            "ensure_write_allowed",
         ),
         (
             "app__annual_recap_photo",
@@ -1064,9 +1079,9 @@ fn ipc_commands_that_take_paths_declare_where_the_path_is_checked() {
         ),
         (
             "app__delete_screenshot_metadata",
-            SCREENSHOTS,
-            "app__delete_screenshot_metadata",
-            "ensure_screenshot_write_allowed",
+            DESKTOP_SCREENSHOTS,
+            "delete_metadata",
+            "ensure_write_allowed",
         ),
         (
             "app__devkit_read_file",
@@ -1076,15 +1091,15 @@ fn ipc_commands_that_take_paths_declare_where_the_path_is_checked() {
         ),
         (
             "app__ensure_screenshot_thumbnail",
-            SCREENSHOTS,
-            "app__ensure_screenshot_thumbnail",
-            "ensure_screenshot_read_allowed",
+            DESKTOP_SCREENSHOTS,
+            "ensure_thumbnail",
+            "image_root",
         ),
         (
             "app__export_screenshots_zip",
             DESKTOP_SCREENSHOTS,
             "plan_export",
-            "ensure_managed_screenshot",
+            "ensure_indexed_or_read_allowed",
         ),
         (
             "app__game_log_import",
@@ -1094,9 +1109,9 @@ fn ipc_commands_that_take_paths_declare_where_the_path_is_checked() {
         ),
         (
             "app__get_extra_screenshot_data",
-            SCREENSHOTS,
-            "app__get_extra_screenshot_data",
-            "ensure_screenshot_read_allowed",
+            DESKTOP_SCREENSHOTS,
+            "extra_data",
+            "ensure_indexed_or_read_allowed",
         ),
         (
             "app__get_file_base64",
@@ -1108,25 +1123,25 @@ fn ipc_commands_that_take_paths_declare_where_the_path_is_checked() {
             "app__get_screenshot_folder_images",
             DESKTOP_SCREENSHOTS,
             "folder_images",
-            "photos_root",
+            "folder_root",
         ),
         (
             "app__get_screenshot_metadata",
-            SCREENSHOTS,
-            "app__get_screenshot_metadata",
-            "ensure_screenshot_read_allowed",
+            DESKTOP_SCREENSHOTS,
+            "metadata_json",
+            "ensure_read_allowed",
         ),
         (
             "app__get_screenshot_share_facts",
             "crates/outbound-adapters/src/screenshots/share.rs",
             "facts",
-            "photos_root",
+            "directories.paths()",
         ),
         (
             "app__get_screenshots_by_file_names",
             DESKTOP_SCREENSHOTS,
             "by_file_names",
-            "photos_root",
+            "directories.paths()",
         ),
         (
             "app__local_test_avatar_delete",
@@ -1150,13 +1165,19 @@ fn ipc_commands_that_take_paths_declare_where_the_path_is_checked() {
             "app__pick_random_screenshot_in_folder_tree",
             DESKTOP_SCREENSHOTS,
             "random_path_in_folder_tree",
-            "photos_root",
+            "folder_root",
         ),
         (
             "app__plan_data_dir_migration",
             "crates/runtime-host-desktop/src/data_dir.rs",
             "plan",
             "prepare_app_data_dir_migration_target",
+        ),
+        (
+            "app__preview_screenshot_backfill",
+            "crates/runtime-host-desktop/src/screenshot/backfill.rs",
+            "preview_backfill",
+            "self.directories.paths()",
         ),
         (
             "app__profile_backup_run_manual",
@@ -1169,6 +1190,12 @@ fn ipc_commands_that_take_paths_declare_where_the_path_is_checked() {
             "crates/runtime-host-desktop/src/profile_backup.rs",
             "validate_restore",
             "ensure_read_allowed",
+        ),
+        (
+            "app__remove_screenshot_external_directory",
+            DESKTOP_SCREENSHOTS,
+            "remove_external_directory",
+            "directories.remove(path)",
         ),
         (
             "app__request_data_dir_migration",

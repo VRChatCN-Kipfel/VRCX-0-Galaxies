@@ -88,6 +88,7 @@ function actionHandlers() {
         onAcceptRequestInvite: vi.fn(),
         onHideNotification: vi.fn(),
         onMarkSeen: vi.fn(),
+        onOpenGroupModeration: vi.fn(),
         onSendInviteResponseWithMessage: vi.fn(),
         onSendNotificationResponse: vi.fn()
     };

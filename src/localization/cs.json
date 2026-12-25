@@ -56,6 +56,9 @@
         "mutual_friends_title": "Podívejte se, jak jsou vaši přátelé propojeni",
         "mutual_friends_description": "Načtěte společné přátele a vytvořte mapu komunit ve svém seznamu přátel.",
         "load_mutual_friends": "Načíst společné přátele",
+        "mutual_friends_sharing_off_title": "Sdílení společných přátel je vypnuté",
+        "mutual_friends_sharing_off_description": "Tato mapa potřebuje zapnuté sdílení společných přátel. Po zapnutí uvidí vaše společné přátele i ostatní.",
+        "turn_on_mutual_friends_sharing": "Zapnout sdílení",
         "gallery_images_title": "Zatím zde nejsou žádné obrázky",
         "gallery_images_description": "Obrázky nahrané do VRChatu se zobrazí zde.",
         "inventory_title": "Zatím žádné položky v inventáři",
@@ -898,6 +901,7 @@
         "confirm": "Zapnout",
         "close": "Zavřít",
         "turn_off": "Vypnout oddělení od hry",
+        "switch_to_account": "Přepnout na účet {name}",
         "toast_on": "Oddělení od hry zapnuto",
         "toast_off": "Oddělení od hry vypnuto",
         "toast_off_running": "Oddělení od hry vypnuto · Záznam se obnoví od další místnosti",
@@ -1013,6 +1017,8 @@
         "settings": "Nastavení",
         "expand_nav": "Rozbalit navigaci",
         "collapse_nav": "Sbalit navigaci",
+        "pin_nav": "Připnout navigaci",
+        "unpin_nav": "Odepnout navigaci",
         "toggle_theme": "Přepnout téma"
     },
     "nav_menu": {
@@ -1022,6 +1028,7 @@
         "update_downloading": "Stahování",
         "update_downloaded": "Restartovat",
         "mark_all_read": "Označit vše jako přečtené",
+        "peek_on_hover": "Ve sbaleném stavu rozbalit při najetí myší",
         "edit_dashboard": "Upravit nástěnku",
         "delete_dashboard": "Odstranit nástěnku",
         "custom_nav": {
@@ -1420,6 +1427,7 @@
         "notification_center": {
             "title": "Centrum oznámení",
             "view_more": "Zobrazit více",
+            "view_history": "Zobrazit historii oznámení",
             "mark_all_read": "Označit vše jako přečtené",
             "mark_current_source_read": "Označit aktuální zdroj jako přečtený místně",
             "marking_current_source_read": "Označování aktuálního zdroje…",
@@ -1428,6 +1436,7 @@
             "marking_all_read": "Označování jako přečtené…",
             "mark_read_failed": "Nesynchronizováno s VRChatem",
             "mark_as_read": "Označit jako přečtené",
+            "clear": "Odebrat",
             "more_actions": "Další akce",
             "join_now": "Připojit se nyní",
             "group_action": "Vyžaduje akci",
@@ -1796,7 +1805,8 @@
                 "self": "Já",
                 "date_range": "Časové rozmezí",
                 "start": "Začátek",
-                "end": "Konec"
+                "end": "Konec",
+                "last_seen": "Naposledy viděn {date}"
             },
             "action": {
                 "open_full": "Otevřít celou historii instancí"
@@ -2200,7 +2210,8 @@
                 "ignore": "Ignorovat",
                 "delete_log": "Smazat upozornění",
                 "decline_with_message": "Odmítnout se zprávou",
-                "open_vrcc": "Open Orbitune"
+                "open_vrcc": "Open Orbitune",
+                "open_moderation": "Otevřít moderaci"
             },
             "filters": {
                 "requestInvite": "Žádost o pozvánku",
@@ -3158,6 +3169,9 @@
                 "heart_rate": {
                     "title": "Tepová frekvence",
                     "connect": "Připojit",
+                    "source": "Zdroj",
+                    "source_bluetooth": "Bluetooth",
+                    "source_pulsoid": "Pulsoid",
                     "off": "Nepřipojeno",
                     "unavailable": "Bluetooth nebyl nalezen nebo je vypnutý",
                     "waiting": "Čekání na {device}…",
@@ -3166,12 +3180,25 @@
                     "no_reading": "Připojeno k {device} · bez hodnoty",
                     "incompatible": "Toto zařízení neposkytuje tepovou frekvenci. Připoj se znovu a vybere se jiné.",
                     "permission_denied": "Přístup k Bluetooth je zablokovaný. Povol ho v nastavení systému a připoj se znovu.",
+                    "pulsoid_unauthorized": "Přihlášení k Pulsoid už neplatí. Přihlaste se znovu.",
                     "device": "zařízení pro měření tepu",
                     "hint": "Pro zobrazení v Chatboxu vlož {variable} do řádku stavu.",
                     "save_failed": "Nastavení tepové frekvence se nepodařilo uložit.",
                     "send_parameters": "Posílat do parametrů avatara",
                     "send_parameters_hint": "Ve výchozím stavu se posílají HR a isHRBeat (Pulsoid a mnoho prefabů z Boothu) a VRCOSC/Heartrate z VRCOSC. Jen když je zapnuté „Posílat do VRChatu“.",
                     "devices": "Funguje se standardními Bluetooth snímači tepu: hrudní pásy a pásky na paži, Garmin, COROS, Huawei, Amazfit, Xiaomi Smart Band 10 a další. Na zařízení zapni vysílání tepové frekvence. Některá zařízení se připojí jen k jednomu přístroji, takže se aplikace v telefonu může odpojit.",
+                    "pulsoid_devices": "Tep se čte z Pulsoid, takže fungují zařízení podporovaná aplikací Pulsoid, včetně Apple Watch a Galaxy Watch. Nechte Pulsoid spuštěný, aby tep odesílal.",
+                    "pulsoid_account": "Účet Pulsoid",
+                    "pulsoid_sign_in": "Přihlásit se k Pulsoid",
+                    "pulsoid_sign_in_again": "Přihlásit se znovu",
+                    "pulsoid_sign_in_hint": "Přihlaste se a povolte přístup v prohlížeči. Tep se pak připojí automaticky.",
+                    "pulsoid_signed_in_hint": "Přihlášeno. Opětovným přihlášením změníte účet.",
+                    "pulsoid_signing_in": "Povolte přístup na stránce Pulsoid v prohlížeči…",
+                    "pulsoid_sign_in_denied": "Přístup k Pulsoid nebyl povolen.",
+                    "pulsoid_sign_in_expired": "Přihlášení k Pulsoid vypršelo. Zkuste to znovu.",
+                    "pulsoid_sign_in_failed": "Přihlášení k Pulsoid se nezdařilo.",
+                    "pulsoid_open_again": "Otevřít stránku znovu",
+                    "pulsoid_sign_out": "Odhlásit se",
                     "parameters": {
                         "title": "Parametry avatara",
                         "description": "Nastav, do kterých parametrů avatara se posílá tep. Více názvů odděl čárkou, prázdné pole se neposílá.",
@@ -3242,7 +3269,12 @@
                 "interaction": {
                     "header": "Interakce",
                     "auto_decline_friend_requests": "Automaticky odmítat žádosti o přátelství od lidí, které jste nepotkali",
-                    "auto_decline_friend_requests_description": "Odmítne žádost o přátelství, pokud záznam hry ve VRCX-0 neobsahuje žádný společný pobyt s odesílatelem ve stejné instanci. Setkání z doby před používáním VRCX-0 nebo s vypnutým záznamem hry se nezaznamenávají, takže může být odmítnut i někdo, koho jste už potkali."
+                    "auto_decline_friend_requests_description": "Odmítne žádost o přátelství, pokud záznam hry ve VRCX-0 neobsahuje žádný společný pobyt s odesílatelem ve stejné instanci. Setkání z doby před používáním VRCX-0 nebo s vypnutým záznamem hry se nezaznamenávají, takže může být odmítnut i někdo, koho jste už potkali.",
+                    "auto_decline_group_invites": "Automaticky odmítat pozvánky do skupin",
+                    "auto_decline_group_invites_description": "Odmítne pozvánky do skupin hned po doručení, stejně jako tlačítko Odmítnout ve VRChatu. Pozvánek doručených, když VRCX-0 neběží, se nedotkne.",
+                    "auto_decline_group_invites_off": "Vypnuto",
+                    "auto_decline_group_invites_non_friends": "Od lidí mimo přátele",
+                    "auto_decline_group_invites_everyone": "Od všech"
                 },
                 "favorites": {
                     "header": "Oblíbené"
@@ -3321,7 +3353,11 @@
             "interface": {
                 "navigation": {
                     "header": "Navigace",
-                    "show_new_dashboard_button": "Zobrazit tlačítko nového přehledu"
+                    "show_new_dashboard_button": "Zobrazit tlačítko nového přehledu",
+                    "collapse_mode": "Sbalená navigace",
+                    "collapse_mode_hover": "Rozbalit při najetí myší",
+                    "collapse_mode_icons": "Pouze ikony",
+                    "collapse_mode_description": "Rozbalit při najetí myší: po najetí myší na lištu ikon se zobrazí celá navigace a spodní tlačítko ji připne nebo odepne. Pouze ikony: zobrazují se jen ikony a spodní tlačítko navigaci rozbalí nebo sbalí."
                 },
                 "lists_tables": {
                     "header": "Seznamy a tabulky"
@@ -4732,16 +4768,28 @@
             "title": "Moje skupiny",
             "description": "Spravujte skupiny, ve kterých jste: pořadí ve hře, viditelnost na profilu a odchod ze skupiny.",
             "group_count": "Skupin: {count}",
-            "edit_mode": "Upravit",
-            "exit_edit_mode": "Hotovo",
+            "group_by": "Seskupit podle",
+            "group_by_ownership": "Podle vlastnictví",
+            "group_by_visibility": "Podle viditelnosti",
+            "reorder_mode": "Seřadit",
+            "reorder_done": "Hotovo",
+            "reorder_title": "Pořadí ve hře",
             "section_own": "Vlastní skupiny",
             "section_joined": "Skupiny, ve kterých jste členem",
+            "section_visible": "Viditelné všem",
+            "section_friends": "Viditelné přátelům",
+            "section_hidden": "Skryté",
             "section_pending": "Pozvánky a žádosti",
             "section_blocked": "Zablokované skupiny",
-            "order_hint": "Přetažením skupin nastavíte pořadí, v jakém se zobrazují ve VRChatu.",
+            "order_hint": "Přetáhněte skupiny nebo je přesuňte na začátek či na konec. Změny se uloží po kliknutí na Hotovo.",
+            "order_search_hint": "Během hledání lze skupiny přesouvat jen na začátek nebo na konec.",
+            "move_to_top": "Přesunout na začátek",
+            "move_to_bottom": "Přesunout na konec",
+            "drag_handle": "Přetažením přesunete {name}",
             "order_game_running": "VRChat běží. Změny pořadí mohou být při ukončení hry přepsány.",
             "order_unavailable": "Pořadí skupin není k dispozici: {reason}",
             "order_unavailable_reason_fallback": "Nastavení VRChatu v tomto systému nelze načíst.",
+            "order_load_failed": "Pořadí skupin ve hře se nepodařilo načíst.",
             "order_save_failed": "Pořadí skupin ve hře se nepodařilo uložit.",
             "row_actions": "Akce skupiny",
             "leave": "Opustit",
@@ -4812,6 +4860,7 @@
             "run_error_failed": "Aplikaci se nepodařilo spustit.",
             "stop_locked_steam": "Spouští ji Steam; VRCX-0 ji nemůže zavřít.",
             "stop_locked_admin": "Běží jako správce; VRCX-0 ji nemůže zavřít.",
+            "stop_locked_macos_app": "Otevírá ji macOS; VRCX-0 ji nemůže zavřít.",
             "remove_app": "Odebrat aplikaci",
             "remove_confirm": "Odebrat {name} z App Launcheru?",
             "name_required": "Název je povinný",
@@ -4958,6 +5007,7 @@
                 "instance_age_restricted": "Omezeno",
                 "instance_age_restricted_tooltip": "Ve věkově omezené instanci",
                 "show_mutual_friends": "Zobrazit společné přátele",
+                "show_age_verification": "Zobrazit ověření věku",
                 "show_discord_connections": "Zobrazit propojení s Discordem"
             },
             "groups": {
@@ -5122,6 +5172,7 @@
                 "avatar_cloning_setting_updated": "Nastavení klonování avatarů aktualizováno",
                 "booping_setting_updated": "Nastavení Boopů aktualizováno",
                 "shared_connections_setting_updated": "Nastavení sdílených propojení aktualizováno",
+                "age_verification_setting_updated": "Nastavení ověření věku aktualizováno",
                 "discord_connections_setting_updated": "Nastavení propojení s Discordem aktualizováno",
                 "report_sent": "Nahlášení odesláno",
                 "profile_details_updated": "Údaje profilu aktualizovány",
@@ -5164,6 +5215,7 @@
                 "failed_to_update_avatar_cloning_setting": "Nepodařilo se aktualizovat nastavení klonování avatarů",
                 "failed_to_update_booping_setting": "Nepodařilo se aktualizovat nastavení Boopů",
                 "failed_to_update_shared_connections_setting": "Nepodařilo se aktualizovat nastavení sdílených propojení",
+                "failed_to_update_age_verification_setting": "Nepodařilo se aktualizovat nastavení ověření věku",
                 "failed_to_update_discord_connections_setting": "Nepodařilo se aktualizovat nastavení propojení s Discordem",
                 "failed_to_update_badge": "Nepodařilo se aktualizovat odznak",
                 "failed_to_unfriend_user": "Nepodařilo se odebrat uživatele z přátel",
@@ -5362,6 +5414,8 @@
                 "copy_vrcx_url": "Zkopírovat odkaz ke sdílení",
                 "youtube_preview": "Náhled YouTube",
                 "author_tags": "Štítky autora",
+                "ai_tags": "Štítky AI",
+                "ai_disclosure": "Prohlášení o použití AI",
                 "players": "Hráči",
                 "favorites": "Oblíbené",
                 "visits": "Návštěvy",
@@ -6068,6 +6122,8 @@
             "pronouns_placeholder": "Zadejte svá zájmena"
         },
         "new_instance": {
+            "details": "Podrobnosti instance",
+            "details_empty": "Nenastaveno",
             "header": "Nová instance",
             "access_type": "Typ přístupu",
             "access_type_public": "Veřejná",
@@ -6485,6 +6541,21 @@
             "loading_gallery_description": "Čte se indexovaný seznam snímků obrazovky.",
             "gallery_load_failed": "Nepodařilo se načíst galerii snímků obrazovky",
             "scan_failed": "Nepodařilo se prohledat knihovnu snímků obrazovky",
+            "external_directories": {
+                "title": "Externí složky",
+                "on_demand_hint": "Pokud se složka synchronizuje s OneDrive nebo jiným cloudovým úložištěm, skenování stáhne všechny její fotografie do tohoto počítače.",
+                "overlaps_primary": "Překrývá se se složkou fotek VRChatu, nepoužívá se",
+                "offline": "Nedostupná",
+                "remove_directory": "Odebrat {path} z knihovny snímků obrazovky",
+                "remove": "Odebrat",
+                "scan_running": "Počkejte na dokončení prohledávání snímků obrazovky.",
+                "add": "Přidat složku",
+                "overlaps": "Vyberte složku, která není podřazená ani nadřazená existující složce snímků obrazovky.",
+                "unavailable": "Vybraná složka není dostupná.",
+                "failed": "Externí složky se nepodařilo aktualizovat.",
+                "original_unavailable": "Složka je nedostupná. Původní fotografii nelze otevřít.",
+                "badge": "Externí"
+            },
             "thumbnail_failed": "Náhled není k dispozici",
             "hide_details": "Skrýt informace",
             "show_details": "Zobrazit informace",
@@ -6783,6 +6854,9 @@
             "filter_type": "Typ filtru",
             "date_range": "Rozsah dat",
             "clear_user_filter": "Zrušit filtr uživatele",
+            "clear_moderator_filter": "Zrušit filtr moderátora",
+            "filter_moderator": "Moderátor",
+            "show_moderator_actions": "Zobrazit jen akce uživatele {value}",
             "group_history": "Zobrazit historii ve skupině",
             "members": "Členové",
             "bans": "Zákazy",
@@ -7445,7 +7519,7 @@
             "message_updated": "Zpráva k pozvánce aktualizována"
         },
         "launch": {
-            "invalid_path": "Neplatná cesta. Vyberte prosím instalační složku VRChat nebo soubor launch.exe."
+            "invalid_path": "Neplatná cesta. Vyberte {file} nebo složku, která ho obsahuje."
         },
         "gallery": {
             "uploaded": "Obrázek nahrán do galerie",
@@ -8039,7 +8113,10 @@
                 "select_a_group_title": "Select a group",
                 "select_a_group_description": "Choose a group from the list to manage members, bans, invites, and join requests.",
                 "moderator_hint": "You have moderation access in this group",
-                "member_online_count": "{members} members · {online} online"
+                "member_online_count": "{members} members · {online} online",
+                "join_request_count": "Čekající žádosti o vstup: {value}",
+                "refresh_join_request_counts": "Obnovit počet žádostí o vstup",
+                "feedback_hint": "Mnoho z těchto nástrojů vzniklo z návrhů moderátorů. Pokud vám něco chybí nebo vás něco zdržuje, dejte nám vědět."
             }
         }
     },

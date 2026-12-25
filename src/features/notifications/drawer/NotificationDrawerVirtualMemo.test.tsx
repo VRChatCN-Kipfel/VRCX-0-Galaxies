@@ -105,6 +105,7 @@ it('does not flatten inactive VRChat groups again during repeated viewport measu
                 onHideNotification: noop,
                 onJoinQueueReady: noop,
                 onMarkSeen: noop,
+                onOpenGroupModeration: noop,
                 onSendInviteResponseWithMessage: noop,
                 onSendNotificationResponse: noop
             }}
